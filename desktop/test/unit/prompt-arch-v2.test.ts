@@ -600,7 +600,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         "PLUGINS.md", "ccb-core:component-editor", "ccb.surface", "ccb.setStatus",
         "at most 20 components", "<give-component bot=", "<take-component bot=", "<component-declined id=",
         "action: build-first", "action: live-on-board", "action: change", "action: shape", "action: build", "<component-spec id=",
-        "app_browser_extract", "3-step visual-tool procedure", "Never report a visual tool done without that screenshot",
+        "`ego-browser` skill", "3-step visual-tool procedure", "Never report a visual tool done without that screenshot",
         "<need-folder>", QUOTE_USER_AGREED, "<new-bot name=", "ccb.bots.create",
         // B-1 component-shot rules: pass shot command to component-editor, read/embed contact-sheet.png, CLI flags/exit 1/verbatim Command, real outputs.
         "give every component editor that exact command in its handoff job so it checks its own work",

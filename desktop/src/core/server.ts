@@ -1,4 +1,3 @@
-import { setBrowserBridge } from "./browser-tools";
 import { configureNotes, noteService, setNoteBots } from "./note-tools";
 import { ROUTINE_TICK_MS } from "./routines";
 import { RestartJournal, restartPausedNotice } from './restart-continuation';
@@ -360,8 +359,6 @@ export class Core {
       log: (line) => this.log(line),
     });
     const app = options.app ?? null;
-    // The bots' tools on the in-app browser pane (browser-tools.ts) ask main through this.
-    setBrowserBridge(app ? (request) => app.request("browser", { request }) : null);
     // Every bot's Note (note-tools.ts): this process is the one writer of each note.db; it watches each note.md it opened
     // for edits made there, and one it cannot take (made on an older copy) is kept beside it and told to plugins.
     configureNotes({

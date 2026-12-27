@@ -364,8 +364,8 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
     expect(pdfV3.localPdfPath(url)).toBe(path);
     expect(pdfV3.fileLabel(url)).toBe("x.pdf");
     // A file dropped onto a PDF tab (now a content page) opens nothing; onto a web page it opens as in 2.x.
-    expect(pdfV3.fileNavigation(pathToFileURL(path).href, url, false)).toBe("refuse");
-    expect(pdfV3.fileNavigation(pathToFileURL(path).href, "https://example.com/", false)).toBe("open");
+    expect(pdfV3.fileNavigation(pathToFileURL(path).href, url)).toBe("refuse");
+    expect(pdfV3.fileNavigation(pathToFileURL(path).href, "https://example.com/")).toBe("open");
   });
 
   it("chat media maps to the chat origin, never to `file:`", () => {

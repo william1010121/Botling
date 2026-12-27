@@ -254,6 +254,7 @@ export const Admin = msg("admin", { req: ReqId, op: AdminOp });
 
 const ShellArgs = z.record(z.string().max(100), z.string().max(64_000));
 export const ShellScreenshot = msg("shell.screenshot", { req: ReqId, args: ShellArgs.optional() });
+// Not sent since the bot browser tools were removed (2026-12-27); kept so a botlingd from before is understood, and refused.
 export const ShellBrowser = msg("shell.browser", { req: ReqId, args: ShellArgs.optional() });
 export const ShellInstall = msg("shell.install", { req: ReqId, args: ShellArgs.optional() });
 export const ShellQuit = msg("shell.quit", { req: ReqId, args: ShellArgs.optional() });

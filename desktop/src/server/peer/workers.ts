@@ -30,7 +30,7 @@
 // only: no coordinator turn, no head; reports and notes go to the `peer:` stream (R11).
 //
 // The satellite inventory: a satellite worker gets `app_notify_owner` only. No `host` (no chaining to another machine),
-// no `app_browser_*` (the browser is on the Mac), no Note tools (the Note is on the primary), no tab tools, no
+// no Note tools (the Note is on the primary), no tab tools, no
 // `app_handoff` (no worker has one). Its prompt names no tool it lacks (CS-18, test/unit/peer-workers.test.ts).
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";

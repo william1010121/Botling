@@ -399,6 +399,8 @@ export class CodexSessionTurns extends CodexSessionMonitors {
       void run().then(result => finish(reply(result, true)), error => finish(reply({ error: (error as Error).message }, false)));
       return [];
     };
+    // A thread from before the browser tools were removed (2026-12-27) may still call one.
+    if (tool?.startsWith("app_browser_")) return [{ kind: "write", value: reply({ error: `Unknown app tool ${tool}.` }, false) }];
     if (this.config.workerNotify) {
       if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
       if (tool === "app_notify_owner") {
@@ -433,7 +435,7 @@ export class CodexSessionTurns extends CodexSessionMonitors {
       return [{ kind: "browser", rpcId, tool, args, worker }];
     }
     if (tool && tool !== LIST_MODELS_TOOL && tool !== WORKER_DEFAULT_TOOL && isBotTool(tool)) {
-      // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
+      // The bot tools (the Note and the other app-state tools): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
     }
     if (tool && WAIT_TOOLS.has(tool)) {

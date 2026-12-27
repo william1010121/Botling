@@ -113,11 +113,10 @@ describe("LiveGate: at most one live frame per 100 ms on a connection", () => {
 });
 
 describe("ShellBridge: the core's app ops go to the attached window", () => {
-  it("fails at once with no window: the bot is told to open Botling 3", async () => {
+  it("fails at once with no window: it says to open Botling 3", async () => {
     const bridge = new ShellBridge();
-    await expect(bridge.request("browser", { request: "{}" })).resolves.toEqual({ ok: false, error: NO_WINDOW_ERROR });
-    await expect(bridge.request("screenshot")).resolves.toMatchObject({ ok: false });
-    expect(NO_WINDOW_ERROR).toMatch(/open Botling 3 to use the browser/i);
+    await expect(bridge.request("screenshot")).resolves.toEqual({ ok: false, error: NO_WINDOW_ERROR });
+    expect(NO_WINDOW_ERROR).toMatch(/open Botling 3 to take a screenshot/i);
   });
 
   it("sends shell.* to the newest window and settles with its shell.done; a window that leaves fails its asks", async () => {
@@ -127,11 +126,11 @@ describe("ShellBridge: the core's app ops go to the attached window", () => {
     const other = { send: () => true };
     bridge.attach(other);
     bridge.attach(window);
-    const asked = bridge.request("browser", { request: '{"op":"tabs"}' });
-    expect(sent).toEqual([{ t: "shell.browser", req: "shell-1", args: { request: '{"op":"tabs"}' } }]);
+    const asked = bridge.request("screenshot", { from: "test" });
+    expect(sent).toEqual([{ t: "shell.screenshot", req: "shell-1", args: { from: "test" } }]);
     bridge.answer(other, { t: "shell.done", req: "shell-1", ok: false }); // not its ask: ignored
-    bridge.answer(window, { t: "shell.done", req: "shell-1", ok: true, data: { tabs: [] } });
-    await expect(asked).resolves.toEqual({ ok: true, data: { tabs: [] } });
+    bridge.answer(window, { t: "shell.done", req: "shell-1", ok: true, file: "/shots/window.png" });
+    await expect(asked).resolves.toEqual({ ok: true, file: "/shots/window.png" });
     const shot = bridge.request("screenshot");
     bridge.detach(window);
     await expect(shot).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/closed/) });

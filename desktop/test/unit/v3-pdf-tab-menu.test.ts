@@ -95,10 +95,6 @@ describe("wiring (Electron main and the window, not unit-testable)", () => {
     expect(pane).toMatch(/tabActions=\{browserTabActions\(browserPlugins\(view\.plugins\),\s*browserTabAddress\(/);
     expect(pane).toMatch(/type: "plugins\.tabCommand"[^}]*url: browserTabAddress\(tab\)/);
   });
-  it("a bot's tab list (app_browser_tabs) does not carry fileUrl", () => {
-    const bot = source("main/browser-bot-host.ts");
-    expect(bot).not.toMatch(/fileUrl/);
-  });
 });
 
 describe("reading-coach's next manifest (MANIFEST-NEXT.md) loads on this app", () => {

@@ -65,11 +65,10 @@ export function droppedPdfPaths(paths: unknown): string[] {
 
 /**
  * What main does with a page's navigation to a file: URL (`will-navigate`): "open" a dropped PDF in a new tab, or
- * "refuse". `from` is the page's own address now: a page that is itself a local file may not open another one, and
- * nothing opens while a bot's extraction runs in the page.
+ * "refuse". `from` is the page's own address now: a page that is itself a local file may not open another one.
  */
-export function fileNavigation(url: string, from: string, extracting: boolean): "open" | "refuse" {
-  if (extracting || !localPdfPath(url)) return "refuse";
+export function fileNavigation(url: string, from: string): "open" | "refuse" {
+  if (!localPdfPath(url)) return "refuse";
   try { if (new URL(from).protocol === "file:") return "refuse"; } catch { /* a fresh tab (no address yet) */ }
   return "open";
 }

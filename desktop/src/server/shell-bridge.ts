@@ -4,8 +4,7 @@
 //
 // - The window is the most recently attached local session of the desktop front end (`deviceId` "desktop"); when it
 //   detaches, the one before it (if still attached) takes over.
-// - No window: the op fails at once. A bot's browser and screenshot tools then say to open Botling 3 (the 2.x tools pass
-//   `error` on to the bot, browser-tools.ts).
+// - No window: the op fails at once, with the reason.
 // - Plugin secrets (D74 / M6-06): `sealer()` asks the attached window to seal and open with `safeStorage` (`shell.seal`
 //   / `shell.open`); when no window is attached, it rejects with `NO_SAFE_STORAGE`. Never logs secret payloads.
 // - A quit from macOS (`quit app "Botling 3"`, Activity Monitor's Quit) can reach the packaged botlingd instead of the
@@ -31,13 +30,13 @@ export interface ShellWindow {
   send(message: Message): boolean;
 }
 
-export const NO_WINDOW_ERROR = "Open Botling 3 to use the browser or take a screenshot: no Botling 3 window is attached to this server.";
+export const NO_WINDOW_ERROR = "Open Botling 3 to take a screenshot: no Botling 3 window is attached to this server.";
 export const NO_SAFE_STORAGE = "Plugin secrets need the Botling 3 window's safe storage (the Keychain), which this M1 server does not reach yet; open Botling 2.x for plugins that keep secrets.";
 const DETACHED_ERROR = "The Botling 3 window closed before it answered.";
 const NO_ANSWER_ERROR = "The Botling 3 window did not answer.";
 
-const MESSAGE_OF: Record<AppOp, "shell.screenshot" | "shell.browser" | "shell.install" | "shell.quit"> = {
-  screenshot: "shell.screenshot", browser: "shell.browser", installRelease: "shell.install", quit: "shell.quit",
+const MESSAGE_OF: Record<AppOp, "shell.screenshot" | "shell.install" | "shell.quit"> = {
+  screenshot: "shell.screenshot", installRelease: "shell.install", quit: "shell.quit",
 };
 
 export interface ShellBridgeOptions {

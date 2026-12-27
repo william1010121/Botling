@@ -566,7 +566,7 @@ as a `host` only for what it declares, and only the folders it lists.
   `satellite.json` read then: its real path is the configured path, and it is not, does not hold, and does not lie in
   the data folder or `~/.ssh` (the setup rule above; so `~` can never be an allowed folder); dev:ino is checked again
   where the engine process is spawned (CS-02).
-- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no `app_browser_*`, no tab tools, no
+- A satellite worker's app tools are `app_notify_owner` only: no Note tools, no tab tools, no
   `app_handoff`, no `host`.
 
 ## `app_handoff` `host`, and how the model sees it (T3 #49749)
@@ -608,8 +608,6 @@ Botling adds **no new tool** **(design)**:
   names it `<machine>/<folder>` again from the model's words (each part trimmed, one clean line, at most 200).
 - Workers never get `host`: a worker's `app_handoff` (where a worker has one) and every satellite worker's tool inventory
   omit it, and the primary refuses `host` from any caller that is not a head (no chaining).
-- Satellite workers get no `app_browser_*` tools: the browser is on the Mac and a satellite must not drive it. Their
-  prompt names no tool they lack (CS-18).
 - The primary's satellite worker adapter reports the remote engine's capabilities from `ENGINE_CAPABILITIES`
   (`desktop/src/core/agent/capabilities.ts`) for the engine named in `start` (for example whether `app_send_message`
   steers a busy run), never a fixed value and never an engine-name branch (`docs/engine-contract.md`).
@@ -659,7 +657,7 @@ risks, stated plainly:**
 - the narrow **`peer` role** instead of a local admin session, bound to one primary's `serverId`, with `peer`-scope
   commands accepted from nothing else;
 - **remote must not drive local `shell.*` or the browser** (`packages.md` §7, VS Code "Vibe Hacking"): no `shell.*` on the
-  peer link, no `app_browser_*` for satellite workers, and the primary never turns satellite content into a `shell.*` ask;
+  peer link, and the primary never turns satellite content into a `shell.*` ask;
 - per-tool engine approvals still work and fail closed (see "Approvals").
 
 The security review before general release covers: the SSH argv and alias handling, token reads, socket and folder

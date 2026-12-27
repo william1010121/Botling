@@ -329,7 +329,6 @@ export class AgyMcpBridge {
     // Coordination tools only dispatch/steer/cancel app-managed workers and never grant file or command
     // permission (workers' own tool calls keep their normal approval flow), so they need no user card.
     // A worker's note to its owner: grants no file or command permission, so it needs no user card.
-    // The user's browser pane: reading it (and opening a page there) grants no file or command permission.
     // The Note tools (a worker's bridge lists only the read ones; the caller is told by the head): app state only.
     if (isBotTool(name)) {
       if (!this.browser) throw new Error('That tool is not available here.');

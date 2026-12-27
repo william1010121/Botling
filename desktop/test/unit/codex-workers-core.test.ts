@@ -503,6 +503,18 @@ it("checks Codex tab tool calls against the caller turn, role and advertised inv
   refused(invoke("plugin-thread", "pt1", "tab_read"));
 });
 
+it("answers a stale call of a removed browser tool with an unknown-tool error, from the coordinator's thread or a worker's", () => {
+  const h = session();
+  h.coordinatorTurn();
+  h.worker();
+  for (const [threadId, turnId] of [[COORD, "t1"], ["w1", "wt1"]] as const) {
+    const out = h.take(h.s.receive(JSON.stringify({ method: "item/tool/call", id: ++rpc, params: { threadId, turnId, tool: "app_browser_tabs", arguments: {}, callId: `gone-${rpc}` } })));
+    expect(out.writes[0].result.success).toBe(false);
+    expect(JSON.stringify(out.writes[0].result.contentItems)).toContain("Unknown app tool app_browser_tabs.");
+    expect(out.all.some(output => output.kind === "browser")).toBe(false);
+  }
+});
+
 it("passes a Codex worker thread's html_preview to the bot as the worker's, and still refuses its html_render (2026-12-15)", () => {
   const h = session();
   h.coordinatorTurn();

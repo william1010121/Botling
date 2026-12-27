@@ -94,7 +94,7 @@
    "file": "src/server/peer/workers.ts",
    "find": "export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS.filter((tool) => SATELLITE_WORKER_TOOL_NAMES.includes(tool.name));",
    "replace": "export const SATELLITE_WORKER_TOOLS: AppToolSpec[] = CLAUDE_WORKER_TOOLS;",
-   "why": "no app_browser_* / Note tools for satellite workers"
+   "why": "no Note tools for satellite workers"
   },
   {
    "id": "m14-inventory-passed",

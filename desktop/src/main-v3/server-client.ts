@@ -19,7 +19,7 @@ import {
 import type { Message } from "../protocol";
 import { FeLink, systemClock, type Clock, type Dial, type FeLinkOptions, type FeStorage } from "../fe-link";
 
-export type AppOp = "screenshot" | "quit" | "installRelease" | "browser";
+export type AppOp = "screenshot" | "quit" | "installRelease";
 
 export interface CoreClientOptions {
   script: string;
@@ -189,7 +189,7 @@ function readBundleFile(path: string, ref: string): Buffer | null {
 }
 
 const SHELL_OPS: Record<string, AppOp> = {
-  "shell.screenshot": "screenshot", "shell.browser": "browser", "shell.install": "installRelease", "shell.quit": "quit",
+  "shell.screenshot": "screenshot", "shell.install": "installRelease", "shell.quit": "quit",
 };
 const LAUNCH_EVERY_MS = 10_000;
 const STOP_TIMEOUT_MS = 3_000;
@@ -404,16 +404,21 @@ export class ServerClient {
       if (!this.link?.post(done)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
       return;
     }
+    // A botlingd from before the bot browser tools were removed may still ask: refused at once, not left to time out.
+    if (message.t === "shell.browser") {
+      const refused = { t: "shell.done" as const, req: message.req, ok: false, error: "Bots can no longer use Botling's browser; restart Botling to finish updating." };
+      if (!this.stopped && !this.link?.post(refused)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
+      return;
+    }
     const op = Object.hasOwn(SHELL_OPS, message.t) ? SHELL_OPS[message.t] : undefined;
     if (!op) return;
-    const { req, args } = message as { req: string; args?: Record<string, string> };
-    let answer: { ok: boolean; file?: string; error?: string; data?: unknown };
+    const { req } = message as { req: string };
+    let answer: { ok: boolean; file?: string; error?: string };
     const app = this.options.app;
     if (!app) answer = { ok: false, error: "This window cannot do that." };
     else {
-      const input: Record<string, string> = op === "browser" && args?.request !== undefined ? { request: args.request } : {};
       if (this.stopped) return;
-      answer = yield* fromPromise(() => app.call(this.options, op, input)).pipe(Effect.catch((error) =>
+      answer = yield* fromPromise(() => app.call(this.options, op, {})).pipe(Effect.catch((error) =>
         Effect.succeed({ ok: false, error: String((error as Error)?.message ?? error) }),
       ));
     }
@@ -421,7 +426,6 @@ export class ServerClient {
       t: "shell.done" as const, req, ok: answer.ok,
       ...(answer.file ? { file: answer.file.slice(0, 4_096) } : {}),
       ...(answer.error ? { error: answer.error.slice(0, 2_000) } : {}),
-      ...(answer.data !== undefined ? { data: answer.data } : {}),
     };
     if (this.stopped || !this.link?.post(done)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
   });

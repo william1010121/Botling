@@ -2,7 +2,6 @@
 import { join } from "node:path";
 import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
 import { errorResponse, PROTOCOL_VERSION, type Inbound } from "../../src/contract";
-import { setBrowserBridge } from "../../src/core/browser-tools";
 import { coreProcessOptions, plainHostNode } from "../../src/core/core-process";
 import { installSignalHandlers } from "../../src/core/main-signals";
 import { configureNotes, setNoteBots } from "../../src/core/note-tools";
@@ -37,7 +36,6 @@ let running = false;
 function resetHooks() {
   configureNotes({});
   setNoteBots(() => []);
-  setBrowserBridge(null);
   setPluginTags([]);
 }
 
