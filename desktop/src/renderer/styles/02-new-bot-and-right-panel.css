@@ -399,3 +399,16 @@ dialog.ticket-report::backdrop { background: transparent; }
 .ticket-report-replies { display: flex; flex-direction: column; min-height: 0; }
 .ticket-report-text button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); color: var(--text); cursor: pointer; }
 .ticket-report-none { color: var(--muted); }
+/* A worker floating over the chat (WorkerWindow.tsx): the ticket report's window, with the worker's state and progress under its name. */
+dialog.ticket-report.worker-window[open] { padding: 0; }
+.worker-window-backdrop { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 100%; height: 100%; padding: max(24px, calc(50vh - 310px)) 24px 24px; box-sizing: border-box; }
+.worker-window .ticket-report-panel { height: min(620px, 100%); }
+.worker-window-status { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; padding: 5px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.worker-window-state { flex: none; }
+.worker-window-state.running { color: var(--link); }
+.worker-window-state.failed { color: var(--error); }
+.worker-window-wait, .worker-window-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-window-bar { flex: 1 0 48px; height: 4px; border-radius: 2px; background: var(--strong-line); overflow: hidden; }
+.worker-window-bar i { display: block; height: 100%; background: var(--link); }
+.worker-window-count { flex: none; font-variant-numeric: tabular-nums; }
+.worker-window-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }

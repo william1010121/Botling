@@ -103,6 +103,8 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
    ||Array.isArray(value.rows)&&value.rows.length<=60&&value.rows.every(row=>object(row)&&
      keys(row,WAIT_ROW_KEYS)
    &&typeof row.id==='string'&&typeof row.name==='string'&&object(row.on))),
+  // A press beside the floating worker window (renderer/WorkerWindow.tsx): a point of the chat page.
+  pressRow: value => keys(value,['botling','x','y'])&&Number.isFinite(value.x)&&Number.isFinite(value.y),
   // The floating small report's "bring into chat" (renderer/TicketReport.tsx): a ticket id and the quote naming it.
   ticketAsk: value => keys(value,['botling','botID','ticket','words'])&&botId(value.botID)
    &&ticketId(value.ticket)&&ticketWords(value.words),

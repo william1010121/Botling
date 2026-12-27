@@ -111,6 +111,8 @@ export type ShellMessage =
   | { botling: "ticketCards"; botID: string; cards: import("../../contract/tickets").PaneCard[] }
   /** The answer to the right pane's rows (`ccb.waitRows`); null: they could not be read. */
   | { botling: "waitRows"; botID: string; rows: import("../../contract/waits").WaitRow[] | null }
+  /** A press on the dimmed app around the floating worker window, at a point of this page: the worker row there is pressed. */
+  | { botling: "pressRow"; x: number; y: number }
   /** The cursor back in the input box (after the left column's search; `ccb.focus`). */
   | { botling: "focus" }
   /** Go to line `messageID` of chat `botID` once it shows (a plugin's botling.openChat(botId, messageId)). */

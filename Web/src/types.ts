@@ -376,6 +376,8 @@ export interface RunningMatterView { matter: string; title: string; rows: Runnin
 export interface ChatState {
   /** A few lines shown to read (the floating report's replies): no input box, each reply with a way to it in the chat. */
   excerpt?: boolean;
+  /** A worker's view drawn in the floating worker window, to read: the window has its own header. */
+  peek?: boolean;
   /** With `excerpt`: the chart pinned to the window's ticket; its copy in these lines may ask for that ticket's steps. */
   excerptChart?: { ticket: string; messageId: string; renderId: string };
   ticketMode?: boolean;
@@ -524,6 +526,10 @@ export type Action =
   | { type: "dragFile"; url: string }
   | { type: "openSource"; messageID: string }
   | { type: "openSubagent"; id: string }
+  /** A worker's row in the right pane: the app shows that worker in a floating window, the chat stays. */
+  | { type: "peekWorker"; id: string; name: string }
+  /** The answer to the shell's `pressRow`: no worker's row is at that point. */
+  | { type: "peekMissed" }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
   | { type: "taskOutput"; messageID: string; taskID: string }
   | { type: "closeSubagent" }
