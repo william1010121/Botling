@@ -404,7 +404,7 @@ it('keeps Quick settings revealed after capture failure and rejects forged immed
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.view.webContents,senderFrame:f.view.webContents.mainFrame},{stamp:f.stamp,bounds:f.bounds,occluded:true,revealImmediately:true});
  expect(visibility).not.toHaveBeenCalled();
  f.capture.mockRejectedValueOnce(new Error('capture unavailable'));
- f.owner.isVisible=()=>true;
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
  vi.mocked(f.view.webContents.isFocused).mockReturnValue(true);
  f.layout({revealImmediately:true});await Promise.resolve();
  expect(visibility).toHaveBeenLastCalledWith(false);
@@ -412,6 +412,40 @@ it('keeps Quick settings revealed after capture failure and rejects forged immed
  expect(f.snapshots()).toHaveLength(0);
  f.layout({occluded:false});
  expect(visibility).toHaveBeenLastCalledWith(true);
+});
+
+// AppKit moves first responder to the window when the focused view hides, so neither page gets keys (Esc on a dialog
+// opened from the chat was lost): the shell is handed the keyboard as the cover starts, while the chat still has it.
+it.each([false,true])('a cover hands the keyboard from the focused chat to the shell before the chat hides (immediate=%s)',async revealImmediately=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ const contents=f.view.webContents,shellFocus=vi.mocked(f.owner.webContents.focus);
+ let chatFocused=true;const order:string[]=[];
+ vi.mocked(contents.isFocused).mockImplementation(()=>chatFocused);
+ f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
+ vi.mocked(f.view.setVisible).mockImplementation(visible=>{order.push(`visible:${visible}`);if(!visible)chatFocused=false;});
+ shellFocus.mockImplementation(()=>{order.push('shell');chatFocused=false;});
+ vi.mocked(contents.focus).mockImplementation(()=>{order.push('chat');chatFocused=true;});
+ f.layout({revealImmediately});
+ // Before any decoded snapshot: an Esc pressed right after the overlay opens reaches the shell.
+ expect(order).toEqual(revealImmediately?['shell','visible:false']:['shell']);
+ f.layout({revealImmediately,bounds:{...f.bounds,width:590}});
+ expect(shellFocus).toHaveBeenCalledOnce();
+ order.length=0;
+ f.layout({occluded:false});
+ expect(order).toEqual(['visible:true','chat']);
+});
+
+it.each([false,true])('a cover leaves the keyboard alone when the window is not focused or the chat does not have it (immediate=%s)',async revealImmediately=>{
+ const f=await snapshotFixture();f.layout({occluded:false});
+ const isFocused=vi.mocked(f.view.webContents.isFocused),shellFocus=vi.mocked(f.owner.webContents.focus);
+ f.owner.isVisible=()=>true;
+ // Another app is in front: focusing the shell would bring this window forward.
+ isFocused.mockReturnValue(true);f.owner.isFocused=()=>false;
+ f.layout({revealImmediately});f.layout({occluded:false});
+ // A field of the shell or a web page beside the chat has the keyboard.
+ isFocused.mockReturnValue(false);f.owner.isFocused=()=>true;
+ f.layout({revealImmediately});
+ expect(shellFocus).not.toHaveBeenCalled();
 });
 
 it('a dropped file reaches the core only from the bound editor root, by an absolute path',async()=>{
