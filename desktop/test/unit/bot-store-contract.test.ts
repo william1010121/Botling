@@ -323,6 +323,8 @@ describe("DbBotStore", () => {
     store.saveSetting("unread", 2);
     await expect(store.durable()).rejects.toThrow("disk full");
     expect(() => store.saveMessages([line(1)])).toThrow("disk full");
+    // The value that was never committed, saved again, is not mistaken for an unchanged one.
+    expect(() => store.saveSetting("unread", 2)).toThrow("disk full");
     expect(() => hosts.open("bot", folder()).saveHead({ sessionId: "s", started: true })).toThrow("disk full");
     // Other bots are not affected.
     fail = false;
