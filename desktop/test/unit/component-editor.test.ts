@@ -190,6 +190,14 @@ describe("Maintainer editor task lifecycle", () => {
     expect(call(restored, "app_send_message", { task_id: task, message: "after restart" }).actions).toContainEqual(expect.objectContaining({ kind: "start", task, run: 3, config: expect.objectContaining({ sessionId: action.config.sessionId, resume: true }) }));
   });
 
+  it("does not end a resumed run on the result claude sends for a task notification no turn ran for", () => {
+    const { session, task } = setup();
+    session.componentEditorItem(task, 1, done);
+    call(session, "app_send_message", { task_id: task, message: "follow up" });
+    expect(session.componentEditorItem(task, 2, { ...done, text: "", noTurn: true })).toEqual([]);
+    expect(session.runningWorkers).toEqual([task]);
+  });
+
   it("losing the capability never resumes an editor as a generic Codex worker", () => {
     const { session, task } = setup();
     const restored = ready(null, session.workerRecords);

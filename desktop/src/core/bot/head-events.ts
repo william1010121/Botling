@@ -310,6 +310,8 @@ export class HeadEvents {
     }
     // Subagents are followed whoever's turn it is; their own lines stop here.
     if (this.onSubagentItem(item)) return;
+    // No turn ran for it (a task notification read on `--resume`): it ends no turn, not even a cut-off one.
+    if (item.kind === "result" && item.noTurn) return;
     if (item.kind === "result") this.turns.midTurnEnded(head);
     else this.turns.midTurnStarted(head);
     // Output of a turn: claude began the one set aside after all.

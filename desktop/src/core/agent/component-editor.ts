@@ -359,6 +359,7 @@ export class ComponentEditorAdapter implements WorkerAdapter {
       case "permission": s.approvals.set(item.requestId, item.input); break;
       case "permissionCancelled": s.approvals.delete(item.requestId); break;
       case "result":
+        if (item.noTurn) return;
         s.run = null;
         return handle.emit({ type: "end", end: { how: item.how ?? (item.ok ? "normal" : "error"), finalText: item.ok && item.text ? item.text : null,
           error: item.ok ? null : item.error || item.text || null, detail: item.subtype } });

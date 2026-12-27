@@ -26,6 +26,8 @@ function apiError(say: (item: StreamItem) => void, status: number, text: string)
   ];
   for (const line of lines) for (const item of parseLine(JSON.stringify(line))) say(item);
 }
+/** claude 2.1.358, `--resume` of a session that left a background command: before it starts our message, a result for a turn that never ran. */
+const STALE_RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", stop_reason: null, origin: { kind: "task-notification" }, session_id: "s" });
 const withRetryDelays = async (ms: string, body: () => Promise<void>) => {
   const before = process.env.BOTLING_API_RETRY_MS;
   process.env.BOTLING_API_RETRY_MS = ms;
@@ -309,6 +311,22 @@ describe("through the shared worker core", () => {
     h.say(h.heads[1]!, { kind: "assistantText", text: "The answer is 42." });
     h.result(h.heads[1]!, "");
     expect(h.items.at(-1)).toEqual({ kind: "subagentEnded", id: b.task_id, status: "completed", summary: "The answer is 42." });
+  });
+
+  it("does not end a resumed run on the result claude sends for a task notification no turn ran for", async () => {
+    const h = claudeHarness();
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Long work" }) as Handoff;
+    await h.workers.close();
+    const again = harness(h.dir);
+    again.workers.sendToWorker(task_id, "Carry on");
+    const head = again.heads[0]!;
+    for (const item of parseLine(STALE_RESULT)) again.say(head, item);
+    await wait();
+    expect(again.workers.listWorkers()[0]).toMatchObject({ state: "running", run: 2 });
+    expect(again.reports).toEqual([]);
+    // The turn of our message ends the run as ever, here without a word: that is still a failure.
+    again.result(head, "");
+    expect(again.items.at(-1)).toMatchObject({ kind: "subagentEnded", id: task_id, status: "failed", summary: expect.stringContaining("ended without a report") });
   });
 
   it("reports the engine's error for a failed result", async () => {

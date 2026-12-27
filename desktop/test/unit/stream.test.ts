@@ -6,6 +6,13 @@ import { AgentTurn, type TurnOutcome } from "../../src/core/agent/runner";
 import { fakeCli, tempDir, until } from "../helpers";
 
 describe("stream-json lines", () => {
+  it("marks only the empty success of a task notification with no turn as one that ends nothing", () => {
+    const line = (over: object) => parseLine(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 0, result: "", origin: { kind: "task-notification" }, ...over }))[0];
+    expect(line({})).toMatchObject({ kind: "result", noTurn: true });
+    for (const over of [{ num_turns: 1 }, { result: "Done." }, { origin: undefined }, { is_error: true }, { subtype: "error_during_execution" }])
+      expect(line(over), JSON.stringify(over)).not.toHaveProperty("noTurn");
+  });
+
   it("reads deltas, tool calls and results, permission requests and their cancellation", () => {
     expect(parseLine(`{"type":"system","subtype":"init","session_id":"s1"}`)).toEqual([{ kind: "init", sessionId: "s1" }]);
     expect(parseLine(`{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}`)).toEqual([{ kind: "delta", text: "Hi" }]);
