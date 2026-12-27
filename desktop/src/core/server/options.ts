@@ -154,7 +154,7 @@ export interface CoreOptions {
 
 /** The core-set commands Botling 3's server applies inside its own transaction (`Core.applyNow`). */
 export type ApplyNowCommand = Extract<Command, { type:
-  "chat.react" | "chat.choose" | "chat.answer" | "chat.ignoreQuestion" | "component.approve" | "settings.set" | "bots.create" }>;
+  "chat.react" | "chat.choose" | "chat.answer" | "chat.ignoreQuestion" | "component.approve" | "settings.set" | "bots.create" | "devInstall.install" }>;
 
 /** What asking for a bot came to (`Workspace.BotMaking`). */
 export type BotMaking = { kind: "made"; botId: string } | { kind: "existing"; botId: string } | { kind: "empty" } | { kind: "taken" } | { kind: "removedByUser" };

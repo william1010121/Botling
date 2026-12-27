@@ -142,7 +142,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       state: async () => (await ask("app.state")) as AppState,
       installAndRestart: async (command, log) => { await ask("app.installAndRestart", { command, log }); },
       captureWindow: async () => (await ask("app.captureWindow")) as string | null,
-      card: async (text, opts = {}) => ((await ask("app.card", { text, ...(opts.choices ? { choices: opts.choices } : {}), ...(opts.source ? { source: opts.source } : {}) })) as { index: number } | null)?.index ?? null,
+      card: async (text, opts = {}) => ((await ask("app.card", { text, ...(opts.choices ? { choices: opts.choices } : {}), ...(opts.source ? { source: opts.source } : {}), ...(opts.install ? { install: opts.install } : {}) })) as { index: number } | null)?.index ?? null,
       tell: async (bot, kind, text, files) => { await ask("app.tell", { bot, kind, text, ...(files?.length ? { files } : {}) }); },
       briefing: async (briefing) => { await ask("app.briefing", { briefing }); },
     },

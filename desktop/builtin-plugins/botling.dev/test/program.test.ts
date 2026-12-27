@@ -34,6 +34,7 @@ function setup(root: string, over: Partial<AppState> = {}) {
     developer: { id: "DEV", name: "botling", folder: join(root, "repo") }, ...over,
   };
   const calls: any[] = [];
+  const offers: unknown[] = [];
   const picks: ((index: number) => void)[] = [];
   const handlers = new Map<string, (data: any) => void>();
   const tags = new Map<string, (tag: ReplyTag) => void>();
@@ -46,14 +47,14 @@ function setup(root: string, over: Partial<AppState> = {}) {
       state: async () => state,
       installAndRestart: async (command, log) => { calls.push(["install", command, log]); },
       captureWindow: async () => join(root, "shot.png"),
-      card: (text, opts) => new Promise((resolve) => { calls.push(["card", text, opts?.choices, opts?.source]); if (opts?.choices) picks.push(resolve); else resolve(null); }),
+      card: (text, opts) => new Promise((resolve) => { if (opts?.install) offers.push(opts.install); calls.push(["card", text, opts?.choices, opts?.source]); if (opts?.choices) picks.push(resolve); else resolve(null); }),
       tell: async (bot, kind, text, files) => { calls.push(["tell", bot, kind, text, files]); },
       briefing: async (briefing) => { calls.push(["briefing", briefing]); },
     },
   };
   const program = new Program(api, { healthyAfterMs: 8_000, devWork: () => "/Volumes/Work/botling-work" });
   const tag = (name: string, bot: BotInfo, attributes: Record<string, string> = {}, body = "") => tags.get(name)!({ bot, tag: name, attributes, body });
-  return { program, calls, picks, state, running, tag, handlers, api };
+  return { offers, program, calls, picks, state, running, tag, handlers, api };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -86,6 +87,17 @@ describe("<install-build> from a bot's reply", () => {
     expect(calls).toEqual([]);
     tag("install-build", GARDEN, { path: built });
     await vi.waitFor(() => expect(calls.at(-1)).toEqual(["tell", "GARDEN", "note", expect.stringMatching(/needs developer mode/), undefined]));
+  });
+
+  it("the card offers itself to the sidebar's Update button, with its cautions; a refused request offers nothing", async () => {
+    const root = tempDir("dev-plugin");
+    const { program, offers, picks, running, tag } = setup(root);
+    await program.start();
+    tag("install-build", DEV, { path: running });
+    tag("install-build", DEV, { path: fakeApp(join(root, "dist"), "Botling 2", { BotlingGitCommit: "bbbbbbb2222", BotlingGitDirty: "1" }) });
+    await vi.waitFor(() => expect(picks).toHaveLength(1));
+    // The repository of this fixture is not there, so git cannot compare the two commits: the button asks first.
+    expect(offers).toEqual([{ version: "2.0.1 (bbbbbbb)", warnings: ["dirty", "unknown"] }]);
   });
 
   it("a confirmed card writes the script and starts it through the app; Not now starts nothing", async () => {

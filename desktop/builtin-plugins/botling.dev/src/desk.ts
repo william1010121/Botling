@@ -3,6 +3,7 @@
 // What it needs of the app and the bots comes in `DevBuildDeps` (host.ts gives it the plugin api's `app`), so tests give fakes.
 import { existsSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import type { DevInstallMeta } from "../../../src/contract/dev-install";
 import { pruneBackups, pruneUpdateLeftovers } from "./prune";
 import {
   FAILURE_LIMIT, HEALTHY_AFTER_MS, HEALTH_WAIT_S, HEALTH_WAIT_S_V3, buildLabel, healthyFile, failures, failuresFile, finishInstall, installLog, installLogTail, installOutcome, installScriptRunning,
@@ -13,7 +14,7 @@ import {
 export interface DeskBot {
   readonly id: string;
   readonly profile: { name: string; folder: string };
-  appNotice(text: string, choices?: { label: string; recommended?: boolean; detail?: string }[], onPick?: (index: number) => void, more?: { sourceID?: string }): unknown;
+  appNotice(text: string, choices?: { label: string; recommended?: boolean; detail?: string }[], onPick?: (index: number) => void, more?: { sourceID?: string; install?: DevInstallMeta }): unknown;
   relay(text: string, more?: { files?: string[] }): unknown;
   queueNote(note: string): void;
 }
@@ -119,14 +120,20 @@ ${appWorktree
     if (what) lines.push("", what);
     if (build.dirty) lines.push("", "It was built from uncommitted changes.");
     let sensitive = false;
+    // The same cautions, for the sidebar's Update button: with any of them its press asks first.
+    const warnings: DevInstallMeta["warnings"] = build.dirty ? ["dirty"] : [];
     if (running.commit && build.commit) {
       const changes = sensitiveChanges(from.profile.folder, running.commit, build.commit);
+      // Git could not compare them: the button does not treat that as "nothing changed".
+      if (changes === null) warnings.push("unknown");
       if (changes?.length) {
         sensitive = true;
+        warnings.push("bots");
         lines.push("", "⚠️ **It changes what bots are told or allowed to do:**", ...changes.map((change) => `- \`${change.file}\` +${change.added} −${change.removed}`));
         lines.push("", `To read it first: \`git -C ${from.profile.folder} diff ${running.commit.slice(0, 7)} ${build.commit.slice(0, 7)} -- ${changes.map((change) => change.file).join(" ")}\``);
       }
     } else {
+      warnings.push("unknown");
       lines.push("", "Which commits these are is not known, so changes to what bots may do cannot be shown.");
     }
     if (this.v3) lines.push("", "The Botling 3 window and botlingd stop for it; the old app is kept, and both start again on the new one.");
@@ -135,7 +142,7 @@ ${appWorktree
     main.appNotice(lines.join("\n"), [
       { label: sensitive ? `${install} anyway` : install, recommended: !sensitive },
       { label: "Not now", recommended: sensitive },
-    ], (index) => { void this.answer(build, from.id, what, index === 0); }, { sourceID: from.id });
+    ], (index) => { void this.answer(build, from.id, what, index === 0); }, { sourceID: from.id, install: { version: buildLabel(build), warnings } });
     from.queueNote(`(App: The user sees a card asking to install ${buildLabel(build)}. Nothing happens until they pick.)`);
   }
 

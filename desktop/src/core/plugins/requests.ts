@@ -503,7 +503,7 @@ export async function requested(this: RequestHost, method: string, params: unkno
     }
     case "app.card": {
       const { plugin, data } = this.asked(AppCardParams, params);
-      const index = await this.appPlugin(plugin).card(data.text, data.choices, data.source);
+      const index = await this.appPlugin(plugin).card(data.text, data.choices, data.source, data.install);
       return index === null ? null : { index };
     }
     case "app.tell": {

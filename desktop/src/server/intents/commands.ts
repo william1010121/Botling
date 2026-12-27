@@ -47,11 +47,13 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "bots.remove": intent,
   "settings.set": intent,
   "plugin.grant": intent,
+  "devInstall.install": intent,
 
   // Reads.
   "project.files": read,
   "project.preview": read,
   "chat.snapshot": read,
+  "devInstall.view": read,
   "chat.open": read,
   "chat.meta": read,
   "worker.cwd": read,

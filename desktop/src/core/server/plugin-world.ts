@@ -32,6 +32,7 @@ export type PluginWorldHost = Readonly<Pick<Core,
   | "componentsTick"
   | "createPluginBot"
   | "developerProject"
+  | "devInstall"
   | "epoch"
   | "event"
   | "followClaudeParts"
@@ -241,10 +242,11 @@ export class CorePluginWorld {
             if (!options.app) return null;
             try { const answer = await options.app.request("screenshot"); return answer.ok && answer.file ? answer.file : null; } catch { return null; }
           },
-          card: (text, choices, source) => new Promise((resolve) => {
+          card: (text, choices, source, install) => new Promise((resolve) => {
             const main = this.host.mainBot();
             if (!main) { resolve(null); return; }
-            main.appNotice(text, choices, choices ? (index) => resolve(index) : undefined, source ? { sourceID: source } : {});
+            const card = main.appNotice(text, choices, choices ? (index) => resolve(index) : undefined, source ? { sourceID: source } : {});
+            if (install && choices) this.host.devInstall.offer(card, install);
             if (!choices) resolve(null);
           }),
           tell: (botId, kind, text, files) => {

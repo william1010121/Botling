@@ -30,7 +30,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "bot.configure", "tickets.pane", "bot.restart", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
   "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
-  "updates.check", "updates.open", "updates.stage", "updates.restart", "usage.view", "doctor.view", "doctor.run", "doctor.updateClaude", "doctor.copy", "chat.reloadPage",
+  "updates.check", "updates.open", "updates.stage", "updates.restart", "devInstall.view", "devInstall.install", "usage.view", "doctor.view", "doctor.run", "doctor.updateClaude", "doctor.copy", "chat.reloadPage",
   "chat.badChart",
 ]);
 /** Commands main answers itself; everything else is forwarded to the core. */
@@ -239,6 +239,8 @@ export interface Results {
   "updates.open": { opened: boolean };
   "updates.stage": UpdateView;
   "updates.restart": { restarting: boolean };
+  "devInstall.view": import("./dev-install").DevInstallView;
+  "devInstall.install": { accepted: boolean };
   "chat.reloadPage": { reloaded: boolean };
   "boot.commit": Record<string, never>;
   "bot.settings": BotSettingsView;

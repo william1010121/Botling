@@ -37,6 +37,8 @@ export type SendHost = Readonly<Pick<Core,
   | "calledInPick"
   | "changeSetting"
   | "conversations"
+  | "devInstall"
+  | "mainBot"
   | "ignoreQuestion"
   | "maintainerId"
   | "makeBot"
@@ -72,6 +74,7 @@ export class CoreSend {
       }
       case "component.approve": return this.host.bot(cmd.botId).cards.componentApprove(cmd.messageId, cmd.index, cmd);
       case "settings.set": return this.host.changeSetting(cmd.change);
+      case "devInstall.install": return this.host.devInstall.install(this.host.mainBot(), cmd.cardId);
       case "bots.create": {
         const made = this.host.makeBot(cmd.name, cmd.job, { setUp: true });
         if (made.kind === "empty") throw new ContractError("bad_request", "A bot needs a name and a job.");
