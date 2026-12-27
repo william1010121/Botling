@@ -51,6 +51,7 @@ function folder(resume: boolean): string {
   writeFileSync(join(plugin, "host.mjs"), `import { writeFileSync } from "node:fs";
 export function activate(ccb) {
   ccb.hooks.beforeSend((message) => message.text + " [hooked]");
+  ccb.commands.register("held-probe.ping", () => "pong");
   ccb.events.on("turnStarted", () => writeFileSync(${JSON.stringify(join(dataDir, "heard-turn"))}, "heard"));
 }\n`);
   if (resume) {
@@ -114,6 +115,11 @@ describe("a bot is already working at start", () => {
     const head = await sent();
     expect(head.sent[0]).toContain("hello [hooked]");
     expect(head.ready).toEqual([true]);
+  });
+
+  it("starts them at once for a plugin command, which then runs", async () => {
+    const core = open(folder(false));
+    await expect(core.plugins.command(`${PLUGIN}.ping`)).resolves.toBe("pong");
   });
 
   it("a shutdown while held sends nothing and starts no host", async () => {
