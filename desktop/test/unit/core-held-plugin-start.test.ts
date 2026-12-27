@@ -72,6 +72,8 @@ function open(dataDir: string, extra: Partial<ConstructorParameters<typeof Core>
   return core;
 }
 
+/** A release far past the test's patience: only a start that is not waited for gets through. */
+const NEVER = { heldStartBounds: { releaseMs: 600_000, loadMs: 20_000 } };
 const sent = () => until(() => fixture.heads[0]?.sent.length ? fixture.heads[0] : null, { what: "the turn to reach the head" });
 
 describe("a bot is already working at start", () => {
@@ -109,7 +111,7 @@ describe("a bot is already working at start", () => {
   });
 
   it("starts them at once for your message, which passes the plugin's hook", async () => {
-    const core = open(folder(false));
+    const core = open(folder(false), NEVER);
     expect(core.plugins.host.pid).toBeNull();
     await core.sendWith(core.mainBot()!, "hello", { files: [] });
     const head = await sent();
@@ -118,8 +120,19 @@ describe("a bot is already working at start", () => {
   });
 
   it("starts them at once for a plugin command, which then runs", async () => {
-    const core = open(folder(false));
+    const core = open(folder(false), NEVER);
     await expect(core.plugins.command(`${PLUGIN}.ping`)).resolves.toBe("pong");
+  });
+
+  it("a turn you stop while it is held is not sent when the hosts have loaded", async () => {
+    const core = open(folder(true));
+    const bot = core.mainBot()!;
+    await bot.stop(bot.turn!.id);
+    await core.startPlugins();
+    await until(() => core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "the plugin" });
+    // Past the held turn's own look at the hosts.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(fixture.heads.flatMap((head) => head.sent)).toEqual([]);
   });
 
   it("a shutdown while held sends nothing and starts no host", async () => {
