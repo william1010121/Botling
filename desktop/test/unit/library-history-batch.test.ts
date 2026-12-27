@@ -68,6 +68,16 @@ describe("LibraryGit.hasPreviousAll", () => {
     compare(r, [...r.names(), "one"]);
   });
 
+  it("equals them when git is set not to list the first commit's files", () => {
+    const r = repo();
+    r.write("two", "v1");
+    r.commit();
+    r.write("two", "v2");
+    r.commit();
+    r.run("config", "log.showroot", "false");
+    expect(compare(r)).toEqual({ two: true });
+  });
+
   it("equals them on an empty repository and one with no commit for any component", () => {
     const r = repo();
     r.write("a", "v1");

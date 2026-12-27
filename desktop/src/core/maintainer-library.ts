@@ -179,7 +179,8 @@ export class LibraryGit {
       return parts.map((_, i) => parts.slice(0, i + 1).join("/")).filter((path) => wanted.has(path));
     };
     // Each commit: "\x01<hash> <parents>", then "\n<file>" and more files, every one ended by a NUL.
-    const log = output(["log", "--format=%x01%H %P", "-z", "--name-only", "--no-renames", "--no-show-signature"]);
+    // `--root`: the first commit's files are listed whatever `log.showroot` says.
+    const log = output(["log", "--root", "--format=%x01%H %P", "-z", "--name-only", "--no-renames", "--no-show-signature"]);
     if (log === null) return null;
     const count = new Map<string, number>();
     let touched = new Set<string>();
