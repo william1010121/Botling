@@ -14,6 +14,7 @@ import { runWatch } from "../../src/core/routine-watch";
 import { BotContext } from "../../src/core/bot/context";
 import { BotRoutines, type RoutinesHost } from "../../src/core/bot/bot-routines";
 import { BotWorkers } from "../../src/core/bot/workers";
+import { SubagentBook } from "../../src/core/subagents";
 import { ScheduledRoutineStore } from "../../src/core/routines";
 import {
   parseWaitArgs, PROGRESS_EVERY_MS, PROGRESS_FIRST_MS, startProgressCheck, WorkerCore,
@@ -72,12 +73,17 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
   const waitChecked: unknown[][] = [];
   let routines!: BotRoutines;
   let n = 0;
-  const bot = { engine: "claude" as const, subagents: { get: () => ({ type: "claude-worker" }) }, workerHostFor: () => core } as Record<string, unknown>;
+  // The real notes of a worker's row (what its check and its app_progress last said), on a stub row.
+  const rows = new SubagentBook();
+  const row = (id: string) => ({ id, type: "claude-worker", wait: { routine: core?.get(id)?.wait?.routine } });
+  const bot = { engine: "claude" as const, subagents: { get: row, checked: rows.checked.bind(rows), progressed: rows.progressed.bind(rows), notesOf: rows.notesOf.bind(rows) }, workerHostFor: () => core } as Record<string, unknown>;
   const ctx = (parts: Record<string, unknown>): BotContext =>
     Object.create(BotContext.prototype, Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, { value }])));
   const workers = new BotWorkers({} as never, ctx({ members: [bot], log: () => {} }));
   Object.defineProperty(workers, "workerViews", { get: () => new Map(core.all().map((record) => [record.id, record])) });
   Object.defineProperty(workers, "workerHostFor", { value: () => core });
+  // No chat to tell of a changed row here.
+  Object.defineProperty(workers, "subagentChanged", { value: () => {} });
   bot.workers = workers;
   core = new WorkerCore({
     store, port, sink: { item: (item) => events.push(item) }, adapters: [adapter], ownerSessionId: () => hooks.session ?? "coord", sessionScoped, log: () => {},
@@ -107,7 +113,8 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     waitingTask: (...args) => workers.waitingTask(...args),
     wakeWorker: (...args) => (hooks.wake ?? workers.wakeWorker.bind(workers))(...args),
     endWorkerWait: (...args) => (hooks.end ?? workers.endWorkerWait.bind(workers))(...args),
-    workerWaitChecked: (...args) => { waitChecked.push(args); },
+    workerWaitChecked: (...args) => { waitChecked.push(args); workers.workerWaitChecked(...args); },
+    workerJobFull: (...args) => workers.workerJobFull(...args),
   };
   routines = new BotRoutines(host, ctx({
     options: { deferStartup: true, ledger: { record() {}, forget() {} } },
@@ -319,6 +326,116 @@ describe("a waiting worker whose coordinator started a new conversation", () => 
     await until(() => h.reports.length > 0);
     expect(h.core.get(id)!.wait).toBeUndefined();
   });
+});
+
+// A job whose progress reads complete may still be in its last steps: its check runs every minute until it says so.
+describe("a waiting worker whose progress reads complete", () => {
+  /** The clock is the test's: the check's own times come from it too. */
+  async function clocked(body: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-27T12:00:05Z") });
+    try { await body(); } finally { vi.useRealTimers(); }
+  }
+  /** `seconds` on, the clock looks; says whether a check ran. */
+  const after = async (h: App, seconds: number) => {
+    const before = h.waitChecked.length;
+    vi.setSystemTime(Date.now() + seconds * 1000);
+    h.routines.checkRoutines(Date.now());
+    await watchesOver(h.routines);
+    await drainMicrotasks();
+    return h.waitChecked.length > before;
+  };
+  /** Waiting every ten minutes, its first scheduled check done. */
+  const parked = async (args: Record<string, unknown> = {}) => {
+    const h = app();
+    const id = await h.waiting({ every_minutes: 10, ...args });
+    expect(await after(h, 10 * 60)).toBe(true);
+    return { h, id };
+  };
+  const reading = (current: number, total = 2836): ProgressReading =>
+    ({ label: "files", command: "count", progress: { current, total, percent: total ? 100 * current / total : 0 } });
+
+  it("from app_progress: checked every minute, woken only when the check says done", () => clocked(async () => {
+    const { h, id } = await parked();
+    h.workers.workerProgress("claude", id, reading(2000));
+    expect(await after(h, 75)).toBe(false);
+    h.workers.workerProgress("claude", id, reading(2836));
+    expect(await after(h, 1)).toBe(true);
+    expect(await after(h, 45)).toBe(false);
+    expect(await after(h, 15)).toBe(true);
+    expect(h.adapter.starts).toHaveLength(1);
+    h.state("DONE\n");
+    expect(await after(h, 60)).toBe(true);
+    expect(h.adapter.starts).toHaveLength(2);
+    expect(h.scheduled()[0]!.state).toBe("fired");
+  }));
+
+  it("from the check's own output, and back to its interval when the reading falls", () => clocked(async () => {
+    const h = app();
+    h.state("2836/2836\n");
+    await h.waiting({ every_minutes: 10 });
+    expect(await after(h, 10 * 60)).toBe(true);
+    expect(await after(h, 60)).toBe(true);
+    h.state("10/2836\n");
+    expect(await after(h, 60)).toBe(true);
+    expect(await after(h, 75)).toBe(false);
+    expect(await after(h, 10 * 60)).toBe(true);
+    expect(h.adapter.starts).toHaveLength(1);
+  }));
+
+  it.each([
+    { how: "not full", value: reading(2835) },
+    { how: "a total of nothing", value: reading(0, 0) },
+    { how: "unreadable", value: { label: "files", command: "count" } },
+    { how: "cleared", value: null },
+  ])("keeps its interval when the reading is $how", ({ value }) => clocked(async () => {
+    const { h, id } = await parked();
+    h.workers.workerProgress("claude", id, reading(2836));
+    h.workers.workerProgress("claude", id, value);
+    expect(await after(h, 75)).toBe(false);
+  }));
+
+  it("an early check that cannot run does not count: only the scheduled ones make the check broken", () => clocked(async () => {
+    const { h, id } = await parked({ command: "exit 255" });
+    h.workers.workerProgress("claude", id, reading(2836));
+    for (let i = 0; i < 6; i++) expect(await after(h, 60)).toBe(true);
+    expect(h.adapter.starts).toHaveLength(1);
+    expect(h.scheduled()[0]!.wait).toMatchObject({ broken: 1, result: "broken" });
+    // The schedule's own checks still do.
+    await after(h, 10 * 60);
+    expect(h.adapter.starts).toHaveLength(1);
+    await after(h, 10 * 60);
+    expect(h.adapter.starts).toHaveLength(2);
+    expect(h.adapter.starts[1]!.words).toContain("app_wait");
+  }));
+
+  it("never runs a check beside one still under way", () => clocked(async () => {
+    const { h, id } = await parked();
+    h.workers.workerProgress("claude", id, reading(2836));
+    vi.setSystemTime(Date.now() + 2 * MINUTE);
+    h.routines.checkRoutines(Date.now());
+    h.routines.checkRoutines(Date.now() + 5 * MINUTE);
+    const before = h.waitChecked.length;
+    await watchesOver(h.routines);
+    expect(h.waitChecked.length).toBe(before + 1);
+  }));
+
+  it("a hand-over that did not go through is tried again at the interval, not every minute", () => clocked(async () => {
+    const { h, id } = await parked();
+    h.hooks.wake = async () => "gone";
+    h.hooks.end = async () => false;
+    h.workers.workerProgress("claude", id, reading(2836));
+    h.state("DONE\n");
+    expect(await after(h, 60)).toBe(true);
+    expect(await after(h, 75)).toBe(false);
+  }));
+
+  it("comes back after a restart with the next reading", () => clocked(async () => {
+    const { h: before, id } = await parked();
+    const h = app(before.folder, before.store);
+    expect(await after(h, 75)).toBe(false);
+    h.workers.workerProgress("claude", id, reading(2836));
+    expect(await after(h, 1)).toBe(true);
+  }));
 });
 
 const WINDOW = 50 * MINUTE;
