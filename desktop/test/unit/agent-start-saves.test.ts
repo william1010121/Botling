@@ -54,11 +54,13 @@ describe("agents.json writes during the start projection", () => {
 
     const saves = vi.spyOn(AgentStore.prototype, "save");
     const seen = vi.spyOn(AgentRegistry.prototype, "observe");
+    const batched = vi.spyOn(AgentRegistry.prototype, "startProjection");
     const core = h.open();
     try {
       saves.mockClear(); // the constructor's reconcile writes once
       await new Promise((resolve) => setImmediate(resolve));
       expect(seen.mock.calls.length).toBe(BOTS * WORKERS); // the projection did run
+      expect(batched.mock.calls.length).toBe(BOTS); // every worker core's went through the batch
       expect(core.agents.all.length).toBe(FINISHED_KEEP);
       expect(saves.mock.calls.length).toBeLessThanOrEqual(1);
     } finally { await core.shutdown(); }
@@ -84,6 +86,41 @@ describe("AgentRegistry.startProjection", () => {
     registry.observe(host, sub("a0", { status: "failed" }));
     expect(saves.mock.calls.length).toBe(2);
     expect(statesOnDisk(dir)).toContain("a0:failed");
+  });
+
+  it("writes the state changes of a projection once", async () => {
+    const dir = tempDir("agents-batch-changes");
+    const registry = new AgentRegistry(new AgentStore(dir));
+    for (const id of ["x", "y"]) registry.observe(host, sub(id));
+    const saves = vi.spyOn(AgentStore.prototype, "save");
+    registry.startProjection(() => { for (const id of ["x", "y"]) registry.observe(host, sub(id, { status: "failed" })); });
+    await turn();
+    expect(saves.mock.calls.length).toBe(1);
+    expect(statesOnDisk(dir)).toEqual(["x:failed", "y:failed"]);
+  });
+
+  it("does not write for a new record that the retention removes at once", async () => {
+    const dir = tempDir("agents-left-out");
+    const registry = new AgentRegistry(new AgentStore(dir));
+    registry.startProjection(() => { for (let i = 0; i < FINISHED_KEEP; i++) registry.observe(host, sub(`kept-${i}`, { status: "completed" })); });
+    await turn();
+    const saves = vi.spyOn(AgentStore.prototype, "save");
+    registry.observe(host, sub("old", { status: "completed", endedAt: toSwiftDate(Date.now() - 3_600_000) }));
+    expect(registry.byNative(A, "codex", "old")).toBeUndefined();
+    expect(saves.mock.calls.length).toBe(0);
+  });
+
+  it("a failed end write stays owed and the next projection writes it", async () => {
+    const dir = tempDir("agents-batch-failed");
+    const registry = new AgentRegistry(new AgentStore(dir));
+    const saves = vi.spyOn(AgentStore.prototype, "save").mockImplementationOnce(() => { throw new Error("disk full"); });
+    registry.startProjection(() => { registry.observe(host, sub("kept")); });
+    await turn();
+    expect(statesOnDisk(dir)).toEqual([]);
+    registry.startProjection(() => {});
+    await turn();
+    expect(saves.mock.calls.length).toBe(2);
+    expect(statesOnDisk(dir)).toEqual(["kept:running"]);
   });
 
   it("a projection that throws neither stops the others nor leaves writes off", async () => {
