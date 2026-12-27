@@ -206,6 +206,32 @@ it("shows what app_wait's check last printed: its numbers, the worker's last wor
   }
 });
 
+it("shows the registered progress on a waiting row, over the check's numbers, which fill in when it has none", async () => {
+  const book = new SubagentBook([record({ status: "completed", wait: { routine: "r", label: "the job", until: 1 } }) as never]);
+  const rows: Row[] = [{ id: "a", title: "A", status: "completed", startedAt: NOW, wait: { routine: "r", label: "the job", lastCheck: NOW - 1 } }];
+  const read = async () => (await new BotWaits(booked(book, rows), () => NOW).rows())[0]!;
+  const bar = { current: 55, total: 144, percent: 38.2 };
+  book.checked("a", { routine: "r", command: "check", output: "running\n", broken: false });
+  book.progressed("a", { label: "runs done", command: "count", progress: bar });
+  let row = await read();
+  expect(row).toMatchObject({ on: { type: "check", text: "the job" }, label: "runs done", command: "count", progress: bar, lastCheck: NOW - 1 });
+  expect(row.line).toBeUndefined();
+  book.checked("a", { routine: "r", command: "check", output: "93/288\n", broken: false });
+  expect((await read()).progress).toEqual(bar);
+  // No number of its own: the check's, and an unreadable command does not hide it.
+  book.progressed("a", { label: "runs done", command: "count", failed: true });
+  row = await read();
+  expect(row).toMatchObject({ label: "runs done", progress: { current: 93, total: 288 } });
+  expect(row.unreadable).toBeUndefined();
+  // Neither has one.
+  book.checked("a", { routine: "r", command: "check", output: "running\n", broken: false });
+  row = await read();
+  expect(row).toMatchObject({ label: "runs done", unreadable: true });
+  expect(row.progress).toBeUndefined();
+  book.progressed("a", { label: "runs done", command: "count", line: "55" });
+  expect((await read()).line).toBe("55");
+});
+
 it("names a working worker's command by its description, keeps the command, and adds the progress it registered", async () => {
   const book = new SubagentBook([record({}) as never]);
   book.text("a", "Running the sweep now; the table comes next.");

@@ -703,6 +703,95 @@ describe("a worker's app_progress", () => {
     expect(h.checks).toHaveLength(4);
   }));
 
+  /** A run that registered its progress, asked the app to wait, and ended. */
+  const parked = async () => {
+    const w = await working();
+    const { h, id } = w;
+    await h.core.registerProgress(id, ARGS);
+    await h.checks[0]!.answer("55/144\n");
+    await h.core.registerWait(id, { label: "job", command: "cat state.txt", every_minutes: 5 });
+    h.adapter.handles.get(id)!.emit(done("Waiting."));
+    await drainMicrotasks();
+    return w;
+  };
+
+  /** The command is over: nothing on the row, and no further check. */
+  const over = async (h: Awaited<ReturnType<typeof parked>>["h"]) => {
+    const ran = h.checks.length;
+    expect(h.shown.at(-1)![1]).toBeNull();
+    await vi.advanceTimersByTimeAsync(3 * PROGRESS_EVERY_MS);
+    expect(h.checks).toHaveLength(ran);
+  };
+
+  it("goes on while the app waits for the run's job, and stops once the woken run ends", () => timed(async () => {
+    const { h, id, last } = await parked();
+    expect(h.core.get(id)).toMatchObject({ status: "done", wait: { label: "job" } });
+    expect(last()).toMatchObject({ progress: { current: 55 } });
+    await later();
+    await h.checks[1]!.answer("60/144\n");
+    expect(last()).toMatchObject({ progress: { current: 60 } });
+    // Woken: the resumed run carries it, as the job may still run.
+    h.state("DONE\n");
+    vi.useRealTimers();
+    await h.tick();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    expect(h.adapter.starts).toHaveLength(2);
+    expect(h.core.get(id)!.wait).toBeUndefined();
+    expect(last()).toMatchObject({ progress: { current: 60 } });
+    h.adapter.handles.get(id)!.emit(done("All done."));
+    await drainMicrotasks();
+    await over(h);
+  }));
+
+  it("the woken run can clear it", () => timed(async () => {
+    const { h, id } = await parked();
+    await h.core.sendToWorker(id, "How is it?", "coordinator");
+    await h.core.registerProgress(id, {});
+    await over(h);
+  }));
+
+  it("stays through a message's run that leaves the wait, and after that run ends", () => timed(async () => {
+    const { h, id, last } = await parked();
+    await h.core.sendToWorker(id, "How is it?", "coordinator");
+    h.adapter.handles.get(id)!.emit(done("Still going."));
+    await drainMicrotasks();
+    expect(h.core.get(id)!.wait).toBeDefined();
+    expect(last()).toMatchObject({ progress: { current: 55 } });
+  }));
+
+  it("stays when a message's run could not start", () => timed(async () => {
+    const { h, id, last } = await parked();
+    h.adapter.refuse = "no";
+    await h.core.sendToWorker(id, "How is it?", "coordinator");
+    await drainMicrotasks();
+    expect(h.core.get(id)!.wait).toBeDefined();
+    expect(last()).toMatchObject({ progress: { current: 55 } });
+  }));
+
+  it.each(["the user stops it", "it is cancelled", "its routine is cancelled", "the app closes"])("stops when the wait ends because %s", (how) => timed(async () => {
+    const { h, id, last } = await parked();
+    expect(last()).not.toBeNull();
+    if (how === "the user stops it") await h.core.stopWorker(id);
+    else if (how === "it is cancelled") await h.core.cancel(id);
+    else if (how === "the app closes") await h.core.close();
+    else {
+      new ScheduledRoutineStore(join(h.folder, "scheduled-routines.json")).perform({ operation: "cancel", id: h.scheduled()[0]!.id });
+      h.routines.checkRoutines(Date.now());
+    }
+    await drainMicrotasks();
+    await over(h);
+  }));
+
+  it("stops when a run that asked to wait fails", () => timed(async () => {
+    const { h, id } = await working();
+    await h.core.registerProgress(id, ARGS);
+    await h.core.registerWait(id, { label: "job", command: "cat state.txt" });
+    h.adapter.handles.get(id)!.emit(crashed);
+    await drainMicrotasks();
+    expect(h.core.get(id)!.wait).toBeUndefined();
+    await over(h);
+  }));
+
   it("stopping it ends the check under way and its whole process group", async () => {
     let pid = 0;
     const stop = startProgressCheck({ label: "x", command: "sleep 30; echo 1/2" },
