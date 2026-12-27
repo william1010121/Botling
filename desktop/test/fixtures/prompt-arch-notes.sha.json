@@ -137,6 +137,7 @@
     "ruleAsNote": { "args": [["«rule»"]], "sha": "c6d469c36848a91b" },
     "runningNote": { "args": [["a run failed","Say so.","- run x"]], "sha": "14d8b19af4b55bb7" },
     "savedMemoryNote": { "args": [["«memoryFile»","«memory»"]], "sha": "4e6bdba27c746d37" },
+    "stillHeldNote": { "args": [["«running»"]], "sha": "501e1cf33ec384fd" },
     "stillRunningNote": { "args": [[["«title»"]]], "sha": "0a867472e8984a15" },
     "subBotTagRetired": { "args": [["«tags»"]], "sha": "6204ae2542435b60" },
     "subagentUnsaid": { "args": [["«names»"]], "sha": "d5afcc52aa5935bd" },

@@ -4,7 +4,7 @@
 import { earlierReportText, type Proc } from "../agent/claude-worker-proc";
 import { REPORT_LIMIT } from "./report";
 import { endedLines, endNotices, handLate, type LateHost } from "../agent/late-background";
-import { neverFinishedNote, stillRunningNote, unreadWordsNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
+import { neverFinishedNote, stillHeldNote, stillRunningNote, unreadWordsNote, workerEndedNote, workerLateNote } from "../prompt-arch/notes";
 
 /** What the late path needs of the adapter; `window` null: off for this process's model. */
 export interface LateContext {
@@ -41,9 +41,7 @@ export function tellHeld(context: LateContext, proc: Proc): boolean {
   const r = proc.record, text = proc.monitorHold?.result.text;
   if (!context.host || context.closed() || !r || text === undefined) return false;
   const running = commandTitles(proc).map((title) => title.replace(/\s+/g, " ").slice(0, 200)).join("; ");
-  return context.host.tellOwner(r.id, `(App: a background command of this worker is still running and has printed nothing for a while: ${running}. `
-    + `The results below may be incomplete. The worker's run is not over: what waits for it has not started, and its final report follows when the command ends, `
-    + `the worker is stopped or the wait limit is reached.)\n\n${text}`);
+  return context.host.tellOwner(r.id, `${stillHeldNote(running)}\n\n${text}`);
 }
 
 const workerOf = (id: string, r: NonNullable<Proc["record"]>) => ({ id, name: r.name, group: r.group, task: r.instructions });

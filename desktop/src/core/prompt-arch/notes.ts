@@ -355,6 +355,13 @@ export function stillRunningNote(titles: readonly string[]): string {
   return `(App: Still running in the background when this report went out: ${titles.map((t) => JSON.stringify(t)).join(", ")}. How it ends comes as another message.)`;
 }
 
+/** kind: watch-alert. Over a held report told as a note while its commands still run (claude-late.ts `tellHeld`). */
+export function stillHeldNote(running: string): string {
+  return `(App: a background command of this worker is still running and has printed nothing for a while: ${running}. `
+    + `The results below may be incomplete. The worker's run is not over: what waits for it has not started, and its final report follows when the command ends, `
+    + `the worker is stopped or the wait limit is reached.)`;
+}
+
 /** kind: interrupted */
 export function neverFinishedNote(titles: readonly string[]): string {
   return `(App: Background work ${titles.map((t) => JSON.stringify(t)).join(", ")} never finished: it went away with its process.)`;
