@@ -474,6 +474,30 @@ describe("a held report behind a command that says nothing more", () => {
     expect(x.notes).toHaveLength(1);
   });
 
+  it("the command ending inside the window after the note wakes the worker, and one report releases what waits", async () => {
+    const x = await held({ keepAliveFor: () => 60 * 60_000 });
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    expect(end(x.h, x.head, "bg1", "build done")).toBe(false);
+    notReleased(x);
+    x.h.say(x.head, { kind: "init", sessionId: "" });
+    x.h.result(x.head, "The zip is verified.");
+    await wait(QUIET * 2);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.reports[0]!.text.split("Done: the zip is written.")).toHaveLength(2);
+    expect(x.h.reports[0]!.text).toContain("The zip is verified.");
+    expect(x.h.heads).toHaveLength(2);
+    expect(x.notes).toHaveLength(1);
+  });
+
+  it("an owner that never takes the note does not keep the report past the long cap", async () => {
+    const x = await held();
+    x.taking.notes = false;
+    await wait(BACKGROUND_WAIT_CAP_MS + 120_000);
+    expect(x.h.reports).toHaveLength(1);
+    expect(x.h.heads).toHaveLength(2);
+  });
+
   it("the long cap releases it, saying the command still runs", async () => {
     const x = await held();
     await wait(BACKGROUND_WAIT_CAP_MS + 120_000);
