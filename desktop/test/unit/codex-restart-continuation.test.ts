@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CoreHarness, MAIN } from "../core-harness";
 import { ledgerRecords, tempDir, until } from "../helpers";
@@ -285,11 +285,11 @@ it.each(["idle", "own turn cut off"])("tells a Codex head once of its Claude wor
   expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
 });
 
-it.each(["Codex worker at work", "Codex worker mid-tool", "Codex worker owing a report", "own turn cut off"])("still refuses a changed tool list while the old thread holds work (%s)", async (kind) => {
+it.each(["Codex worker at work", "Codex worker mid-tool", "Codex worker owing a report", "own turn cut off", "missing thread mapping"])("still refuses a changed tool list while the old thread holds work, or with no thread mapped (%s)", async (kind) => {
   const f = fixture();
   const { a, worker } = await withClaudeWorker(f);
   let codex: { id: string } | undefined;
-  if (kind !== "own turn cut off") {
+  if (kind !== "own turn cut off" && kind !== "missing thread mapping") {
     const task = kind === "Codex worker at work" ? "/slowworker" : kind === "Codex worker mid-tool" ? "/holdtool" : "finished evidence";
     const handoff = await send(a, `/worker ${task}`);
     await finished(a, handoff.turnId);
@@ -300,11 +300,14 @@ it.each(["Codex worker at work", "Codex worker mid-tool", "Codex worker owing a 
       return existsSync(path) && readFileSync(path, "utf8").includes('"type":"commandExecution"');
     }, { what: "unfinished worker tool" });
     await prepare(a);
+  } else if (kind === "missing thread mapping") {
+    await prepare(a);
   } else {
     await startRestart(a);
     await a.kill();
   }
   const original = changeToolList(f);
+  if (kind === "missing thread mapping") rmSync(join(f.dir, "codex-threads", f.entry().sessionId.toLowerCase()));
   editLedger(f.dir, worker.id, owes("HELD-REPORT evidence"));
   if (kind === "Codex worker owing a report") editLedger(f.dir, codex!.id, owes("CODEX-REPORT evidence"));
   const before = f.calls().length;
