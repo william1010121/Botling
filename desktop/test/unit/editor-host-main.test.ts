@@ -423,7 +423,7 @@ it.each([false,true])('a cover hands the keyboard from the focused chat to the s
  vi.mocked(contents.isFocused).mockImplementation(()=>chatFocused);
  f.owner.isVisible=()=>true;f.owner.isFocused=()=>true;
  vi.mocked(f.view.setVisible).mockImplementation(visible=>{order.push(`visible:${visible}`);if(!visible)chatFocused=false;});
- shellFocus.mockImplementation(()=>{order.push('shell');chatFocused=false;});
+ shellFocus.mockImplementation(()=>{order.push('shell');chatFocused=false;vi.mocked(f.owner.webContents.isFocused).mockReturnValue(true);});
  vi.mocked(contents.focus).mockImplementation(()=>{order.push('chat');chatFocused=true;});
  f.layout({revealImmediately});
  // Before any decoded snapshot: an Esc pressed right after the overlay opens reaches the shell.
