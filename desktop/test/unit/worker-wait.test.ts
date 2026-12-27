@@ -920,7 +920,7 @@ describe("a worker's app_progress", () => {
       engine: "codex", adapter: "codex-thread", name: "Trainer", instructions: "Train", ownerSessionId: "coord", run: 1, status: "done",
       report: { state: "none", text: "", status: "done", attempts: 0 }, engineData: {},
       wait: { routine: `r${n}`, label: "job", until: Date.now() + MINUTE, run: 1, progress: { label: "runs", command: "sleep 30", folder } }, ...more });
-    writeFileSync(join(profile.storeDir, "worker-ledger.json"), JSON.stringify({ v: 3, imported: [],
+    writeFileSync(join(profile.storeDir, "worker-ledger.json"), JSON.stringify({ version: 3, imported: [],
       records: [saved(1), saved(2, { startedBy: { plugin: "design-duel", hash: "0a1b2c3d4e5f" } })] }));
     const running = new Set<number>(), started: number[] = [];
     const bot = new Bot({ profile, deferStartup: true, ledger: fake<ProcessLedger>({ record: (pid) => { running.add(pid); started.push(pid); }, forget: (pid) => { running.delete(pid); } }),
