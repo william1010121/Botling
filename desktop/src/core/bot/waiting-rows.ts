@@ -98,7 +98,7 @@ export class BotWaits {
       const said = words ? { said: cleanLine(words.title) } : {};
       // What its app_progress says: registered in this run, or in the one that left the wait.
       const registered = notes?.progress;
-      const progress = registered ? { label: cleanLine(registered.label, 80), command: cleanLine(registered.command),
+      const progress: Partial<Pick<WaitRow, "label" | "command" | "unreadable" | "progress" | "line">> = registered ? { label: cleanLine(registered.label, 80), command: cleanLine(registered.command),
         ...(registered.failed ? { unreadable: true as const } : {}),
         // With no number to draw, what the command printed is shown as it is.
         ...(registered.progress ? { progress: registered.progress } : registered.line ? { line: registered.line } : {}) } : {};
