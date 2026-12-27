@@ -224,7 +224,7 @@ describe("Settings is drawn from the slots", () => {
   it("draws the core pages the plugin registered, in the nav", async () => {
     shell = await loadSettingsShell(null);
     await mountSheet(null);
-    expect(tabs()).toEqual(["General", "Appearance", "Shortcuts", "Models & workers", "Permissions", "Chat & reports", "Skills", "Engine setup", "Plugins", "Updates", "Developer"]);
+    expect(tabs()).toEqual(["General", "Appearance", "Shortcuts", "Models & workers", "Permissions", "Chat & reports", "Skills", "Machine prompt", "Engine setup", "Plugins", "Updates", "Developer"]);
   });
 });
 
@@ -273,12 +273,12 @@ describe("a settings plugin that is not there shows the shell's 'unavailable' li
     const view = fixture();
     shell = await loadSettingsShell(view);
     await mountSheet(view);
-    expect(tabs()).toHaveLength(14);
+    expect(tabs()).toHaveLength(15);
     await act(async () => { shell!.host.unload(SETTINGS_PLUGIN); await vi.waitFor(() => expect(rendererKernel.state(SETTINGS_PLUGIN)).toBe("absent")); });
     unavailable();
     await act(async () => { await shell!.host.start(); });
     expect(q(".settings-unavailable")).toBeNull();
-    expect(tabs()).toHaveLength(14);
+    expect(tabs()).toHaveLength(15);
   });
 
   it("the kernel unloaded it behind the host's back", async () => {

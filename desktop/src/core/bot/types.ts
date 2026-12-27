@@ -147,6 +147,8 @@ export interface BotOptions {
   plugins?: () => { dirs: string[]; env: Record<string, string>; tools?: string[]; skillRoots?: string[]; mcpServers?: Record<string, unknown>; externalMcp?: Record<string, unknown> };
   /** What the plugins' Claude parts are now (`PluginRegistry.claudeStamp`, 1.x's `pluginStamp`). */
   pluginStamp?: () => string[];
+  /** The user's instructions for a machine (this one, or a satellite by id); "" when none. */
+  machinePrompt?: (satelliteId?: string) => string;
   tabToolStamp?: () => string | undefined;
   tabTools?: () => TabMcpTool[];
   /** app_settings and app_restart_bot (app-settings.ts): only the developer project's manager gets it; its gate is checked at every call. */

@@ -277,6 +277,7 @@ export class BotWorkers extends BotWorkerWaits {
       rules: () => this.options.orchestrationRules?.(),
       shotCommand: () => this.options.shotCommand?.() ?? null,
       coordinatorName: () => this.profile.name,
+      machinePrompt: () => this.options.machinePrompt?.() ?? "",
       subagentModel: () => this.owner.choices().subagentModel,
       subagentEffort: () => this.owner.choices().subagentEffort,
       pluginDirs: () => this.options.plugins?.().dirs ?? [],

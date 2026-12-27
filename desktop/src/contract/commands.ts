@@ -10,6 +10,7 @@ import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 import { PEER_COMMANDS, PEER_COMMAND_TYPES } from "./peer";
 import { SATELLITE_COMMANDS, SATELLITE_COMMAND_TYPES } from "./satellites";
+import { MACHINE_PROMPT_COMMANDS } from "./machine-prompts";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -572,9 +573,10 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("plugins.file"), name: PluginName, path: z.string().min(1).max(1_000) }),
   /** Main only: the picture a component's data named, by its token. */
   z.strictObject({ type: z.literal("card.image"), token: z.string().regex(/^[0-9a-f]{40}$/) }),
+  ...MACHINE_PROMPT_COMMANDS,
 ] as const;
-/** The user's own lists of what a bot may do unasked, and their presses that install a build: never granted to a plugin (`grantAllows` refuses them too). */
-export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install"] as const;
+/** The user's own lists of what a bot may do unasked, their per-machine instructions, and their presses that install a build: never granted to a plugin (`grantAllows` refuses them too). */
+export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install", "machinePrompts.get", "machinePrompts.set"] as const;
 type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
 /**

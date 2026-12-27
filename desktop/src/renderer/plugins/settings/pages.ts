@@ -14,6 +14,7 @@ export const SETTINGS_GROUPS: { title: string; pages: (SettingsPage & { id: Core
     { id: "permissions", title: "Permissions", terms: "permissions auto ask full access bypass approvals sandbox yolo antigravity session results publish artifact local html reports" },
     { id: "chat", title: "Chat & reports", terms: "chat summaries catch-up unread interval threshold prompt reports publish artifact local html results" },
     { id: "skills", title: "Skills", terms: "skills skill special shared common categories category bots pending apply idle ego-browser clean-flowchart 技能 共用 特殊 待套用" },
+    { id: "machine", title: "Machine prompt", terms: "machine prompt instructions this mac satellite every bot worker rules 機器 提示詞 指示 這台" },
   ] },
   { title: "Connect", pages: [
     { id: "setup", title: "Engine setup", terms: "doctor command-line tools claude codex antigravity install version login sign in check health acp runtime path verify gemini mcp" },

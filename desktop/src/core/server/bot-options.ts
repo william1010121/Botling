@@ -2,6 +2,7 @@
 // options and the plugins, every callback reading the core when asked. What it borrows from `Core` is the narrow `BotOptionsHost` below,
 // used as `this.host.x`; the child-chat rows it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
+import { machinePromptFor, machinePromptStamp } from "../machine-prompts";
 import { join } from "node:path";
 import type { ResultOf } from "../../contract/results";
 import { Bot } from "../bot";
@@ -188,7 +189,9 @@ export class CoreBotOptions {
         ...commonSkillsStamp(join(this.host.options.dataDir, "common-skills")),
         ...specialSkillsStamp(this.host.specialSkills(profile)),
         ...externalMcpStamp(readSettings(Layout.settings(this.host.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.host.plugins.registry).claude) }),
+        ...machinePromptStamp(this.host.options.dataDir),
       ],
+      machinePrompt: (satelliteId) => machinePromptFor(this.host.options.dataDir, satelliteId),
       launch: () => launchSettings(readSettings(Layout.settings(this.host.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist: a guest's `Bot` may not be made yet, and `bot(id)`
       // throws for that, which took the whole core down at start. The profile list is complete by then; an unknown id is

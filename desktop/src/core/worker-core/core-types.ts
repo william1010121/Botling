@@ -11,6 +11,9 @@ import type { WorkerWaits } from "./wait";
 import type { StartedBy } from "./started-by";
 import type { WorkerCore } from "./core";
 
+/** The most UTF-16 units one brief or follow-up message may have. */
+export const MAX_WORDS = 64_000;
+
 /** The coordinator end of report delivery (Claude: an app message; Antigravity: a queued report prompt; Codex: a turn with the tool output). */
 export interface CoordinatorPort {
   /** Claude: "none"; Codex, Antigravity: "checkpoint". */

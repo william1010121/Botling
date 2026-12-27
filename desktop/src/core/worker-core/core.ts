@@ -39,6 +39,7 @@ import { isReportWriter, firstText, WorkerChoices } from "./choice";
 import type {
   CheckpointArgs, CheckpointResult, ChoiceReceipt, HandoffResult, MessageArgs, MessageResult, NotifyResult, ReconcileArgs, ReconcileResult, WorkerCoreOptions,
 } from "./core-types";
+import { MAX_WORDS } from "./core-types";
 import { settleAtLoad, withWake } from "./settle-at-load";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
@@ -51,7 +52,6 @@ export type {
 
 export { CLEANUP_FAILED_NOTE, UNRESOLVED_REPORT, workerRequestId } from "./lives";
 export { CHECKPOINT_OUTCOMES };
-const MAX_WORDS = 64_000;
 
 export { settleAtLoad, isReportWriter };
 

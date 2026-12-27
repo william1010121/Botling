@@ -5,6 +5,7 @@ import { htmlDataPath, htmlDraftDataPath, htmlRenderAnswer, readHtmlRender } fro
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import { slowPerf } from "../perf-slow";
 import { ChatSearch } from "../chat-search";
+import { readMachinePrompts, setMachinePrompt } from "../machine-prompts";
 import type { ChatRecord } from "../store/records";
 import { ticketsOf } from "../bot/tickets";
 import { waitsOf } from "../bot/waiting-rows";
@@ -259,6 +260,13 @@ export class CoreCommands {
       case "waiting.list": return this.host.waiting();
       case "waiting.ignore": return this.host.ignoreWaiting(cmd.botId, cmd.text);
       case "settings.set": return this.changeSetting(cmd.change);
+      case "machinePrompts.get": return readMachinePrompts(this.host.options.dataDir);
+      case "machinePrompts.set": {
+        const view = setMachinePrompt(this.host.options.dataDir, cmd.satelliteId, cmd.text);
+        // This machine's text is in every head's instructions: each takes it as it takes a changed skill (`pluginStamp`).
+        if (cmd.satelliteId === undefined) for (const bot of this.host.bots.values()) bot.reloadPlugins();
+        return view;
+      }
       case "engineDefaults.applyAll": return this.applyEngineDefaultsToAll();
       case "bot.settings": return this.host.bot(cmd.botId).settingsView();
       case "bot.alwaysAllowed": return { entries: this.host.bot(cmd.botId).alwaysAllowedEntries };
