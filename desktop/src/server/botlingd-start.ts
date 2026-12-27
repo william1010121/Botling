@@ -187,6 +187,8 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     }),
     // Satellite mode: no routine clock and no quiet-run reminders, so no head starts by itself (design P).
     ...(satellite?.coreOptions() ?? {}),
+    // With a window expected, plugin programs start after its first view (botlingd.ts `startPlugins`).
+    ...(options.deferAfterListen ? { deferPluginStart: true } : {}),
     deferTurn,
     ...(satelliteWorkers ? { satelliteWorkers } : {}),
     mainBotId: ids.main,

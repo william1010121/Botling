@@ -55,6 +55,9 @@ export type { BotInfo, AppQuestion, AppAnswer, PluginStatusItem, PluginChat, Mes
 export { SERVER_PART_HELD_NOTICE } from "./snapshot";
 export { BOT_INSTRUCTIONS_LIMIT, type PluginBotExtras, type PluginEventName } from "./request-params";
 
+/** How long a host's registration waits for others before the plugin view is built and sent once for all of them. */
+const ANNOUNCE_GATHER_MS = 200;
+
 export class Plugins {
   readonly registry: PluginRegistry;
   readonly host: PluginHostClient;
@@ -68,6 +71,9 @@ export class Plugins {
   readonly dataRoot: string;
   private readonly snapshotRoot: string;
   private started = false;
+  /** Start is held by the caller (`holdStart`): what has not started is "starting", not "held". */
+  private startHeld = false;
+  private announceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Enabled plugins whose program part is held back by mayRunServerPart. */
   heldBack = new Set<string>();
   /** Reply tags whose plugin was not loaded yet, kept until it is (pending-tags.ts). */
@@ -130,6 +136,9 @@ export class Plugins {
     this.syncReplyTags();
   }
 
+  /** `start` comes later: a view made meanwhile does not hash every plugin folder to guess which would be held back. */
+  holdStart() { this.startHeld = true; }
+
   /** Opens the sealed secrets, then starts the host for the plugins that are on. */
   async start() {
     const marks = new PhaseMarks(this.options.phaseLog, "plugins.start", undefined, 100);
@@ -138,6 +147,8 @@ export class Plugins {
     this.started = true;
     this.sync();
     marks.lap("sync (snapshots, host start)");
+    // Views made while the start was held call nothing held back: the windows are told what the sync decided.
+    if (this.startHeld) this.announceSoon();
   }
 
   /**
@@ -197,7 +208,7 @@ export class Plugins {
     };
     client.onRegistered = () => {
       this.followWorkspace();
-      this.announce();
+      this.announceSoon();
       this.replayHeld();
       this.workersPickUp();
     };
@@ -466,7 +477,19 @@ export class Plugins {
   }
 
   announce() {
+    if (this.announceTimer) clearTimeout(this.announceTimer);
+    this.announceTimer = null;
     this.options.world.changed(this.view());
+  }
+
+  /**
+   * One `announce` for the hosts that register close together: each builds the whole view and rescans the component
+   * library, and at start a host per plugin registers within a few seconds.
+   */
+  private announceSoon() {
+    if (this.announceTimer) return;
+    this.announceTimer = setTimeout(() => this.announce(), ANNOUNCE_GATHER_MS);
+    this.announceTimer.unref?.();
   }
 
   /** Whether some plugin listens for workspace changes now; the world is told when that changes. */
@@ -483,6 +506,8 @@ export class Plugins {
   }
 
   async shutdown() {
+    if (this.announceTimer) clearTimeout(this.announceTimer);
+    this.announceTimer = null;
     this.notes.close();
     // Clients log unconfirmed exit and keep their PID ledger entry for recovery. Core shutdown
     // still finishes, just as when a host is retired while the app is running.
@@ -501,12 +526,14 @@ export class Plugins {
 
   view(): PluginsView {
     const sharedRegistered = new Set(this.host.running ? this.host.commands : []);
+    // Read once: each call reads every enabled plugin's manifest from disk.
+    const contributions = this.contributions();
     return {
       plugins: this.registry.plugins.slice(0, 200).map((plugin) => {
         const ccb = plugin.manifest.ccb;
         const parts = (["web", "host", "claude"] as const).filter((part) => ccb?.[part]);
         const heldBack = plugin.enabled && !plugin.failure && !!ccb?.host
-          && (this.started ? this.heldBack.has(plugin.manifest.name) : !this.serverPartAllowed(plugin));
+          && (this.started ? this.heldBack.has(plugin.manifest.name) : !this.startHeld && !this.serverPartAllowed(plugin));
         const failure = plugin.failure ?? (heldBack ? SERVER_PART_HELD_NOTICE : null);
         const grant = this.options.pluginGrant?.(plugin.manifest.name) ?? null;
         const asks = this.options.pluginAsks?.(plugin.manifest.name) ?? null;
@@ -548,10 +575,10 @@ export class Plugins {
         problem: this.orderedHosts().map((client) => client.problem).find(Boolean)?.slice(0, 2_000) ?? null,
       },
       secretsProblem: this.secrets.problem?.slice(0, 2_000) ?? null,
-      ...commandSurfaces(this.contributions()),
+      ...commandSurfaces(contributions),
       ...(() => { const componentTokens = this.registry.componentTokens(); return Object.keys(componentTokens).length ? { componentTokens } : {}; })(),
-      ...viewSurfaces(this.contributions(), (name) => this.registry.hasWebPart(name), (plugin, view) => this.markedTabs.bots(plugin, view)),
-      ...(this.tilesInView ? tileView(this.contributions()) : {}),
+      ...viewSurfaces(contributions, (name) => this.registry.hasWebPart(name), (plugin, view) => this.markedTabs.bots(plugin, view)),
+      ...(this.tilesInView ? tileView(contributions) : {}),
       takeover: this.takeover ? { plugin: this.takeover.plugin, view: this.takeover.view, botId: this.takeover.botId, wide: this.takeover.wide } : null,
     };
   }

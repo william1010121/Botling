@@ -387,6 +387,13 @@ export class Core {
     if (!options.deferStartup) this.activate();
   }
 
+  private pluginsStarting: Promise<void> | null = null;
+
+  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it until this call). */
+  startPlugins(): Promise<void> {
+    return this.pluginsStarting ??= this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+  }
+
   activate() {
     if (this.activated) return;
     this.activated = true;
@@ -425,7 +432,9 @@ export class Core {
     // Botling 3: only once a window stayed attached to this botlingd (`windowHeld`).
     try { confirmHealthyWhen(options.dataDir, options.app?.windowHeld, undefined, (line) => this.log(line)); } catch (error) { this.log(`self-update: ${(error as Error).message}`); }
     marks.lap("self-update check");
-    void this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
+    // A turn already under way (restart recovery began one) may ask a plugin: nothing is held then.
+    if (!this.options.deferPluginStart || [...this.bots.values()].some((bot) => bot.working)) void this.startPlugins();
+    else this.plugins.holdStart();
     marks.lap("plugins.start call");
     if (options.pluginCatalog?.autoRefresh) this.pluginStore.startup();
     // Checking a wall-clock time every 15 s (rather than sleeping until it) survives the computer
@@ -673,7 +682,11 @@ export class Core {
   commandGuide(...a: Parameters<CoreSend["commandGuide"]>) { return this.coreSend.commandGuide(...a); }
 
 
-  event(...a: Parameters<CoreEvents["event"]>) { return this.coreEvents.event(...a); }
+  event(...a: Parameters<CoreEvents["event"]>) {
+    // A turn before the first view (a routine) asks for the held plugin programs now.
+    if (this.options.deferPluginStart && a[0].type === "turn.started") void this.startPlugins();
+    return this.coreEvents.event(...a);
+  }
 
   onChange(...a: Parameters<CoreEvents["onChange"]>) { return this.coreEvents.onChange(...a); }
 
