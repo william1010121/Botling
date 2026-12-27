@@ -113,12 +113,12 @@ export class WaitList {
     this.shown.clear();
   }
 
-  /** A press on a worker's row opens the worker, as its row in the worker list does. */
+  /** A press on a worker's row shows the worker in a floating window over the chat (desktop WorkerWindow.tsx). */
   opens(element: HTMLElement, row: WaitRow): void {
     if (row.kind !== "worker") return;
     element.classList.add("opens");
     element.addEventListener("click", event => {
-      if (!(event.target as Element).closest(".wait-ask, .ticket-icon")) post({ type: "openSubagent", id: row.id });
+      if (!(event.target as Element).closest(".wait-ask, .ticket-icon")) post({ type: "peekWorker", id: row.id, name: row.name });
     });
   }
 

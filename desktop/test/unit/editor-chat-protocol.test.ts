@@ -73,6 +73,7 @@ const down = {
   waitRows: { native: true, messages: [{ botling: "waitRows", botID: botId, rows: null },
     { botling: "waitRows", botID: botId, rows: [{ id: "w", kind: "worker", name: "W", real: true, on: { type: "command", text: "t" }, startedAt: 1, line: "x", output: true, changedAt: 2 }] }] },
   ticketAsk: { native: true, messages: [{ botling: "ticketAsk", botID: botId, ticket: "T-02", words: "Quote" }] },
+  pressRow: { native: true, messages: [{ botling: "pressRow", x: 12, y: 34.5 }] },
   // ChatFrame sends focus recovery directly to the iframe.
   recoverFocus: { native: false, messages: [{ botling: "recoverFocus" }] },
 } satisfies Samples<ShellMessage>;

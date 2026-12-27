@@ -11,3 +11,8 @@ body.excerpt .quote { pointer-events: none; }
 body.excerpt .user-fold > .fold { display: none; }
 body.excerpt .excerpt-jump { flex: none; align-self: flex-start; margin-left: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 body.excerpt .excerpt-jump:hover, body.excerpt .excerpt-jump:focus-visible { background: var(--chip); color: var(--text); }
+
+/* A worker's view in the floating worker window: its header is the window's, and nothing in it acts. */
+body.peek #subagent-bar, body.peek #top-area, body.peek #pin-area, body.peek .subagent-open { display: none !important; }
+/* A nested worker's card goes nowhere from here: no hand, no hover. */
+body.peek .subagent-card { pointer-events: none; }

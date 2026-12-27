@@ -206,7 +206,7 @@ it("quotes the row on a press, sending nothing and leaving the box alone, and op
   expect(touched).not.toHaveBeenCalled();
   posted = [];
   document.querySelector<HTMLElement>(".wait-what")!.click();
-  expect(posted).toEqual([{ type: "openSubagent", id: "w1" }]);
+  expect(posted).toEqual([{ type: "peekWorker", id: "w1", name: "Trainer" }]);
 });
 
 it("marks a command's row as a command, and says a progress that could not be read", () => {

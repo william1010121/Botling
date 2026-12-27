@@ -226,6 +226,7 @@ class Chat {
     // The chat style (the board's look is CSS under body.chat-board; its byline and turn classes are drawn below).
     this.board = applyChatStyle(document.body, state.chatStyle);
     document.body.classList.toggle("excerpt", !!state.excerpt);
+    document.body.classList.toggle("peek", !!state.peek);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;

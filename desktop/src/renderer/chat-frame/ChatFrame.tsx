@@ -12,6 +12,7 @@ import { excerptChart, excerptState } from "./excerpt-state";
 import { excerptAllows } from "./excerpt-allow";
 import { useShellFocusRecovery } from "./focus-recovery";
 import { TicketReport } from "../TicketReport";
+import { WorkerWindow } from "../WorkerWindow";
 import { stepMessages, ticketSteps, type TicketStep } from "../ticket-report";
 import { setReportOpener } from "../report-opener";
 import { chatQuoteAnswered } from "../composer-quote";
@@ -21,7 +22,7 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings, tabShortcutFor } from "../../contract/shortcuts";
-import { Command, type ApprovalAskView, type BotView, type MessageView } from "../../contract";
+import { Command, type ApprovalAskView, type BotView, type MessageView, type SubagentView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
@@ -54,8 +55,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   onOpenChat?: (botId: string, messageId?: string) => void;
   /** An additional chat in the shell uses its own iframe and leaves focus where it is. */
   passive?: boolean;
-  /** Only these lines of the shown chat, to read (a ticket step's replies in the floating report); with `passive`. */
-  excerpt?: { ticket: string; messages: MessageView[]; onStep(step: string): void; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
+  /** Something of the shown chat to read in a floating window, with `passive`: a ticket step's replies (only these lines), or a worker's view. */
+  excerpt?: ({ ticket: string; messages: MessageView[] } | { worker: SubagentView }) & { onStep(step: string): void; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
   /** The bot's newest line, for the report preview's strip (FloatingChat). */
   stripLine?: string;
   /** The bot whose strip the report preview offers (ReportViewer): only while its native chat can show there, i.e. the
@@ -83,7 +84,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
   const view = useSyncExternalStore(store.subscribeChat, store.getChatView);
   /** The ticket step in the floating small report (TicketReport.tsx). */
   const [ticketStep, setTicketStep] = useState<{ botId: string; ticket: string; step: string } | null>(null);
-  useEffect(() => { setReport(null); setTicketStep(null); }, [view.chat?.botId]);
+  /** The worker in the floating window (WorkerWindow.tsx), opened from its row in the right pane. */
+  const [peek, setPeek] = useState<{ botId: string; id: string; name: string } | null>(null);
+  useEffect(() => { setReport(null); setTicketStep(null); setPeek(null); }, [view.chat?.botId]);
   // The report preview's bubble (the same BotBubble as the Note tab and the browser's full screen): shows this bot's real
   // chat over the page; closed whenever the preview closes or changes. Open: the input box gets the focus; Esc in the
   // app's own page (the native chat forwards it) hides it again.
@@ -120,7 +123,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const target = frame.current?.contentWindow;
     const current = store.getChatView();
     const only = excerptRef.current;
-    const chat = current.chat && only ? { ...current.chat, messages: only.messages, running: null, runs: [], live: [], routines: [], history: undefined } : current.chat;
+    const lines = only && "messages" in only ? only.messages : undefined;
+    const watched = only && "worker" in only ? only.worker : undefined;
+    const chat = current.chat && lines ? { ...current.chat, messages: lines, running: null, runs: [], live: [], routines: [], history: undefined } : current.chat;
     const bot = current.bots.find((candidate) => candidate.id === chat?.botId);
     if ((!editor() && !target) || !ready.current || !chat || !bot) return null;
     let quoted: { id: string; who: string; preview: string } | null = null;
@@ -131,7 +136,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     }
     // "Ask <owner>" under a worker in the main area: the worker as the input box's reference (the same bar, its × drops it).
     if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName, current.settings?.effectiveLanguage ?? null);
-    let { state, extras } = current.subagent && !only ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
+    let { state, extras } = watched ? subagentState(bot, watched) : current.subagent && !only ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
       components: current.components, look: current.settings?.botLook ?? "original",
       lang: current.settings?.effectiveLanguage ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
       // Developer mode with Botling's source among the projects: replies get "not right" (`feedback`).
@@ -139,7 +144,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
       plugins: chatPlugins(current.plugins),
     });
-    if (only) state = excerptState(state, only.messages, stamp, chartRef.current);
+    if (lines) state = excerptState(state, lines, stamp, chartRef.current);
+    if (watched) state = { ...state, peek: true, lang: current.settings?.effectiveLanguage ?? null };
     // Back in a project bot from its child chat: "New while you were in Release" over what came meanwhile.
     if (!current.subagent && !only) {
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
@@ -151,12 +157,14 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       ...(traceId ? { traceId } : {}) };
   }, postToChat), [store, editor, postToChat]);
   const push = useCallback(() => channel.flush(true), [channel]);
+  /** What an excerpt shows, to send again when it changes (the `excerpt` object itself is new at every render). */
+  const excerptShown = excerpt && ("messages" in excerpt ? excerpt.messages : excerpt.worker);
   // A slot of the kernel changed (the chat plugin came or went, the feed caught up with a new plugin list): the menus are sent again.
   const slots = useChatSlotsVersion();
-  useEffect(() => { channel.update(view.chat?.botId, store.chatTrace); }, [channel, store, view, replying, askAbout, slots, excerpt?.messages]);
+  useEffect(() => { channel.update(view.chat?.botId, store.chatTrace); }, [channel, store, view, replying, askAbout, slots, excerptShown]);
   useEffect(() => channel.reset, [channel]);
   // An excerpt asks once which chart is pinned to its ticket (a quiet read), so that chart's nodes work there too.
-  const excerptTicket = excerpt?.ticket, excerptBot = excerptTicket ? view.chat?.botId : undefined;
+  const excerptTicket = excerpt && "ticket" in excerpt ? excerpt.ticket : undefined, excerptBot = excerptTicket ? view.chat?.botId : undefined;
   useEffect(() => {
     if (!excerptTicket || !excerptBot) return;
     let live = true;
@@ -443,6 +451,15 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           void store.openWorker(botId, subagentId, () => client.request({ type: "subagent.view", botId, subagentId })).catch(onError);
           return;
         }
+        // The right pane's worker row: the worker in a floating window; the chat and what it shows stay as they are.
+        case "peekWorker":
+          if (chat && !passive && typeof action.id === "string" && action.id && action.id.length <= 200 && typeof action.name === "string") {
+            setPeek({ botId: chat.botId, id: action.id, name: action.name.slice(0, 200) });
+          }
+          return;
+        case "peekMissed":
+          if (!passive) setPeek(null);
+          return;
         // Components and pins: each becomes a contract command the core checks again (the card, its
         // command, the folder it showed); a frame's calls are paced so one cannot flood the core.
         case "componentCommand":
@@ -518,7 +535,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           // From a reply shown in the floating window: its ticket's chart switches that window, and no second one opens.
           const only = excerptRef.current;
           if (!only) setTicketStep({ botId: chat.botId, ticket: action.ticket, step: action.step });
-          else if (action.ticket === only.ticket) only.onStep(action.step);
+          else if ("ticket" in only && action.ticket === only.ticket) only.onStep(action.step);
           return;
         }
         // A local file's link or picture dragged out of the chat: main checks it is this chat's file and starts an OS file drag.
@@ -778,6 +795,22 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       draw={(messages, onHeight, onStep) => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
         excerpt={{ ticket, messages, onHeight, onStep, onJump: messageID => inChat({ botling: "jumpTo", botID: botId, messageID }, false),
           onReport: url => { setTicketStep(null); setReport({ botId, url }); } }} />} />;
+  }
+  if (peek && peek.botId === view.chat?.botId) {
+    const { botId, id, name } = peek;
+    const close = () => setPeek(null);
+    floating = <>{floating}<WorkerWindow client={client} botId={botId} id={id} name={name} lang={view.settings?.effectiveLanguage ?? null} resyncs={view.resyncs}
+      onClose={close}
+      onFull={() => { close(); void store.openWorker(botId, id, () => client.request({ type: "subagent.view", botId, subagentId: id })).catch(onError); }}
+      onPressOutside={(x, y) => {
+        // Another worker's row under the press shows that worker; anything else closes the window (the page says so).
+        const box = (placeholder.current ?? frame.current)?.getBoundingClientRect();
+        if (box && x >= box.left && x < box.right && y >= box.top && y < box.bottom) postToChat({ botling: "pressRow", x: (x - box.left) / box.width, y: (y - box.top) / box.height });
+        else close();
+      }}
+      draw={worker => <ChatFrame passive client={client} store={store} onError={onError} onSent={onSent} onAsk={onAsk}
+        excerpt={{ worker, onStep: () => {}, onJump: () => {}, onHeight: () => {},
+          onReport: url => { close(); setReport({ botId, url }); } }} />} /></>;
   }
   if (editor()) return <>{viewer}{floating}<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>
     {snapshot && <img data-native-chat-snapshot="" src={snapshot.image} onLoad={() => editor()?.snapshotReady(snapshot.revision)} alt="" aria-hidden="true" style={{ width: "100%", height: "100%", position: "absolute", inset: 0, pointerEvents: "none" }} />}
