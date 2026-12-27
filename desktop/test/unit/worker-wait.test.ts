@@ -19,6 +19,7 @@ import {
   parseWaitArgs, PROGRESS_EVERY_MS, PROGRESS_FIRST_MS, startProgressCheck, WorkerCore,
   type CoordinatorPort, type ProgressReading, type RunHandle, type WorkerAdapter, type WorkerEvent, type WorkerLedgerRecord, type WorkerStore,
 } from "../../src/core/worker-core";
+import { readWorkerWait } from "../../src/core/worker-core/wait";
 import { drainMicrotasks } from "../helpers/wait-c";
 import type { WatchResult } from "../../src/core/routine-watch";
 import { coreWaits, routineWatches } from "../helpers/private-access";
@@ -66,7 +67,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { if (hooks.queue) return "queued"; reports.push(text); return "taken"; } };
   let core!: WorkerCore;
   /** app_progress: the checks the app ran (each answered by the test) and what the pane was told. */
-  const checks: { command: string; answer: (output: string, more?: Partial<WatchResult>) => Promise<void> }[] = [];
+  const checks: { command: string; folder?: string; answer: (output: string, more?: Partial<WatchResult>) => Promise<void> }[] = [];
   const shown: [string, ProgressReading | null][] = [];
   const waitChecked: unknown[][] = [];
   let routines!: BotRoutines;
@@ -86,8 +87,9 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
       create: (worker, request) => routines.createWorkerWait(hooks.creator ?? "claude", worker, request, folder),
       cancel: (routine) => routines.cancelWorkerWait(routine),
       progress: {
-        check: (command) => new Promise<WatchResult>((resolve) => {
-          checks.push({ command, answer: async (output, more = {}) => {
+        folder: () => folder,
+        check: (command, _onPid, at) => new Promise<WatchResult>((resolve) => {
+          checks.push({ command, ...(at ? { folder: at } : {}), answer: async (output, more = {}) => {
             resolve({ exit: 0, timedOut: false, output, ranAt: 5, ...more });
             await drainMicrotasks();
           } });
@@ -781,6 +783,73 @@ describe("a worker's app_progress", () => {
     await drainMicrotasks();
     await over(h);
   }));
+
+  it.each(["after the app closed", "after it went away without closing"])("comes back for a waiting worker %s, with no new registration", (how) => timed(async () => {
+    const { h, id } = await parked();
+    if (how === "after the app closed") await h.core.close();
+    const after = app(h.folder, h.store);
+    await drainMicrotasks();
+    expect(after.checks.map((each) => [each.command, each.folder])).toEqual([[ARGS.command, h.folder]]);
+    expect(after.shown.at(-1)).toEqual([id, ARGS]);
+    await after.checks[0]!.answer("70/144\n");
+    expect(after.shown.at(-1)![1]).toMatchObject({ progress: { current: 70 } });
+    await later();
+    expect(after.checks).toHaveLength(2);
+    // It ends as before: with the wait.
+    await after.core.stopWorker(id);
+    await drainMicrotasks();
+    expect(after.shown.at(-1)![1]).toBeNull();
+    await vi.advanceTimersByTimeAsync(3 * PROGRESS_EVERY_MS);
+    expect(after.checks).toHaveLength(2);
+  }));
+
+  it("a registration made after app_wait is kept too", () => timed(async () => {
+    const { h, id } = await working();
+    await h.core.registerWait(id, { label: "job", command: "cat state.txt" });
+    await h.core.registerProgress(id, ARGS);
+    h.adapter.handles.get(id)!.emit(done("Waiting."));
+    await drainMicrotasks();
+    await h.core.close();
+    expect(app(h.folder, h.store).checks.map((each) => each.command)).toEqual([ARGS.command]);
+  }));
+
+  it.each(["the wait ended", "it was cleared"])("runs nothing after a restart when %s before it", (why) => timed(async () => {
+    const { h, id } = await parked();
+    if (why === "the wait ended") await h.core.stopWorker(id);
+    else {
+      await h.core.sendToWorker(id, "How is it?", "coordinator");
+      await h.core.registerProgress(id, {});
+      h.adapter.handles.get(id)!.emit(done("Still going."));
+      await drainMicrotasks();
+      expect(h.core.get(id)!.wait).toBeDefined();
+    }
+    await h.core.close();
+    const after = app(h.folder, h.store);
+    await drainMicrotasks();
+    expect(after.checks).toEqual([]);
+  }));
+
+  it("a saved wait without the field, or with a broken one, still loads", () => {
+    const wait = { routine: "r1", label: "job", until: 5, run: 1 };
+    expect(readWorkerWait(wait)).toEqual(wait);
+    expect(readWorkerWait({ ...wait, progress: { label: "x" }, later: 1 })).toEqual(wait);
+    expect(readWorkerWait({ ...wait, progress: ARGS })).toEqual({ ...wait, progress: ARGS });
+  });
+
+  it("a Codex or Antigravity bot with no head yet runs it too, until its core is made", async () => {
+    const folder = tempDir("progress-head"), shown: unknown[] = [];
+    const workers = new BotWorkers({} as never, {} as never);
+    const record = { id: "w1", status: "done", wait: { progress: { label: "runs", command: "echo 3/4", folder } } };
+    Object.defineProperty(workers, "workerViews", { value: new Map([["w1", record]]) });
+    Object.defineProperty(workers, "options", { value: { ledger: { record() {}, forget() {} } } });
+    Object.defineProperty(workers, "engine", { value: "codex" });
+    Object.defineProperty(workers, "workerProgress", { value: (_e: string, _id: string, reading: unknown) => { shown.push(reading); } });
+    workers.restoreHeadProgress();
+    await until(() => shown.length > 1);
+    expect(shown.at(-1)).toMatchObject({ label: "runs", progress: { current: 3, total: 4 } });
+    workers.stopHeadProgress();
+    expect(shown.at(-1)).toBeNull();
+  });
 
   it("stops when a run that asked to wait fails", () => timed(async () => {
     const { h, id } = await working();
