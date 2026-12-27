@@ -13,6 +13,7 @@ import { isTabTool, tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools"
 // running cost turned into spend. The bot injects its member's core (`core`: the member's worker ledger, importing
 // claude-workers.json once, and its projections); the core's items go to the bot's `emit` (its one worker entry).
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { processStartTime } from "../process/kill-tree";
 import { endTree, type TerminateResult } from "../process/tree";
@@ -22,7 +23,7 @@ import {
 } from "../worker-core";
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
-import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
+import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, QUIET_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import { workerCacheUnlimited, workerCacheWindowMs } from "../../contract/worker-cache-window";
 import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
@@ -312,7 +313,28 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const hold = proc.monitorHold ?? (proc.monitorHold = { result });
     hold.result = result;
     hold.turn = false;
+    // Kept with what is watched: an app that goes away now still has this report to give.
+    if (proc.record) this.watch(proc.record.id, proc);
     this.monitorChanged(proc);
+  }
+
+  /**
+   * How long until every command that holds the report has been quiet for `QUIET_HOLD_MS`; null: it stays held (a
+   * Monitor, an output file that cannot be read, or the late path off, when a later end would reach nobody).
+   */
+  private quietIn(proc: Proc): number | null {
+    const live = this.liveMonitors(proc);
+    if (!live.length || !this.host || this.window(proc) === null) return null;
+    let at = 0;
+    for (const task of live) {
+      if (task.kind !== "command" || !task.outputFile) return null;
+      try {
+        const file = statSync(task.outputFile);
+        if (!file.isFile()) return null;
+        at = Math.max(at, task.since + QUIET_HOLD_MS, file.mtimeMs + QUIET_HOLD_MS);
+      } catch { return null; }
+    }
+    return Math.max(0, at - Date.now());
   }
 
   /** A Monitor started or ended while a report waits for it: say so, and arm what lets the report go. */
@@ -325,13 +347,16 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const live = this.liveMonitors(proc)[0];
     // A Monitor lives: its row says so, and the report goes out at the latest when the oldest one's cap runs out. None
     // lives: the Monitor's wake turn is on its way; if it never starts, the report goes out after the grace.
-    this.armHold(proc, run, live ? "cap" : "grace", live ? Math.max(0, live.since + MONITOR_HOLD_MS - Date.now()) : monitorWakeGraceMs());
+    const cap = live ? Math.max(0, live.since + MONITOR_HOLD_MS - Date.now()) : 0;
+    const quiet = hold.turn ? null : this.quietIn(proc);
+    if (quiet !== null && quiet < cap) this.armHold(proc, run, "quiet", quiet);
+    else this.armHold(proc, run, live ? "cap" : "grace", live ? cap : monitorWakeGraceMs());
     const file = live?.outputFile ? { outputFile: live.outputFile } : {};
     run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0, ...file } : null });
   }
 
   /** The held report goes out when `wait` is over, unless a turn is under way by then: that turn's own result ends the run. */
-  private armHold(proc: Proc, run: RunHandle, on: "cap" | "grace", wait: number) {
+  private armHold(proc: Proc, run: RunHandle, on: "cap" | "grace" | "quiet", wait: number) {
     const hold = proc.monitorHold;
     if (!hold) return;
     if (hold.timer) clearTimeout(hold.timer);
@@ -339,6 +364,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     hold.timer = setTimeout(() => {
       const held = proc.monitorHold;
       if (proc.run !== run || !held) return;
+      // It printed again, or a turn began meanwhile: count anew.
+      if (held.on === "quiet" && (held.turn || this.quietIn(proc) !== 0)) { this.monitorChanged(proc); return; }
       if (held.turn && proc.head?.running && !this.closed) {
         // The cap ran out under a turn: the grace, and that turn's result ends the run whatever Monitors live by then.
         if (held.on === "cap") proc.capped = true;
@@ -619,6 +646,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (!proc) return { cleaned: true };
     // Stopped on purpose: what still runs ends with it; an end already held for its report is still handed on.
     const ended = proc.late.splice(0);
+    // Stopped: its held report is not one to give later.
+    clearHold(proc);
     proc.background.clear();
     proc.commands.clear();
     if (ended.length) this.handOn(r.id, proc, ended.join("\n"), false, false);
@@ -629,7 +658,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.capped = undefined;
     proc.queued.clear();
     clearApiRetry(proc);
-    clearHold(proc);
     if (proc.settle) { clearTimeout(proc.settle); proc.settle = undefined; proc.pendingResult = undefined; }
     if (proc.keepAlive) { clearTimeout(proc.keepAlive); proc.keepAlive = undefined; }
     const tree = proc.tree ?? proc.head;

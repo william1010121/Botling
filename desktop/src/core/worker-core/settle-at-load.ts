@@ -19,13 +19,15 @@ export function settleAtLoad(record: WorkerLedgerRecord, by: "restart" | "crash"
 
 /** Background commands the app was watching went with it (late-background.ts): what ended and what never did. */
 function sayWatched(record: WorkerLedgerRecord): { text: string; ended: boolean } | null {
-  const data = record.engineData.watched as { running?: unknown; ended?: unknown } | undefined;
+  const data = record.engineData.watched as { running?: unknown; ended?: unknown; report?: unknown } | undefined;
   if (!data) return null;
   delete record.engineData.watched;
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
   const running = strings(data.running), ended = strings(data.ended);
-  const text = [...ended, ...(running.length ? [neverFinishedNote(running)] : [])].join("\n");
-  return text ? { text, ended: ended.length > 0 } : null;
+  const report = typeof data.report === "string" ? data.report : "";
+  const text = [report, ...ended, ...(running.length ? [neverFinishedNote(running)] : [])].filter(Boolean).join("\n");
+  // A held report, like a result, is something nobody has had.
+  return text ? { text, ended: ended.length > 0 || !!report } : null;
 }
 
 /** A run that had ended already: the bot is told. A run cut now carries it in its interrupted report (`settleRun`). */

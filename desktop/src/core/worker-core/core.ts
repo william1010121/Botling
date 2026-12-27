@@ -426,7 +426,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
   watching(id: string, watched: Watched | null): void {
     const r = this.records.get(id);
     if (!r || this.closed) return;
-    if (watched && (watched.running.length || watched.ended.length)) r.engineData.watched = watched;
+    if (watched && (watched.running.length || watched.ended.length || watched.report)) r.engineData.watched = watched;
     else if (r.engineData.watched) delete r.engineData.watched;
     else return;
     this.save();

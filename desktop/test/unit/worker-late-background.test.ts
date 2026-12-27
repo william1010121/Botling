@@ -394,7 +394,9 @@ describe("the app going away", () => {
       expect(record.report.text).toContain("never finished");
       expect(record.engineData.watched).toBeUndefined();
       h.workers.redeliver();
-      expect(h.reports).toHaveLength(released ? 1 : 0);
+      // A held report is still one nobody has had: it goes to the owner now.
+      expect(h.reports).toHaveLength(1);
+      expect(record.report.text).toContain("Running.");
     });
   }
 
