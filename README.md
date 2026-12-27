@@ -223,10 +223,10 @@ shows which `claude` (and `codex`) the bots use and how each is signed in.
   site in the chat column with its own sign-in (several Google accounts for Gemini). When an
   answer finishes, the app reads the conversation as Markdown into `~/.claudecodebot/web/`, so
   the main bot can search it. LaTeX snippets and live math preview (web-laas) work in their
-  input boxes, and **Capture** records a page's traffic so the Maintainer can fix a page reader.
+  input boxes.
 - **A general Browser.** The globe in the folded left column browses any website, with pinned
-  sites and separate accounts. **Capture** a page to ask the Maintainer for a website tool,
-  which plugins then offer as a button for that site.
+  sites and separate accounts. Ask the Maintainer from a page for a website tool, which the
+  toolbar then offers as a button for that site.
 - **Catch-up and interval summaries.** Come back to more than 3 unread bot replies and they fold
   into a Catch-up card with a 1–5 bullet summary of what finished, what is running and what
   waits for you; the card opens to every original message. A **Summarize** chip under the last
