@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { DevInstallMeta } from "../../contract/dev-install";
 import { writeFileAtomic } from "../durable/atomic";
 import { stagesBeforeQuit } from "../self-update";
 
@@ -32,8 +33,9 @@ export interface AppWorld {
   installAndRestart(command: string[], log: string): void | Promise<void>;
   /** A PNG of the app's window (null: none). */
   captureWindow(): Promise<string | null>;
-  /** A card in the main bot's chat; with choices, resolves with the index picked. `source`: the bot it is about. */
-  card(text: string, choices: { label: string; recommended?: boolean }[] | undefined, source: string | undefined): Promise<number | null>;
+  /** A card in the main bot's chat; with choices, resolves with the index picked. `source`: the bot it is about.
+   *  `install`: the card asks to install a build, so the sidebar's Update button offers it too (its first choice). */
+  card(text: string, choices: { label: string; recommended?: boolean }[] | undefined, source: string | undefined, install?: DevInstallMeta): Promise<number | null>;
   /** A relay line (`relay`, optionally with files) in a bot's chat or a note it hears at its next wake/turn (`note`); false: no such bot. */
   tell(botId: string, kind: "relay" | "note", text: string, files: string[]): boolean;
 }
@@ -43,6 +45,7 @@ export const AppCardParams = z.object({
   plugin: str(214), text: str(100_000),
   choices: z.array(z.object({ label: str(200).min(1), recommended: z.boolean().optional() })).max(5).optional(),
   source: str(64).optional(),
+  install: DevInstallMeta.optional(),
 });
 export const AppTellParams = z.object({ plugin: str(214), bot: str(64), kind: z.enum(["relay", "note"]), text: z.string().min(1).max(100_000), files: z.array(str(4_000)).max(20).optional() });
 export const AppInstallParams = z.object({ plugin: str(214), command: z.array(str(8_000)).min(12).max(14), log: str(4_000) });

@@ -576,6 +576,9 @@ export function finishInstall(root: string) {
   rmSync(rolledBackFile(root), { force: true });
 }
 
+/** A file under a test/ folder, or a test or spec file. */
+const TEST_ONLY = /(^|\/)test\/|\.(test|spec)\.tsx?$/;
+
 /** Files whose changes alter what bots are told or allowed to do (repo-relative endings); a build that changes them says so on its card. */
 export const SENSITIVE_PATHS = [
   "src/core/prompts.ts", "src/core/prompts-codex-text.ts", "src/core/prompts/delegation.ts", "src/core/prompts-agy.ts",
@@ -598,6 +601,8 @@ export function sensitiveChanges(repo: string, from: string, to: string, git = "
     const parts = line.split("\t");
     if (parts.length !== 3) return [];
     const file = parts[2]!;
+    // Tests are not in the shipped app: what they say changes nothing a bot is told or may do.
+    if (TEST_ONLY.test(file)) return [];
     if (!matching.has(file) && !SENSITIVE_PATHS.some((path) => file === path || file.endsWith(`/${path}`))) return [];
     return [{ file, added: Number(parts[0]) || 0, removed: Number(parts[1]) || 0 }];
   });

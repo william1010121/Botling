@@ -32,7 +32,7 @@ async function setup(dir: string, options: { holdLoad?: boolean; server?: { data
       state: () => ({ pid: 4242, dataDir: join(dir, "core"), appDataDir: null, bundle: "/Applications/Botling 2.app", developerMode: true, developer: { id: "B1", name: "botling", folder: "/p/botling" }, ...(options.server ? { server: options.server } : {}) }),
       installAndRestart: (command, log) => { calls.push(["install", command, log]); },
       captureWindow: async () => "/tmp/shot.png",
-      card: (text, choices, source) => new Promise((resolve) => { calls.push(["card", text, choices, source]); if (choices) picks.push(resolve); else resolve(null); }),
+      card: (text, choices, source, install) => new Promise((resolve) => { calls.push(["card", text, choices, source]); if (install) calls.push(["offer", install]); if (choices) picks.push(resolve); else resolve(null); }),
       tell: (botId, kind, text, files) => { calls.push(["tell", botId, kind, text, files]); return botId === "B1"; },
     },
     sessionBots: () => [{ id: "B1", name: "Site", role: "manager", parent: null, folder: "/p/site", memoryPath: ".bot/memory.md", storeDir: "/d/bots/B1", problem: null, workRoot: "/work/drive" }],
@@ -107,6 +107,20 @@ describe("the app seam", () => {
       await expect(ask(method, { plugin: "botling.noapp" })).rejects.toThrow("\"app\" permission");
     }
     await expect(ask("app.installAndRestart", { plugin: "library", command: COMMAND(dir), log: "/l" })).rejects.toThrow("shipped with Botling");
+  });
+
+  it("hands a card's `install` to the app, and refuses one it does not know", async () => {
+    const dir = tempDir("app-seam");
+    plugin(join(dir, "builtin"), "botling.dev", ["app"]);
+    const { ask, calls, picks } = await setup(dir);
+    const params = { plugin: "botling.dev", text: "Install?", choices: [{ label: "Yes" }], install: { version: "4.0.0 (abc1234)", warnings: ["bots"] } };
+    const card = ask("app.card", params);
+    await until(() => picks.length === 1);
+    expect(calls).toContainEqual(["offer", { version: "4.0.0 (abc1234)", warnings: ["bots"] }]);
+    picks[0]!(0);
+    await card;
+    await expect(ask("app.card", { ...params, install: { version: "x", warnings: ["other"] } })).rejects.toThrow();
+    expect(picks).toHaveLength(1);
   });
 
   it("restarts only through the install script in the core's own self-update folder", async () => {

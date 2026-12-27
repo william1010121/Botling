@@ -25,7 +25,7 @@ import { KernelSlot } from "./shell/KernelSlot";
 import { shortcutLabel } from "./shortcut-labels";
 import { SidebarSettings } from "./SidebarSettings";
 import type { SettingsSection } from "./Settings";
-import { UpdateEntry } from "./UpdateEntry";
+import { UpdateButton, useUpdate } from "./UpdateEntry";
 import { chromeWords, type ChromeWords } from "./chrome-text";
 import { RAIL_SLOT, SIDEBAR_PLUGIN } from "./sidebar-names";
 
@@ -112,12 +112,16 @@ function Column(props: SidebarRailProps) {
   const look = view.settings?.botLook ?? "original";
   const lang = view.settings?.effectiveLanguage ?? null;
   const words = chromeWords(lang);
+  // Asked here, not in the button: a download goes on while the column is folded, and "New" shrinks while there is one.
+  const update = useUpdate(client, !web);
+  const updating = update.entry.kind !== "none";
   if (collapsed) {
     return (
       <RailStrip bots={view.bots} pinned={pinned} idle={idle} look={look} shown={!watching ? chatBotId : null}
         waiting={(id) => view.waiting.items.some((item) => item.botId === id)}
         onSelect={onSelectBot} onMenu={onMenu}
         onExpand={() => onToggleRail(false)} onAddProject={onAddProject} onNewBot={() => { onToggleRail(false); setMakingBot(true); }}
+        updateControl={updating ? <UpdateButton update={update} lang={lang} compact /> : null}
         settingsControl={web ? null : <SidebarSettings compact client={client} settings={view.settings} plugins={view.plugins} doctor={view.doctor} settingsOpen={settingsOpen} onOpen={onOpenSettings} />} />
     );
   }
@@ -215,10 +219,10 @@ function Column(props: SidebarRailProps) {
       </nav>
       {web ? <div className="rail-settings web-rail-footer">{web.railFooter}</div> : <>
       {makingBot && <NewBotForm onDone={onCreateBot} busy={creating} />}
-      <UpdateEntry client={client} />
-      {/* One row: "+ New ▾" (Add project, New bot), then the Plugins, Settings and quick settings icons. */}
+      {/* One row: "+ New ▾" (Add project, New bot; with an update, the Update button and New as a small +), then the Plugins, Settings and quick settings icons. */}
       <div className="rail-foot">
-        <NewMenu words={words} making={makingBot} onAddProject={onAddProject} onNewBot={() => setMakingBot(!makingBot)} />
+        {updating && <UpdateButton update={update} lang={lang} />}
+        <NewMenu compact={updating} words={words} making={makingBot} onAddProject={onAddProject} onNewBot={() => setMakingBot(!makingBot)} />
         <span className="bot-gap" />
         <PluginsButton icon client={client} plugins={view.plugins} bots={view.bots} lang={lang} onAsked={props.onAsked}
           onShowMain={props.onShowMain} />
@@ -230,7 +234,7 @@ function Column(props: SidebarRailProps) {
 }
 
 /** "+ New ▾": the menu of the two ways to add something to the column (Add project, New bot). */
-export function NewMenu({ words, making, onAddProject, onNewBot }: { words: ChromeWords; making: boolean; onAddProject: () => void; onNewBot: () => void }) {
+export function NewMenu({ words, making, onAddProject, onNewBot, compact = false }: { words: ChromeWords; making: boolean; onAddProject: () => void; onNewBot: () => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -243,8 +247,9 @@ export function NewMenu({ words, making, onAddProject, onNewBot }: { words: Chro
   }, [open]);
   return (
     <div ref={root} className="rail-new">
-      <button type="button" className={`rail-new-button${open || making ? " on" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="plus" size={13} />{words.add}<Icon name="chevronDown" size={10} />
+      <button type="button" className={`rail-new-button${compact ? " icon" : ""}${open || making ? " on" : ""}`} aria-haspopup="menu" aria-expanded={open}
+        aria-label={compact ? words.add : undefined} title={compact ? words.add : undefined} onClick={() => setOpen(!open)}>
+        <Icon name="plus" size={13} />{!compact && <>{words.add}<Icon name="chevronDown" size={10} /></>}
       </button>
       {open && (
         <div className="rail-new-menu" role="menu">

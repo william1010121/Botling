@@ -153,9 +153,9 @@ const PEEK_GRACE_MS = 200;
  * (StripPeek) with its name and status and, for a bot with sub bots, those sub bots, each opening its chat.
  * The chat is a native view above the shell, so an open peek covers it as one shell overlay across faces.
  */
-export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSelect, onMenu, onExpand, onAddProject, onNewBot, settingsControl }: {
+export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSelect, onMenu, onExpand, onAddProject, onNewBot, settingsControl, updateControl = null }: {
   bots: BotView[]; pinned: string[]; idle?: string[]; look: "original" | "cute"; shown: string | null; waiting: (id: string) => boolean;
-  onSelect: (id: string) => void; onMenu: (bot: BotView, x: number, y: number) => void; onExpand: () => void; onAddProject: () => void; onNewBot: () => void; settingsControl: ReactNode;
+  onSelect: (id: string) => void; onMenu: (bot: BotView, x: number, y: number) => void; onExpand: () => void; onAddProject: () => void; onNewBot: () => void; settingsControl: ReactNode; updateControl?: ReactNode;
 }) {
   const [tip, setTip] = useState<{ botId: string; top: number } | null>(null);
   const [adding, setAdding] = useState(false);
@@ -214,6 +214,7 @@ export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSel
         })}
       </nav>
       <ShellOverlay hover active={tip !== null}>{null}</ShellOverlay>
+      {updateControl}
       <div className="strip-add">
         <button type="button" className="strip-plus" title="Add a project or a bot" aria-label="Add a project or a bot" aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon name="plus" size={13} /></button>
         {adding && (

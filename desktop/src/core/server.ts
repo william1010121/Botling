@@ -49,6 +49,7 @@ import { PluginStore } from "./plugin-store";
 import { INDEX_URL_SETTING } from "./plugins/catalog";
 import type { ChatRecord } from "./store/records";
 import { ReleaseNotices, confirmHealthyWhen, trackDevInstallVerification } from "./self-update";
+import { DevInstallRequest } from "./server/dev-install";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
@@ -84,6 +85,8 @@ export class Core {
   buildTally?: PhaseTally;
   /** What the bots used and the subscriptions' limits (spending.json, rate-limits.json, codex-rate-limits.json; Phase 5c). */
   readonly usage: UsageBook;
+  /** The install card the sidebar's Update button offers (dev-install.ts). */
+  readonly devInstall = new DevInstallRequest();
   get imported() { return this.coreProjects.imported; }
   // The collaborators (core/server/*.ts) are made on first use, not in the constructor: a core made without its constructor, as
   // tests make one (`Object.create(Core.prototype)`), reads and writes the moved fields through them too.

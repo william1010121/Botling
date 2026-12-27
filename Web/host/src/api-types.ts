@@ -269,8 +269,9 @@ export interface AppApi {
   installAndRestart(command: string[], log: string): Promise<void>;
   /** A PNG of the app's window (null: none). */
   captureWindow(): Promise<string | null>;
-  /** A card in the main bot's chat (`source`: the bot it is about). With `choices` it resolves with the index picked, and waits for it (null: none). */
-  card(text: string, opts?: { choices?: { label: string; recommended?: boolean }[]; source?: string }): Promise<number | null>;
+  /** A card in the main bot's chat (`source`: the bot it is about). With `choices` it resolves with the index picked, and waits for it (null: none).
+   *  `install`: the card asks to install a build (its first choice), so the sidebar's Update button offers it too. */
+  card(text: string, opts?: { choices?: { label: string; recommended?: boolean }[]; source?: string; install?: { version: string; warnings: ("bots" | "unknown" | "dirty")[] } }): Promise<number | null>;
   /** A relay line (`relay`, optionally with files) in a bot's chat, or a note it hears at its next wake or turn (`note`). */
   tell(botId: string, kind: "relay" | "note", text: string, files?: string[]): Promise<void>;
   /** What the developer project's manager hears at each wake (`worktree`: when its session is in an app worktree); null: nothing. Botling keeps it, so a wake never waits for the plugin. */

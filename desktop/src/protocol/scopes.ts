@@ -199,6 +199,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "updates.check": machine,
   "updates.open": machine,
   "updates.restart": machine,
+  "devInstall.view": machine,
+  "devInstall.install": machine,
   "updates.stage": machine,
 
   // A primary's asks of a satellite, on a peer link only (design P).

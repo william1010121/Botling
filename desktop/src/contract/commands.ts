@@ -483,6 +483,10 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("updates.open") }),
   z.strictObject({ type: z.literal("updates.stage") }),
   z.strictObject({ type: z.literal("updates.restart") }),
+  /** The developer build waiting for the user, and what a restart would interrupt (dev-install.ts). */
+  z.strictObject({ type: z.literal("devInstall.view") }),
+  /** The user's press on the sidebar's Update button: the waiting install card's "Install and restart". */
+  z.strictObject({ type: z.literal("devInstall.install"), cardId: id }),
   /** Main: reload this window's native chat page in place (new chat assets/preload; state comes back from the core). */
   z.strictObject({ type: z.literal("chat.reloadPage") }),
   /** A bot's own choices (bot.json). */
@@ -569,8 +573,8 @@ const BASE_COMMANDS = [
   /** Main only: the picture a component's data named, by its token. */
   z.strictObject({ type: z.literal("card.image"), token: z.string().regex(/^[0-9a-f]{40}$/) }),
 ] as const;
-/** The user's own lists of what a bot may do unasked: never granted to a plugin (`grantAllows` refuses them too). */
-export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane"] as const;
+/** The user's own lists of what a bot may do unasked, and their presses that install a build: never granted to a plugin (`grantAllows` refuses them too). */
+export const USER_ONLY_COMMAND_TYPES = ["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install"] as const;
 type BaseCommandType = (typeof BASE_COMMANDS)[number]["shape"]["type"]["value"];
 const BASE_COMMAND_TYPES = BASE_COMMANDS.map((schema) => schema.shape.type.value) as [BaseCommandType, ...BaseCommandType[]];
 /**

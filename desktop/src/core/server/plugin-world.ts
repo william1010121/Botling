@@ -32,6 +32,7 @@ export type PluginWorldHost = Readonly<Pick<Core,
   | "componentsTick"
   | "createPluginBot"
   | "developerProject"
+  | "devInstall"
   | "epoch"
   | "event"
   | "followClaudeParts"
@@ -235,16 +236,19 @@ export class CorePluginWorld {
           }),
           // Running work resumes on the new build (restart-continuation.ts); a failed checkpoint stops the install.
           installAndRestart: (command, log) => installAndQuit(command, log, {
-            prepareRestart: () => this.host.prepareRestart(), cancelRestart: () => this.host.cancelRestart(), app: options.app, log: (line) => this.host.log(line),
+            prepareRestart: () => this.host.prepareRestart(), cancelRestart: () => { this.host.devInstall.stopped(); this.host.cancelRestart(); }, app: options.app, log: (line) => this.host.log(line),
           }),
           captureWindow: async () => {
             if (!options.app) return null;
             try { const answer = await options.app.request("screenshot"); return answer.ok && answer.file ? answer.file : null; } catch { return null; }
           },
-          card: (text, choices, source) => new Promise((resolve) => {
+          card: (text, choices, source, install) => new Promise((resolve) => {
             const main = this.host.mainBot();
             if (!main) { resolve(null); return; }
-            main.appNotice(text, choices, choices ? (index) => resolve(index) : undefined, source ? { sourceID: source } : {});
+            // The install plugin's own words without buttons are how it says an install was refused or failed.
+            if (!choices) this.host.devInstall.stopped();
+            const card = main.appNotice(text, choices, choices ? (index) => { if (install) this.host.devInstall.answered(install, index); resolve(index); } : undefined, source ? { sourceID: source } : {});
+            if (install && choices) this.host.devInstall.offer(card, install);
             if (!choices) resolve(null);
           }),
           tell: (botId, kind, text, files) => {

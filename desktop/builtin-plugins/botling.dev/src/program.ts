@@ -59,7 +59,7 @@ export class Program {
     return {
       id, profile: { name, folder },
       appNotice: (text, choices, onPick, more) => {
-        void api.app.card(text, { ...(choices ? { choices: choices.map((choice) => ({ label: choice.label, ...(choice.recommended ? { recommended: true } : {}) })) } : {}), ...(more?.sourceID ? { source: more.sourceID } : {}) })
+        void api.app.card(text, { ...(choices ? { choices: choices.map((choice) => ({ label: choice.label, ...(choice.recommended ? { recommended: true } : {}) })) } : {}), ...(more?.sourceID ? { source: more.sourceID } : {}), ...(more?.install ? { install: more.install } : {}) })
           .then((index) => { if (index !== null) onPick?.(index); }, fail("card"));
         return "";
       },

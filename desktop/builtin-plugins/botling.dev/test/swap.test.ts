@@ -112,6 +112,22 @@ describe("a build", () => {
     ]);
     expect(sensitiveChanges(repo, "nope", two)).toBeNull();
   });
+
+  it("leaves test-only files out, and still names the source that matches", () => {
+    const repo = tempDir("sensitive-tests");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+    const write = (file: string, text: string) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), text); };
+    git("init", "-q");
+    git("commit", "-qm", "zero", "--allow-empty");
+    const zero = git("rev-parse", "HEAD");
+    for (const file of ["desktop/test/unit/worker-wait.test.ts", "test/fixtures/fake.ts", "Web/src/a.spec.tsx", "src/b.test.ts"]) write(file, "const alwaysAllowed = [];\n");
+    git("add", "-A"); git("commit", "-qm", "tests");
+    const tests = git("rev-parse", "HEAD");
+    expect(sensitiveChanges(repo, zero, tests)).toEqual([]);
+    write("desktop/src/core/latest/contest.ts", "const alwaysAllowed = [];\n");
+    git("add", "-A"); git("commit", "-qm", "source");
+    expect(sensitiveChanges(repo, zero, git("rev-parse", "HEAD"))).toEqual([{ file: "desktop/src/core/latest/contest.ts", added: 1, removed: 0 }]);
+  });
 });
 
 describe("<install-build>", () => {
