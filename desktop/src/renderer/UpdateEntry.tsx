@@ -136,7 +136,7 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
   if (entry.kind === "none") return null;
   const words = updateWords(lang);
   const label = updateLabel(lang, entry);
-  const title = entry.kind === "error" ? entry.message : words.to(entry.version);
+  const title = entry.kind === "error" ? entry.message : entry.kind === "downloading" ? `${words.downloading} ${entry.version}` : words.to(entry.version);
   const percent = entry.kind === "downloading" ? entry.percent : null;
   return (
     <div ref={root} className={`rail-update${compact ? " compact" : ""}`}>

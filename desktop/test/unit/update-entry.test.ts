@@ -69,12 +69,12 @@ describe("updateLabel", () => {
     const of = (lang: string | null, entry: UpdateEntry) => updateLabel(lang, entry);
     expect(of("en", { kind: "available", version: "2.1.1" })).toBe("Update");
     expect(of("en", { kind: "build", version: "2.1.1", cardId: "C" })).toBe("Update");
-    expect(of("en", { kind: "downloading", version: "2.1.1", percent: 40 })).toBe("Downloading 40%");
+    expect(of("en", { kind: "downloading", version: "2.1.1", percent: 40 })).toBe("40%");
     expect(of("en", { kind: "downloading", version: "2.1.1", percent: null })).toBe("Downloading");
     expect(of("en", { kind: "ready", version: "2.1.1" })).toBe("Restart");
-    expect(of("en", { kind: "error", version: "2.1.1", message: "x", retry: "restart" })).toBe("Retry update");
+    expect(of("en", { kind: "error", version: "2.1.1", message: "x", retry: "restart" })).toBe("Retry");
     expect(of("zh-Hant", { kind: "available", version: "2.1.1" })).toBe("更新");
-    expect(of("zh-Hant", { kind: "downloading", version: "2.1.1", percent: 40 })).toBe("下載中 40%");
+    expect(of("zh-Hant", { kind: "downloading", version: "2.1.1", percent: 40 })).toBe("40%");
     expect(of("zh-Hant", { kind: "ready", version: "2.1.1" })).toBe("重啟更新");
     expect(of("zh-Hant", { kind: "error", version: "2.1.1", message: "x", retry: "download" })).toBe("重試更新");
     expect(of(null, { kind: "available", version: "2.1.1" })).toBe("Update");

@@ -42,7 +42,7 @@ export function needsConfirm(dev: DevInstallView | null, warnings: readonly DevI
 }
 
 const EN = {
-  update: "Update", downloading: "Downloading", ready: "Restart", error: "Retry update", go: "Update and restart", close: "Close",
+  update: "Update", downloading: "Downloading", ready: "Restart", error: "Retry", go: "Update and restart", close: "Close",
   to: (v: string) => `Update to ${v}`,
   workers: (n: number) => (n === 1 ? "1 running worker will be interrupted" : `${n} running workers will be interrupted`),
   turns: (n: number) => (n === 1 ? "1 bot is in a turn" : `${n} bots are in a turn`),
@@ -67,7 +67,7 @@ export function updateLabel(lang: string | null | undefined, entry: UpdateEntry)
   const text = updateWords(lang);
   switch (entry.kind) {
     case "available": case "build": return text.update;
-    case "downloading": return entry.percent === null ? text.downloading : `${text.downloading} ${entry.percent}%`;
+    case "downloading": return entry.percent === null ? text.downloading : `${entry.percent}%`; // the row is narrow: the number says it
     case "ready": return text.ready;
     case "error": return text.error;
     default: return "";
