@@ -151,6 +151,11 @@ button.attn-chip:hover { filter: brightness(1.15); }
 .qs-value select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; }
 .qs-value:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
 .qs-more { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+/* The usage rings open the popover. Their height is held while their frame loads (317px: all three engines read), so the panel, which
+   grows upward, does not jump; a block that failed shows its line only. The rings end with a rule of their own: no second one under it. */
+.qs-blocks .plugin-slot[data-plugin="botling.usage"] { min-height: 317px; }
+.qs-blocks .plugin-slot[data-plugin="botling.usage"]:has(> :is(.plugins-problem, .plugins-result)) { min-height: 0; }
+.qs-blocks:has(> [data-plugin="botling.usage"]:last-child) + :is(.qs-attention, .qs-foot) { border-top: 0; margin-top: -4px; padding-top: 0; }
 .qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
 .qs-foot button { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 5px 4px; border-radius: 6px; cursor: pointer; }
 .qs-foot button:hover { background: var(--hover); }

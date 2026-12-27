@@ -47,7 +47,7 @@ async function mount() {
 it('opens and focuses the shell with an unresolved plugin block, sends immediate native reveal, and restores on Escape', async () => {
   const ui = await mount();
   expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-  // The compact popover has no close button: focus goes to its first control (the "More switches…" toggle), inside the dialog.
+  // The compact popover has no close button: focus goes to the "More switches…" toggle (its first control while the rows are folded), inside the dialog.
   expect(host.querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true);
   expect(ui.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: { x: 200, y: 60, width: 600, height: 600 }, occluded: true, revealImmediately: true });
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
@@ -57,7 +57,9 @@ it('opens and focuses the shell with an unresolved plugin block, sends immediate
 });
 it('keeps developer controls and navigation usable while the usage block is pending', async () => {
   const ui = await mount();
-  // The developer switch, the plugins' blocks and the page links sit under "More switches…".
+  // The plugins' blocks open the popover; the rows, the developer switch and the page links sit under "More switches…".
+  expect(host.querySelector('.qs-blocks .plugin-slot')).not.toBeNull();
+  expect(host.querySelector('.qs-row')).toBeNull();
   expect(host.querySelector('[role="switch"]')).toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('.qs-more-toggle')!.click());
   await act(async () => host.querySelector<HTMLInputElement>('[role="switch"]')!.click());
