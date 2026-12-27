@@ -9,7 +9,7 @@
 // - restart: the client resumes from its cursor with no entry twice and none missing; a re-sent slot gets its stored
 //   outcome; a new slot is applied;
 // - the main-v3 server client (Botling 3 window's main, headless) connects to the real botlingd and gets a chat.snapshot.
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -56,6 +56,8 @@ describe("botlingd (plain Node, no window, fake engine)", () => {
     expect(statSync(daemon.socket).mode & 0o777).toBe(0o600);
     expect(statSync(join(dataDir, "botlingd.token")).mode & 0o777).toBe(0o600);
     expect(statSync(dataDir).mode & 0o777).toBe(0o700);
+    // Written by the start itself, for every claude the server starts (shell-stdin.ts).
+    expect(readFileSync(join(dataDir, "claude-shell-env.sh"), "utf8")).toBe("exec </dev/null\nunalias ls 2>/dev/null || true\nalias ll='ls -l'\n");
 
     // A wrong token: bye{token}.
     const stranger = new ScriptClient("stranger");

@@ -5,6 +5,7 @@ import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type 
 import { MARK_ENV } from "../process/leftovers";
 import { cliStartError, executableEnvironment, resolveExecutable } from "../process/executable";
 import { ndjsonLines } from "./ndjson";
+import { shellEnvFile } from "./shell-stdin";
 
 export interface AgentConfig {
   /** Executable to run: `claude`, or a fake CLI script for tests. */
@@ -80,9 +81,15 @@ export function childEnvironment(extra: Record<string, string | undefined> = {})
   return executableEnvironment(env);
 }
 
-/** Botling's Claude identity overrides inherited and per-launch values, after normal env merging. */
+/**
+ * Botling's Claude identity overrides inherited and per-launch values, after normal env merging. Its shell commands get
+ * an ended stdin (shell-stdin.ts), unless a CLAUDE_ENV_FILE is already set: that one stays.
+ */
 export function claudeEnvironment(extra: Record<string, string | undefined> = {}): Record<string, string> {
-  return { ...childEnvironment(extra), CLAUDE_CODE_ENTRYPOINT: "claude-bolting" };
+  const env = childEnvironment(extra);
+  const script = shellEnvFile();
+  if (script && !env.CLAUDE_ENV_FILE) env.CLAUDE_ENV_FILE = script;
+  return { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-bolting" };
 }
 
 /**

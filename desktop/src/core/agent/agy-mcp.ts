@@ -434,6 +434,7 @@ export class AgyMcpBridge {
       (allow file-read* (subpath ${quoted(cwd)}) (subpath ${quoted(this.scratch)}))
       (deny file-read* file-write* (subpath ${quoted(profile)}))`;
     const child=processTreeAdapter().spawn(full ? '/bin/sh' : '/usr/bin/sandbox-exec',full ? ['-c',command] : ['-p',sandbox,'/bin/sh','-c',command],{cwd,env});this.commands.add(child);
+    child.child.stdin.end(); // nobody types into it: a command that reads stdin gets its end at once
     try{if(child.pid>0)this.processStarted?.(child.pid);}catch(error){void child.terminate({graceMs:500});return Promise.reject(error);}
     const started=Date.now();
     return new Promise(resolve=>{
