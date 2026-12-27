@@ -462,6 +462,26 @@ describe("a held report behind a command that says nothing more", () => {
     notReleased(x);
   });
 
+  it("an app that goes away after the note hands the report on once at the next start, as one nobody has had", async () => {
+    const x = await held();
+    await wait(QUIET + 60_000);
+    expect(x.notes).toHaveLength(1);
+    await x.h.workers.close();
+    const h = claudeHarness(x.h.dir, x.options);
+    made.push(h.workers);
+    const record = h.workers.core.get(x.task_id)!;
+    expect(record.status).toBe("interrupted");
+    // Not "none": a restart does not also list this worker as having no result (bot/restart.ts `adoptRestart`).
+    expect(record.report.state).toBe("pending");
+    h.workers.redeliver();
+    await wait(LATE_RETRY_MS * 3);
+    h.workers.redeliver();
+    const reports = h.reports.filter((report) => report.text.includes("Done: the zip is written."));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.text.split("Done: the zip is written.")).toHaveLength(2);
+    expect(x.notes).toHaveLength(1);
+  });
+
   it("the command's real end past the window releases it, and reaches the owner once", async () => {
     const x = await held();
     await wait(QUIET + 60_000);
