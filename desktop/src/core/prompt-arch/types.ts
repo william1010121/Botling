@@ -64,6 +64,8 @@ export interface PromptInput {
   workingFolder?: string | null;
   /** The orchestration rules the delegation text comes from (default: core's own, M7-O02). */
   rules?: OrchestrationRules;
+  /** The user's instructions for the machine the process runs on ("" or absent: nothing is added). */
+  machine?: string;
 }
 
 export interface BotPrompts {
@@ -168,6 +170,8 @@ export interface ClaudeWorkerInput {
   workingFolder?: string | null;
   /** Optional `.claude/agents/<type>.md` body (rendered in `<bot>`). */
   agentDefinition?: string | null;
+  /** The user's instructions for this machine (rendered last in `<bot>`). */
+  machine?: string;
 }
 
 /** Input for composing the component-editor agent's file (M6/M8). */

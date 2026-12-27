@@ -372,6 +372,10 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
       slots: [{ id: "acme.pages.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
     collect(composeAgyWorker(agyCtx).manifest);
+    // The per-machine instructions: a bot, an engine worker and a Claude worker
+    collect(composeSystem({ ...codexCtx, input: { ...codexCtx.input, machine: "m" } }).manifest);
+    collect(composeCodexWorker({ ...codexCtx, input: { ...codexCtx.input, machine: "m" } }).manifest);
+    collect(composeClaudeWorker({ machine: "m" }).manifest);
 
     for (const engine of ENGINES) {
       const params = { kind: "subBot", engine, claudeWorkers: true, delegation: "always", withHeads: false } as const;

@@ -2,6 +2,7 @@ import { DoctorSection } from "./Doctor";
 import { ShellOverlay } from "./ShellOverlay";
 import { SkillsSettings } from "./SkillsSettings";
 import { SatellitesSettings } from "./SatellitesSettings";
+import { MachinePromptSettings } from "./MachinePromptSettings";
 import { GeminiConnection } from "./GeminiConnectionSettings";
 import { UpdateActions } from "./Updates";
 // The Settings window as a sheet over the app, in four groups (settings-pages.ts): App (General, Appearance,
@@ -108,6 +109,7 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
               onOpenBot={onOpenBot ? (botId) => { onOpenBot(botId); onClose(); } : undefined} />}
             {shown && current?.id === "permissions" && <Permissions client={client} settings={shown} change={change} />}
             {shown && current?.id === "chat" && <ChatAndReports client={client} settings={shown} change={change} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
+            {shown && current?.id === "machine" && <MachinePromptSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} satellitesOn={satellitesOn} />}
             {current?.id === "setup" && <EngineSetup client={client} settings={shown} change={change} />}
             {shown && satellitesOn && current?.id === "satellites" && <SatellitesSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} />}
             {current?.id === "plugins" && <PluginsSection client={client} plugins={plugins} bots={bots} lang={settings?.effectiveLanguage ?? null}

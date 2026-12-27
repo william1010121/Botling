@@ -31,7 +31,7 @@ export const V2_SECTIONS: V2SectionLayout = [
   ] },
   { section: "actions", fragments: ["v2.actions", "v2.actions-main", "v2.actions-maintainer", "v2.actions-codex", "v2.actions-agy", "v2.actions-slot"] },
   { section: "engine", fragments: ["v2.engine", "v2.engine-codex", "v2.engine-agy"] },
-  { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions", "v2.bot-skills"] },
+  { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions", "v2.machine", "v2.bot-skills"] },
 ];
 
 /** The v2 layout for app-managed Codex execution workers (M6/M8, design.md §2.1): `<state>` is omitted. */
@@ -42,7 +42,7 @@ export const V2_CODEX_WORKER_SECTIONS: V2SectionLayout = [
   { section: "work", fragments: ["v2.worker.exec.work"] },
   { section: "actions", fragments: ["v2.worker.notify"] },
   { section: "engine", fragments: ["v2.worker.codex.engine"] },
-  { section: "bot", fragments: ["v2.worker.exec.bot", "v2.worker.exec.job", "v2.worker.exec.instructions"] },
+  { section: "bot", fragments: ["v2.worker.exec.bot", "v2.worker.exec.job", "v2.worker.exec.instructions", "v2.worker.exec.machine"] },
 ];
 
 /** The v2 layout for app-managed Antigravity execution workers (M6/M8, design.md §2.1): `<state>` is omitted. */
@@ -53,5 +53,5 @@ export const V2_AGY_WORKER_SECTIONS: V2SectionLayout = [
   { section: "work", fragments: ["v2.worker.exec.work"] },
   { section: "actions", fragments: ["v2.worker.notify"] },
   { section: "engine", fragments: ["v2.worker.agy.engine"] },
-  { section: "bot", fragments: ["v2.worker.exec.bot", "v2.worker.exec.job", "v2.worker.exec.instructions"] },
+  { section: "bot", fragments: ["v2.worker.exec.bot", "v2.worker.exec.job", "v2.worker.exec.instructions", "v2.worker.exec.machine"] },
 ];

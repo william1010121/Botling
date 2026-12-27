@@ -98,6 +98,8 @@ export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serve
   if (cmd.type === "doctor.updateClaude") return { ok: false, detail: "Claude Code is updated only by the user in this machine's window." };
   // Installing a build replaces the app: what waits and the press on it are the user's own.
   if (cmd.type.startsWith("devInstall.")) return { ok: false, detail: "Updates are installed only by the user in this machine's window." };
+  // The words every bot on a machine is given are the user's own.
+  if (cmd.type.startsWith("machinePrompts.")) return { ok: false, detail: "Machine prompts are read and changed only by the user in this machine's window." };
   // What a bot may do without asking is the user's own list: no plugin reads it or takes from it.
   if ((USER_ONLY_COMMAND_TYPES as readonly string[]).includes(cmd.type)) return { ok: false, detail: "Always allowed entries are managed only by the user in this machine's window." };
   // D54: a plugin is never given the power to grant, whatever a stored grant says.

@@ -15,6 +15,7 @@ import type { Engine, Heads } from "../heads";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
 import { composeAgyWorker, composeCodexWorker, makeContext, normalize } from "../prompt-arch";
+import { machinePromptFor } from "../machine-prompts";
 import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
 import { MAINTAINER_ID } from "../store/records";
@@ -208,6 +209,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
+      machine: machinePromptFor(this.host.options.dataDir),
     }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
   }
 
@@ -247,6 +249,7 @@ export class CoreSend {
       heads: null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
+      machine: machinePromptFor(this.host.options.dataDir),
     });
     return makeContext(input, {
       profile, engine,

@@ -12,6 +12,7 @@ import { SatelliteContentRelay, type ReadLink } from "./content-relay";
 import { SatelliteLinks, type PeerLink, type PeerLinkStatus } from "./link";
 import { SatelliteServers } from "./servers";
 import { SatelliteSetupRuns, type SatelliteSetupRunner } from "./setup-runs";
+import { forgetSatellitePrompt } from "../../core/machine-prompts";
 import { bundleRefusal, bundleVersionAt } from "./bundle-source";
 import { satelliteSetupRunner, workersRunningSeam, type SetupRunnerHost } from "./setup-runner";
 import type { InstallHost } from "./install";
@@ -401,6 +402,7 @@ export function satelliteCommands(wiring: SatelliteWiring): SatelliteCommands {
       case "satellites.setFolders": return { satellite: satelliteView(await registry.setFolders(cmd.satelliteId, cmd.folders)) };
       case "satellites.remove": {
         const satellite = satelliteView(await registry.remove(cmd.satelliteId));
+        try { forgetSatellitePrompt(wiring.dataDir, cmd.satelliteId); } catch (error) { log(`satellites: ${cmd.satelliteId}: its machine prompt was kept: ${peerCleanLine(messageOf(error))}`); }
         // R12-wire: its runs end `gone` now (the registry already says so), before the link's stop is awaited.
         try { wiring.removed?.(cmd.satelliteId); } catch (error) { log(`satellites: ${cmd.satelliteId}: removed: ${peerCleanLine(messageOf(error))}`); }
         // Its link, master and retries end with it; a master not confirmed gone is stopped again in the background.

@@ -36,7 +36,7 @@ const manifest = { ...built, plugins: [shipped] };
 /** The nav the old code gave: the four groups and their pages in order (a plugin page is `<plugin>/<view>`, placed after the page its section names). */
 const NAV_SHAPE = [
   ["App", ["general", "appearance", "shortcuts"]],
-  ["Bots", ["models", "permissions", "chat", "skills"]],
+  ["Bots", ["models", "permissions", "chat", "skills", "machine"]],
   ["Connect", ["setup", "satellites", "plugins", "botling.deps/botling.deps.board", "botling.git/botling.git.settings", "botling.usage/botling.usage.settings", "zed.tools/zed.tools.settings"]],
   ["Advanced", ["updates", "developer"]],
 ];

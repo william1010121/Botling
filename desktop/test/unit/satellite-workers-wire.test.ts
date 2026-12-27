@@ -20,6 +20,8 @@ import { sh, type MasterState } from "../../src/server/satellites/ssh";
 import type { SshSupervisor, SupervisedTransport } from "../../src/server/satellites/supervisor";
 import { restartedWorkers } from "../../src/core/bot/restart";
 import { workerReportText } from "../../src/core/worker-core/report";
+import { readMachinePrompts, setMachinePrompt } from "../../src/core/machine-prompts";
+import { machineInstructions } from "../../src/core/prompt-arch/machine-words";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import type { Command } from "../../src/contract";
 
@@ -90,11 +92,11 @@ class FakeSatellites implements SatelliteWorkersParts {
 let n = 0;
 const BOT_CTX = { id: BOT, profile: { name: "Main" }, log: () => undefined };
 /** One bot's core as bot/workers.ts builds it with the bridge: follow, then bind; `on` is the switch. */
-function botCore(bridge: SatelliteWorkersBridge, store: MemoryStore, on: { value: boolean }) {
+function botCore(bridge: SatelliteWorkersBridge, store: MemoryStore, on: { value: boolean; machine?: (satelliteId?: string) => string }) {
   const port = new FakePort();
   const local = new LocalAdapter();
   // The factory bot/workers.ts calls (switch read now; Claude only).
-  const made = satelliteAdapterFor("claude", { ...BOT_CTX, options: { satelliteWorkers: bridge, satellitesEnabled: () => on.value, launch: () => ({}) } });
+  const made = satelliteAdapterFor("claude", { ...BOT_CTX, options: { satelliteWorkers: bridge, satellitesEnabled: () => on.value, launch: () => ({}), ...(on.machine ? { machinePrompt: on.machine } : {}) } });
   const satellite = made.adapters[0] ?? null;
   const core = new WorkerCore({
     store, port, sink: { item: () => undefined }, adapters: [local, ...made.adapters],
@@ -322,9 +324,37 @@ describe("satellites.remove tells the wiring (registry remove → gone)", () => 
     });
     opened.push(own);
     const added = (await own.run({ type: "satellites.add", alias: "box" })) as { satellite: { id: string } };
+    setMachinePrompt(dir, undefined, "mac");
+    setMachinePrompt(dir, added.satellite.id, "box rule");
     await own.run({ type: "satellites.remove", satelliteId: added.satellite.id });
+    expect(readMachinePrompts(dir)).toEqual({ local: "mac", satellites: {} });
     expect(removed).toEqual([{ id: added.satellite.id, state: "gone" }]);
     expect(lines.some((line) => line.includes("removed: boom"))).toBe(true);
+  });
+});
+
+describe("a satellite worker is told that satellite's instructions", () => {
+  it("heads the brief with them, read as it is sent, and never this machine's; with none the brief is unchanged", async () => {
+    const on = { value: true, machine: (satelliteId?: string) => (satelliteId === undefined ? "MAC-ONLY" : satelliteId === SAT ? "BOX-RULE" : "") };
+    const bridge = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+    const parts = new FakeSatellites();
+    parts.auto = () => ({ worker: "w1", created: true });
+    bridge.attach(parts);
+    const bot = botCore(bridge, new MemoryStore(), on);
+    bridge.open();
+    await headHandoff(bot.core, { instructions: "do the thing", host: "box/repo" });
+    await vi.waitFor(() => expect(parts.of("peer.worker.start")).toHaveLength(1));
+    expect(parts.of("peer.worker.start")[0]!.instructions).toBe(`${machineInstructions("BOX-RULE")}\n\n---\n\ndo the thing`);
+    on.machine = () => "";
+    const plain = new FakeSatellites();
+    plain.auto = parts.auto;
+    const other = new SatelliteWorkersBridge({ serverId: SERVER, log: () => undefined });
+    other.attach(plain);
+    const second = botCore(other, new MemoryStore(), on);
+    other.open();
+    await headHandoff(second.core, { instructions: "do the thing", host: "box/repo" });
+    await vi.waitFor(() => expect(plain.of("peer.worker.start")).toHaveLength(1));
+    expect(plain.of("peer.worker.start")[0]!.instructions).toBe("do the thing");
   });
 });
 

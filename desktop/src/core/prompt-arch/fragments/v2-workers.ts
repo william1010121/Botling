@@ -4,6 +4,7 @@
 //
 // Cache invariant (§5): sections 1–7 (<role> through <engine>) carry ZERO per-bot, per-project, or per-card paths,
 // names, jobs, or component catalogs. All per-bot / per-project / per-worker facts live in <bot> (section 8).
+import { machineInstructions } from "../machine-words";
 import { MONITOR_HANDBACK } from "../../agent/monitor-policy";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../orchestration/default-rules";
 import { shotWorkerRule } from "../../prompts/delegation";
@@ -115,6 +116,7 @@ export const V2_WORKER_FRAGMENTS: Fragment[] = [
     text: (ctx) => `Project-specific instructions:\n${ctx.input.profile.instructions!.trim()}`,
     why: "M6/M8: project-specific instructions in <bot> when set.",
   },
+  { id: "v2.worker.exec.machine", section: "bot", when: (ctx) => !!ctx.input.machine, text: (ctx) => machineInstructions(ctx.input.machine!) },
 ];
 
 // ---------------------------------------------------------------------------
@@ -143,6 +145,7 @@ export function claudeWorkerV2Sections(input: ClaudeWorkerInput): V2SectionParts
   const botParts: { id: string; text: string }[] = [
     ...(botLines.length ? [{ id: "v2.worker.claude.bot", text: botLines.join("\n") }] : []),
     ...(input.agentDefinition?.trim() ? [{ id: "v2.worker.claude.def", text: input.agentDefinition.trim() }] : []),
+    ...(input.machine ? [{ id: "v2.worker.claude.machine", text: machineInstructions(input.machine) }] : []),
   ];
   return [
     { section: "role", parts: [{ id: "v2.worker.claude.role", text: CLAUDE_WORKER_ROLE }] },

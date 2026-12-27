@@ -557,3 +557,12 @@ button { font: inherit; color: inherit; }
 .satellite-form-actions { gap: 8px; }
 .satellite-form-actions .settings-done:disabled { opacity: 0.5; cursor: default; }
 .satellite-form-actions .settings-done { background: var(--blue); }
+
+/* Settings → Machine prompt. */
+.machine-prompt textarea { margin-top: 0; min-height: 90px; }
+.machine-prompt-foot { display: flex; align-items: center; gap: 10px; }
+.machine-prompt .settings-hint.over { color: var(--error); }
+.machine-prompt-unsaved { color: var(--orange-text); }
+.machine-prompt-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+.satellite-icon-button.primary { background: var(--blue); color: #fff; }
+.satellite-icon-button.primary:hover:not(:disabled) { color: #fff; filter: brightness(1.1); }

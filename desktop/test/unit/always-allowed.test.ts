@@ -329,8 +329,9 @@ describe("worker processes", () => {
 
 describe("only the user's window may call them", () => {
   it("admin scope, never a plugin's, and no command adds an entry", () => {
-    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install"]);
-    for (const type of USER_ONLY_COMMAND_TYPES) {
+    expect(USER_ONLY_COMMAND_TYPES).toEqual(["bot.alwaysAllowed", "bot.alwaysAllowed.remove", "tickets.pane", "devInstall.view", "devInstall.install", "machinePrompts.get", "machinePrompts.set"]);
+    // machinePrompts.* has its own refusal words (machine-prompts.test.ts).
+    for (const type of USER_ONLY_COMMAND_TYPES.filter((name) => !name.startsWith("machinePrompts."))) {
       expect(RENDERER_COMMANDS.has(type)).toBe(true);
       const installs = type.startsWith("devInstall.");
       expect(COMMAND_SCOPES[type]).toBe(installs ? "machine" : type === "tickets.pane" ? "manage" : "admin");

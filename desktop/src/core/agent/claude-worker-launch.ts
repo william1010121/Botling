@@ -102,6 +102,7 @@ function workerSystemPrompt(options: ClaudeAdapterOptions, agentDefinition: stri
     coordinatorName: options.coordinatorName?.() ?? null,
     workingFolder: options.cwd(),
     agentDefinition,
+    machine: options.machinePrompt?.(),
   }).text;
 }
 

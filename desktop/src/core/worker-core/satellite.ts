@@ -18,6 +18,7 @@
 //   a later run: no command for a worker goes while a cancel of it is unanswered (review R12).
 // - Entries the satellite sends again (a stream rotate re-sends acked ones under a new logId) are applied once per run:
 //   the same seq with the same body is taken once (review R12; a report ends the run, so a second is never applied).
+import { machineInstructions } from "../prompt-arch/machine-words";
 import { createHash } from "node:crypto";
 import { z, type ZodType } from "zod";
 import {
@@ -68,6 +69,8 @@ export interface SatelliteWorkersHost {
   state(satelliteId: string): SatelliteState;
   /** R19 seam: a refusal while the satellite's setup is in progress (absent: none). */
   setupRefusal?(satelliteId: string): string | undefined;
+  /** The user's instructions for that satellite, read now; "" when none. Absent: none. */
+  machinePrompt?(satelliteId: string): string;
   /** One peer command over the satellite's link (R09 `PeerLink.request`); errors carry `kind` (PeerLinkError). */
   request<T>(satelliteId: string, cmd: Command, result: ZodType<T>): Promise<T>;
   log(line: string): void;
@@ -78,7 +81,7 @@ export interface SatelliteWorkersHost {
  * or routing object crosses into core/). A bot's adapter is the source plus that bot's own `bot()`,
  * `bypassPermissions()` and the switch (`enabled`, read from settings by the core).
  */
-export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled"> {
+export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled" | "machinePrompt"> {
   /**
    * R13: every place `place()` would accept now (the same registry, live links and welcome offers, so the list and the
    * refusal agree). Absent: none.
@@ -90,13 +93,14 @@ export interface SatelliteWorkersSource extends Omit<SatelliteWorkersHost, "bot"
 
 /** One bot's host: the shared source plus that bot's own parts (bot/workers.ts `satelliteAdapter`). */
 export function satelliteWorkersHost(
-  source: SatelliteWorkersSource, own: Pick<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled" | "log">,
+  source: SatelliteWorkersSource, own: Pick<SatelliteWorkersHost, "bot" | "bypassPermissions" | "enabled" | "log" | "machinePrompt">,
 ): SatelliteWorkersHost {
   return {
     serverId: () => source.serverId(),
     bot: () => own.bot(),
     bypassPermissions: () => own.bypassPermissions(),
     enabled: () => own.enabled(),
+    machinePrompt: (satelliteId) => own.machinePrompt?.(satelliteId) ?? "",
     place: (host) => source.place(host),
     state: (satelliteId) => source.state(satelliteId),
     setupRefusal: (satelliteId) => source.setupRefusal?.(satelliteId),
@@ -138,7 +142,10 @@ export function satelliteCoreTakesHost(core: object | null | undefined): boolean
 export function satelliteAdapterFor(
   coordinator: Engine,
   bot: {
-    readonly options: { satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean; launch?: () => { claudeBypassPermissions?: boolean } };
+    readonly options: {
+      satelliteWorkers?: SatelliteWorkersSource; satellitesEnabled?(): boolean; launch?: () => { claudeBypassPermissions?: boolean };
+      machinePrompt?: (satelliteId?: string) => string;
+    };
     readonly id: string; readonly profile: { readonly name: string }; log(line: string): void;
     /** R16: the bot's badges, told when a satellite's state may have changed (SubagentBook.satelliteChanged). */
     readonly subagents?: { readonly satelliteChanged?: (satelliteId: string) => void };
@@ -151,6 +158,7 @@ export function satelliteAdapterFor(
   if (!satelliteHandoffOn(coordinator, options) || !source) return { adapters: [], bind: () => undefined };
   const adapter = new SatelliteWorkerAdapter("claude", satelliteWorkersHost(source, {
     bot: () => ({ id: bot.id, name: bot.profile.name }), enabled, log: (line) => bot.log(line),
+    machinePrompt: (satelliteId) => options.machinePrompt?.(satelliteId) ?? "",
     bypassPermissions: () => options.launch?.().claudeBypassPermissions === true,
   }));
   return {
@@ -357,11 +365,20 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
       const bot = this.host.bot();
       return Command.parse({
         type: "peer.worker.start", key: att.key, folder: att.folder, engine: att.engine, bypassPermissions: this.host.bypassPermissions(),
-        name: oneLine(att.name, 200) || "worker", instructions: att.words, botId: bot.id, bot: oneLine(bot.name, 200) || bot.id,
+        name: oneLine(att.name, 200) || "worker", instructions: this.words(att), botId: bot.id, bot: oneLine(bot.name, 200) || bot.id,
         task: att.taskId, run: att.run, ...(att.model ? { model: att.model } : {}),
       });
     }
-    return Command.parse({ type: "peer.worker.send", key: att.key, worker: att.worker, run: att.run, message: att.words });
+    return Command.parse({ type: "peer.worker.send", key: att.key, worker: att.worker, run: att.run, message: this.words(att) });
+  }
+
+  /**
+   * The brief or message, headed by the user's instructions for that satellite, read as it is sent. In the words, not a new
+   * wire field: an already installed satellite (a strict schema) takes them without being set up again.
+   */
+  private words(att: Attached): string {
+    const machine = this.host.machinePrompt?.(att.satelliteId);
+    return machine ? `${machineInstructions(machine)}\n\n---\n\n${att.words}` : att.words;
   }
 
   /** Sends this run's start (or follow-up) once every check passes now; its answer settles the run's phase. */

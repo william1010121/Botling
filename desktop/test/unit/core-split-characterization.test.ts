@@ -198,6 +198,8 @@ const rows: Row[] = [
   { type: "skills.apply", cmd: () => ({ type: "skills.apply", mode: "cancel" }), pick: (r) => ({ pending: r.pending, lastApplied: r.lastApplied }), ok: { pending: { add: [], remove: [], whenIdle: false }, lastApplied: null }, events: [] },
   { type: "externalMcp.view", cmd: () => ({ type: "externalMcp.view", botId: MAIN }), pick: (r) => ({ keys: keys(r), botId: r.botId, max: r.max }), ok: { keys: ["botId", "max", "servers"], botId: "<uuid>", max: 16 }, events: [] },
   { type: "externalMcp.setBot", cmd: () => ({ type: "externalMcp.setBot", botId: MAIN, name: "zz-no-such-mcp", source: "claude-user", on: true }), err: ["not_found", "No external MCP server named “zz-no-such-mcp” was found."], events: [] },
+  { type: "machinePrompts.get", cmd: () => ({ type: "machinePrompts.get" }), ok: { local: "", satellites: {} }, events: [] },
+  { type: "machinePrompts.set", cmd: () => ({ type: "machinePrompts.set", satelliteId: "sat-x", text: "" }), ok: { local: "", satellites: {} }, events: [] },
   { type: "devInstall.view", cmd: () => ({ type: "devInstall.view" }), ok: { pending: null, installing: null, workers: 0, turns: 0 }, events: [] },
   { type: "devInstall.install", cmd: () => ({ type: "devInstall.install", cardId: "q" }), ok: { accepted: false }, events: [] },
   { type: "tickets.pane", cmd: () => ({ type: "tickets.pane", botId: MAIN, do: "watch" }), ok: { needsApproval: null }, events: [] },

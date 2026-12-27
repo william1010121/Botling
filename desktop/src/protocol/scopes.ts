@@ -148,6 +148,9 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "bot.alwaysAllowed.remove": admin,
   "externalMcp.setBot": admin,
   // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
+  // The user's words for every bot on a machine: only this window reads or writes them.
+  "machinePrompts.get": admin,
+  "machinePrompts.set": admin,
   "satellites.list": admin,
   "satellites.add": admin,
   "satellites.rename": admin,

@@ -53,6 +53,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "project.preview": read,
   "chat.snapshot": read,
   "devInstall.view": read,
+  "machinePrompts.get": read,
   "chat.open": read,
   "chat.meta": read,
   "worker.cwd": read,
@@ -173,6 +174,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "chat.feedback": reserveSlot(ASYNC, "medium", "the feedback is sent twice"),
   "chat.badChart": reserveSlot(ASYNC, "medium", "the redraw request and the chart case are sent twice"),
   // SSH satellites (R04): botlingd's own registry (server.db `satellites`, src/server/satellites), answered before the core.
+  "machinePrompts.set": legacy("the per-machine instructions file in the data folder", "none", SAME),
   "satellites.list": read,
   "satellites.add": reserveSlot("the satellite registry (server.db), written in its own transaction", "low", "refused: the alias is already a satellite"),
   "satellites.rename": reserveSlot("the satellite registry (server.db), written in its own transaction", "none", SAME),
