@@ -245,7 +245,8 @@ it.each(["interrupted worker", "held report"])("continues in a new thread when t
   expect(starts()).toHaveLength(2);
   expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
   expect(f.calls().filter(call => call.kind === "resume")).toEqual([]);
-  if (kind === "held report") expect(held()).toHaveLength(1);
+  // The message's own briefing quotes the recent chat, where the head's reply to the report now stands.
+  if (kind === "held report") expect(held().filter(call => !call.text.includes("Message after the restart"))).toHaveLength(1);
   // An interrupted Claude worker of a Codex head is not announced (bot/restart.ts `claudeWorkers`): a gap apart from this.
   else expect(f.calls().filter(call => call.thread === fresh && call.text.includes(worker.id))).toEqual([]);
 });
