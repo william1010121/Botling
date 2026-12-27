@@ -37,8 +37,6 @@ export interface Live {
   approvals: Map<string, Record<string, unknown>>;
   /** Cards the app asked itself (app_wait), by native id: their answer goes here, not to the adapter. */
   asked?: Map<string, (allow: boolean) => void>;
-  /** app_progress: stops this run's progress command. */
-  progress?: () => Promise<void>;
   /** Approvals the user denied in this run (the report's note, decision D2). */
   denied: number;
   /** Waiting for a slot (`maxRunning`): the words it starts with. */
@@ -105,6 +103,8 @@ export class WorkerLives {
   /** The synchronous port can call back into the core before returning its disposition. */
   private readonly delivering = new Set<WorkerLedgerRecord["report"]>();
   private reportRetryTimer: NodeJS.Timeout | null = null;
+  /** app_progress: stops each worker's progress command. By worker, as it outlives a run that leaves a wait. */
+  readonly progress = new Map<string, () => Promise<void>>();
 
   constructor(private host: LivesHost) {}
 
@@ -481,9 +481,20 @@ export class WorkerLives {
     live.still.unref?.();
   }
 
+  /**
+   * Stops the progress command of every worker with no run under way and no wait (`all`: of every worker). Asked at each
+   * save of the records, so every way a run or a wait can end comes through here.
+   */
+  settleProgress(all = false) {
+    for (const [id, stop] of this.progress) {
+      const r = this.records.get(id);
+      if (!all && r && (r.status === "running" || r.wait)) continue;
+      this.progress.delete(id);
+      void stop();
+    }
+  }
+
   unwatch(live: Live) {
-    // `watch` re-arms through here too: only a run that is over loses its progress command.
-    if (live.done) void live.progress?.();
     if (live.still) clearTimeout(live.still);
     live.still = undefined;
   }

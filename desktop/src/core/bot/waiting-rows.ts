@@ -96,20 +96,26 @@ export class BotWaits {
       const notes = member?.subagents.notesOf(worker.id);
       const words = record?.steps.findLast(one => one.kind === "text" && !!one.title.trim());
       const said = words ? { said: cleanLine(words.title) } : {};
-      if (worker.status !== "running" && worker.wait) {
-        // A check of an earlier wait says nothing of this one.
-        const check = notes?.check && notes.check.routine === record?.wait?.routine ? notes.check : undefined;
-        found.push({ row: { ...base, ...said, real: true, on: { type: "check", text: cleanLine(worker.wait.label) },
-          ...(check?.command ? { command: check.command } : {}),
-          ...(check?.progress ? { progress: check.progress } : check?.line ? { line: check.line } : {}),
-          ...(worker.wait.lastCheck !== null ? { lastCheck: worker.wait.lastCheck } : {}), ...(worker.wait.broken ? { broken: true as const } : {}) } });
-        continue;
-      }
-      const registered = worker.status === "running" ? notes?.progress : undefined;
+      // What its app_progress says: registered in this run, or in the one that left the wait.
+      const registered = notes?.progress;
       const progress = registered ? { label: cleanLine(registered.label, 80), command: cleanLine(registered.command),
         ...(registered.failed ? { unreadable: true as const } : {}),
         // With no number to draw, what the command printed is shown as it is.
         ...(registered.progress ? { progress: registered.progress } : registered.line ? { line: registered.line } : {}) } : {};
+      if (worker.status !== "running" && worker.wait) {
+        // A check of an earlier wait says nothing of this one.
+        const check = notes?.check && notes.check.routine === record?.wait?.routine ? notes.check : undefined;
+        // The registered number goes first; with none, the check's, which then no unreadable command hides.
+        const counted = registered?.progress ?? check?.progress;
+        const line = counted ? undefined : registered?.line ?? check?.line;
+        const { line: _line, unreadable, ...own } = progress;
+        found.push({ row: { ...base, ...said, real: true, on: { type: "check", text: cleanLine(worker.wait.label) },
+          ...(check?.command ? { command: check.command } : {}), ...own,
+          ...(unreadable && !counted ? { unreadable } : {}),
+          ...(counted ? { progress: counted } : line ? { line } : {}),
+          ...(worker.wait.lastCheck !== null ? { lastCheck: worker.wait.lastCheck } : {}), ...(worker.wait.broken ? { broken: true as const } : {}) } });
+        continue;
+      }
       if (on) {
         // A satellite's worker reports a path on its own machine: never read here.
         const file = record && !member!.subagents.satelliteOf?.(worker.id) ? member!.subagents.waitOutputOf(record) : undefined;

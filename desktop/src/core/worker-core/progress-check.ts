@@ -1,5 +1,5 @@
-// app_progress: a worker registers a read-only command that prints how far its job is, and the app runs it while that run
-// lasts (no model call) for the waiting pane. Kept in memory only: it ends with the run.
+// app_progress: a worker registers a read-only command that prints how far its job is, and the app runs it (no model call)
+// for the waiting pane while that run lasts, and on while the app waits for its job (app_wait). Kept in memory only.
 import { killTree } from "../process/kill-tree";
 import { rowProgress } from "../live-sources/progress";
 import type { WatchResult } from "../routine-watch";

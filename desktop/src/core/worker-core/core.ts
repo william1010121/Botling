@@ -98,6 +98,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
   protected now() { return this.options.now?.() ?? Effect.runSync(Clock.currentTimeMillis); }
   private save() {
     this.options.store.save([...this.records.values()]);
+    this.runs.settleProgress();
     this.signal();
     this.project(false);
   }
@@ -333,7 +334,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
 
   /**
    * app_progress from worker `id`'s run under way, asked as app_wait is (`ask`). Its command replaces the run's earlier
-   * one, and none clears it; it stops when the run ends (`RunHost.unwatch`).
+   * one, and none clears it; it stops once no run is under way and no wait is left (`WorkerLives.settleProgress`).
    */
   async registerProgress(id: string, args: Record<string, unknown>, options: { ask?: boolean } = {}): Promise<{ message: string }> {
     const r = this.records.get(id);
@@ -346,14 +347,14 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     if (request && options.ask && !(await this.askCard(r, live, "Progress check", `${request.label}\n${request.command}`, { command: request.command })))
       throw new Error("The user did not approve the progress command. Nothing changed.");
     if (this.closed || this.records.get(id) !== r || r.run !== run || r.status !== "running" || live.done) throw new Error("This worker's run is not under way. Nothing changed.");
-    const replaced = live.progress?.();
+    const replaced = this.runs.progress.get(id)?.();
     if (!request) {
-      delete live.progress;
+      this.runs.progress.delete(id);
       tool.shown(id, null);
       return { message: PROGRESS_CLEARED };
     }
     const stop = startProgressCheck(request, tool.check, (reading) => tool.shown(id, reading), replaced);
-    live.progress = () => { delete live.progress; const over = stop(); tool.shown(id, null); return over; };
+    this.runs.progress.set(id, () => { const over = stop(); tool.shown(id, null); return over; });
     return { message: PROGRESS_REGISTERED };
   }
 
@@ -508,6 +509,8 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
     }
     this.save();
+    // A worker that waits keeps its wait, but no command of ours is left running.
+    this.runs.settleProgress(true);
     this.closing = this.closeAdapters(by);
     await this.closing;
   }
