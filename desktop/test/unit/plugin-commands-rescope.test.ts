@@ -93,6 +93,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       "tickets.pane": "manage",
       // 2026-12-26: the right pane's "what is at work now" rows, a read like task.output.
       "waits.view": "read",
+      // 2026-12-27: the sidebar's Update button, the user's window only (USER_ONLY_COMMAND_TYPES: no plugin is granted them).
+      "devInstall.view": "machine", "devInstall.install": "machine",
     };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();

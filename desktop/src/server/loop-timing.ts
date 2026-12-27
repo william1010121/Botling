@@ -85,7 +85,7 @@ export function profileStartOnce(dataDir: string, log: (line: string) => void, m
         try {
           if (error) throw error;
           const file = join(folder, `start-${new Date().toISOString().replace(/[:.]/g, "-")}.cpuprofile`);
-          writeFileSync(file, JSON.stringify(result.profile), { mode: 0o600 });
+          writeFileSync(file, JSON.stringify(result.profile), { mode: 0o600, flag: "wx" });
           log(`timing: start profile: ${file}`);
         } catch (failure) { log(`timing: start profile: ${(failure as Error).message}`); }
         session.disconnect();

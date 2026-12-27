@@ -189,7 +189,7 @@ describe("a plugin tool between listen and the first sync, after the plugin's co
     expect(folderHash(packageDir)).not.toBe(oldHash);
     const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
     cleanups.push(() => daemon.stop());
-    // No front end here: the routine's turn is what starts the held plugin programs.
+    // No front end here, and the start is held: what botlingd does after a first snapshot, done by hand.
     void daemon.core.startPlugins();
     await until(() => daemon.core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "program part" });
     await expect(daemon.core.bots.get(OWNER)!.botTool("tab_progress_overview", {}, "worker")).resolves.toEqual({ answer: "new" });

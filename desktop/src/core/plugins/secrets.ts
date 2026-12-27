@@ -68,6 +68,8 @@ function unwrapBoundSecret(opened: string, plugin: string, key: string): string 
 export class SealedSecretStore implements SecretStore {
   private sealed: SealedFile = {};
   private open = new Map<string, string>();
+  /** The file was read: until then `sealed` is not what is kept, and a change written from it would drop the rest. */
+  private read = false;
   /** Why secrets cannot be read or kept here (no safe storage), or null. */
   problem: string | null = null;
 
@@ -79,8 +81,8 @@ export class SealedSecretStore implements SecretStore {
     if (!sealer) this.problem = "There is no safe storage here, so plugins' secrets cannot be kept.";
   }
 
-  /** Reads the file and opens what it holds; a value that cannot be opened is left sealed (and unknown). */
-  async load(): Promise<void> {
+  private readSealed() {
+    this.read = true;
     try {
       const value = JSON.parse(readFileSync(this.file, "utf8")) as unknown;
       if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -92,6 +94,11 @@ export class SealedSecretStore implements SecretStore {
         }
       }
     } catch { /* none yet */ }
+  }
+
+  /** Reads the file and opens what it holds; a value that cannot be opened is left sealed (and unknown). */
+  async load(): Promise<void> {
+    this.readSealed();
     if (!this.sealer) return;
     for (const [plugin, keys] of Object.entries(this.sealed)) {
       for (const [key, sealed] of Object.entries(keys)) {
@@ -109,9 +116,13 @@ export class SealedSecretStore implements SecretStore {
   }
 
   get(plugin: string, key: string) { return this.open.get(`${plugin}\u0000${key}`) ?? null; }
-  has(plugin: string, key: string) { return this.open.has(`${plugin}\u0000${key}`) || !!this.sealed[plugin]?.[key]; }
+  has(plugin: string, key: string) {
+    if (!this.read) this.readSealed();
+    return this.open.has(`${plugin}\u0000${key}`) || !!this.sealed[plugin]?.[key];
+  }
 
   async set(plugin: string, key: string, value: string | null) {
+    if (!this.read) this.readSealed();
     if (value) {
       if (!this.sealer) throw new Error(this.problem ?? "There is no safe storage here.");
       const payload = this.options.bound ? JSON.stringify({ v: 1, plugin, key, text: value }) : value;

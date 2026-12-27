@@ -388,15 +388,20 @@ export class Core {
   }
 
   private pluginsStarting: Promise<void> | null = null;
+  private pluginsWanted = false;
 
   /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it until this call). */
   startPlugins(): Promise<void> {
+    // An update candidate that is not committed yet runs no plugin program: `activate` starts them then.
+    if (!this.activated) { this.pluginsWanted = true; return Promise.resolve(); }
     return this.pluginsStarting ??= this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
   }
 
   activate() {
     if (this.activated) return;
     this.activated = true;
+    // Held before anything here can begin a turn (restart recovery does): such a turn waits for the start (`startPending`).
+    if (this.options.deferPluginStart) this.plugins.holdStart(() => void this.startPlugins());
     const marks = new PhaseMarks(this.options.phaseLog, "core activate");
     if (this.options.doctor) void this.doctor.run(false).catch(() => this.log("Doctor check failed."));
     const slowestBots = new Slowest(5);
@@ -432,9 +437,7 @@ export class Core {
     // Botling 3: only once a window stayed attached to this botlingd (`windowHeld`).
     try { confirmHealthyWhen(options.dataDir, options.app?.windowHeld, undefined, (line) => this.log(line)); } catch (error) { this.log(`self-update: ${(error as Error).message}`); }
     marks.lap("self-update check");
-    // A turn already under way (restart recovery began one) may ask a plugin: nothing is held then.
-    if (!this.options.deferPluginStart || [...this.bots.values()].some((bot) => bot.working)) void this.startPlugins();
-    else this.plugins.holdStart();
+    if (!this.options.deferPluginStart || this.pluginsWanted) void this.startPlugins();
     marks.lap("plugins.start call");
     if (options.pluginCatalog?.autoRefresh) this.pluginStore.startup();
     // Checking a wall-clock time every 15 s (rather than sleeping until it) survives the computer
@@ -682,11 +685,7 @@ export class Core {
   commandGuide(...a: Parameters<CoreSend["commandGuide"]>) { return this.coreSend.commandGuide(...a); }
 
 
-  event(...a: Parameters<CoreEvents["event"]>) {
-    // A turn before the first view (a routine) asks for the held plugin programs now.
-    if (this.options.deferPluginStart && a[0].type === "turn.started") void this.startPlugins();
-    return this.coreEvents.event(...a);
-  }
+  event(...a: Parameters<CoreEvents["event"]>) { return this.coreEvents.event(...a); }
 
   onChange(...a: Parameters<CoreEvents["onChange"]>) { return this.coreEvents.onChange(...a); }
 

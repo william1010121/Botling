@@ -172,6 +172,7 @@ export class CoreBotOptions {
       replied: (bot, record) => this.host.replied(bot, record),
       pluginTags: (bot, tags) => this.host.plugins.replyTags(this.host.botInfo(bot), tags),
       plugins: () => this.host.agentWiring(profile),
+      pluginsPending: () => this.host.plugins.startPending(),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
       // app_settings rides with the tab tools: listed at the head's start while allowed, and in their stamp, so turning developer
       // mode on or off (or moving the developer project) reloads this head before its next message (`changeSetting`).

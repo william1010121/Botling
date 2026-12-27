@@ -110,6 +110,9 @@ export class CoreSend {
 
   async sendWith(bot: Bot, text: string, options: { replyTo?: string; to?: "both" | "claude" | "codex" | "agy"; files: string[]; originals?: string[]; required?: string[]; ids?: PresetTurnIds; noCallIns?: boolean }): Promise<ResultOf<"chat.send">> {
     if (!text.trim() && !options.files.length) throw new ContractError("bad_request", "Nothing to send.");
+    // You are waiting: a held start runs now, so your message passes the plugins' hooks.
+    const held = this.host.plugins.startPending?.(true);
+    if (held) await held;
     const outcome = await this.host.plugins.beforeSend(this.host.botInfo(bot), text);
     if ("stoppedBy" in outcome) {
       const plugin = this.host.plugins.registry.plugin(outcome.stoppedBy);

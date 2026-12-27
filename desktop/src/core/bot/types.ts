@@ -140,6 +140,8 @@ export interface BotOptions {
   /** A reply's tags that plugins declared (`replyTags`), for the plugins to hear (the bot is the one whose reply it was). */
   pluginTags?: (bot: Bot, tags: PluginTag[]) => void;
   /** Plugins' Claude parts (`--plugin-dir`) and the secrets their MCP servers read, for a new claude head. */
+  /** A held plugin start a turn waits for before it is sent (`Plugins.startPending`); null: nothing to wait for. */
+  pluginsPending?: () => Promise<void> | null;
   plugins?: () => { dirs: string[]; env: Record<string, string>; tools?: string[]; skillRoots?: string[]; mcpServers?: Record<string, unknown>; externalMcp?: Record<string, unknown> };
   /** What the plugins' Claude parts are now (`PluginRegistry.claudeStamp`, 1.x's `pluginStamp`). */
   pluginStamp?: () => string[];
