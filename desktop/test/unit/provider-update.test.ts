@@ -480,7 +480,7 @@ describe("the Doctor model's updates", () => {
   it("marks each check whose install cannot be updated from here", async () => {
     const home = newHome("doctor"), wrapper = join(home, "bin/claude");
     script(wrapper, "echo 1.0.0");
-    const run: Run = async (): Promise<CommandResult> => ({ output: "2.1.200", exitCode: 0, timedOut: false });
+    const run: Run = async (_path, args): Promise<CommandResult> => ({ output: args[0] === "--version" ? "2.1.200" : '{"loggedIn":true}', exitCode: 0, timedOut: false });
     const rows = await new Doctor({ locate: tool => tool === "claude" ? wrapper : null, run, latest: async () => "2.1.300" }).check(true);
     // Its text says updating here could make a second copy: no command is offered that would.
     expect(rows[0]).toMatchObject({ tool: "claude", updateBlocked: "other", latest: "2.1.300", fix: null });
