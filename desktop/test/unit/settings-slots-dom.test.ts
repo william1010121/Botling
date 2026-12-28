@@ -187,9 +187,10 @@ describe("the publishing setting is gone (2026-12-28)", () => {
       expect(q(".settings-header h2")?.textContent, page).toBe(title);
       const body = q(".settings-body")!;
       expect(body.textContent, page).not.toMatch(/Where results go|Reports and results|Publish as|Artifact/);
-      const groups = [...body.querySelectorAll(".settings-group")];
+      // The permissions page draws one card per engine, not the settings groups the chat page has.
+      const groups = [...body.querySelectorAll(".settings-group, .permission-card")];
       expect(groups.length, page).toBeGreaterThan(0);
-      for (const group of groups) expect(group.querySelector(".settings-row, input, select, textarea"), `${page}: ${group.textContent}`).not.toBeNull();
+      for (const group of groups) expect(group.querySelector(".settings-row, button, input, select, textarea"), `${page}: ${group.textContent}`).not.toBeNull();
     }
     await type("publish");
     expect(tabs()).toEqual([]);
