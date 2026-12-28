@@ -1,12 +1,18 @@
 // An app update can leave the older botlingd running. Its strict `files.add` has no `clipboard`, so it would answer
 // such a frame with `bye` and be sent it again from the outbox after every reconnect: the window must never send one.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { BotId } from "../../src/contract/views";
 import { OLD_SERVICE_MESSAGE } from "../../src/contract/clipboard-image";
 import type { Command } from "../../src/contract";
 import { FeLink, MemoryFeStorage, type FeStorage } from "../../src/fe-link";
+import { OLD_SERVER_COMMAND_MESSAGE } from "../../src/main-v3/adapter-types";
 import { ServerClient } from "../../src/main-v3/server-client";
+import { DataDirLock } from "../../src/core/store/data-dir-lock";
 import { attachAnswer } from "../../src/main/editor-host";
 import { decodeFrame, encodeFrame, WELCOME_CLIPBOARD_FILES, type Message } from "../../src/protocol";
 import { FakeClock, FakeServer, flush, react, SERVER_ID, SRV_STREAM } from "./fe-link-harness";
@@ -18,13 +24,26 @@ const stagedFile: Command = { type: "files.add", botId: "b1", paths: ["/data/inc
 const OLD = {}, NEW = { [WELCOME_CLIPBOARD_FILES]: 1 };
 
 const clients: ServerClient[] = [];
-afterEach(async () => { for (const client of clients.splice(0)) await client.stop(); });
+const cleanups: (() => void)[] = [];
+afterEach(async () => {
+  for (const client of clients.splice(0)) await client.stop();
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
 
-async function open(views: Record<string, number>, storage: FeStorage = new MemoryFeStorage()) {
+/** A data folder whose lock a live botlingd of `version` holds. */
+function dataDirHeldBy(version: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "blold-"));
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  cleanups.push(() => { child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }); });
+  expect(new DataDirLock(dir, { pid: child.pid!, app: "botlingd", version }).claim()).toEqual({ ok: true });
+  return dir;
+}
+
+async function open(views: Record<string, number>, storage: FeStorage = new MemoryFeStorage(), dir = "/app-data") {
   const server = new FakeServer();
   server.views = views;
   const client = new ServerClient(
-    { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: "/app-data" }, onEvent: () => {}, audit: () => {} },
+    { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: dir, ...(dir === "/app-data" ? {} : { BOTLING_SERVER_DATA_DIR: dir }) }, onEvent: () => {}, audit: () => {} },
     { dial: server.dial, storage: () => storage, clock: new FakeClock(), readToken: () => "t".repeat(32), feVersion: "3.0.0" },
   );
   clients.push(client);
@@ -87,4 +106,24 @@ it("a welcome reads with and without the key (the schema of `views` is an open r
     const frame = encodeFrame(welcome, "server", { local: true });
     expect(frame.ok && decodeFrame(frame.text, "server", { local: true })).toMatchObject({ ok: true, message: { views } });
   }
+});
+
+// A 3.x botlingd left running (main/old-server.ts keeps it while it has work): the window polls `devInstall.view`.
+it("asks a 3.x server nothing it would drop the connection for, and still asks it what it knows", async () => {
+  const { client, server } = await open(OLD, new MemoryFeStorage(), dataDirHeldBy("3.0.0-m1"));
+  const asked = () => server.received.flatMap((m) => (m.t === "req" || m.t === "cmd" ? [m.cmd.type] : []));
+  for (const cmd of [{ type: "devInstall.view" }, { type: "waits.view", botId: "b1", peek: true }] as Command[]) {
+    await expect(client.request(cmd)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
+    expect(asked()).not.toContain(cmd.type);
+  }
+  void client.request({ type: "settings.get" });
+  await flush();
+  expect(asked()).toContain("settings.get");
+});
+
+it("asks a server of this release as before, also one whose welcome names no view", async () => {
+  const { client, server } = await open(OLD, new MemoryFeStorage(), dataDirHeldBy("4.0.0"));
+  void client.request({ type: "devInstall.view" });
+  await flush();
+  expect(server.received.some((m) => m.t === "req" && m.cmd.type === "devInstall.view")).toBe(true);
 });

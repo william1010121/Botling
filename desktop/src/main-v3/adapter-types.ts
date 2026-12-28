@@ -45,6 +45,8 @@ export interface RendererAdapterOptions {
   /** The renderer port: every event goes to every app window (main's `broadcast`). */
   emit: (envelope: EventEnvelopeT) => void;
   clock: Clock;
+  /** Why a command must not be sent to the attached server (default: `oldServerRefusal` by its welcome alone). */
+  refusal?: typeof oldServerRefusal;
   /** A new epoch id (default: random). */
   newEpoch?: () => string;
   /** Bot streams followed at once (the shown one, recently shown ones, and any with pending lines). Default 8. */
@@ -150,8 +152,23 @@ export function sizeText(bytes: number): string {
 
 export const IMMEDIATE_NOTICE: ReadonlySet<ConnectionState> = new Set(["history restored", "update required"]);
 
-/** Why `cmd` must not reach the server that welcomed with `views` (it would refuse the frame and the connection), or null. */
-export function oldServerRefusal(cmd: Command, views: Readonly<Record<string, unknown>> | null | undefined): string | null {
+/** The server commands added since 3.x: a 3.x botlingd drops the connection on a frame naming one. */
+const SINCE_4: ReadonlySet<CommandType> = new Set<CommandType>([
+  "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "chat.badChart", "chat.htmlData", "chat.htmlRender", "chat.meta", "chat.open", "chat.search",
+  "devInstall.install", "devInstall.view", "doctor.updateClaude", "externalMcp.setBot", "externalMcp.view", "machinePrompts.get", "machinePrompts.set",
+  "satellites.add", "satellites.aliases", "satellites.content.cancel", "satellites.content.read", "satellites.list", "satellites.remove",
+  "satellites.rename", "satellites.retry", "satellites.setFolders", "satellites.setup", "satellites.wake", "skills.apply", "skills.common",
+  "skills.setBot", "skills.view", "subbot.discuss", "tabs.bind", "tabs.list", "tickets.pane", "waits.view",
+]);
+
+export const OLD_SERVER_COMMAND_MESSAGE = "Botling's background service is still an older version and cannot do this until it has restarted";
+
+/**
+ * Why `cmd` must not reach the server that welcomed with `views` (it would refuse the frame and the connection), or null.
+ * `release` names that server's version; asked only for a welcome that names no view, which is how a 3.x one reads.
+ */
+export function oldServerRefusal(cmd: Command, views: Readonly<Record<string, unknown>> | null | undefined, release?: () => string | null): string | null {
+  if (views && SINCE_4.has(cmd.type) && Object.keys(views).length === 0 && release?.()?.startsWith("3.")) return OLD_SERVER_COMMAND_MESSAGE;
   return cmd.type === "files.add" && cmd.clipboard && views?.[WELCOME_CLIPBOARD_FILES] !== 1 ? OLD_SERVICE_MESSAGE : null;
 }
 

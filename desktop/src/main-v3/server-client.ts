@@ -260,6 +260,10 @@ export class ServerClient {
     });
   }
 
+  /** `oldServerRefusal`, the attached release read from this app's own lock. */
+  private readonly refusal: typeof oldServerRefusal = (cmd, views) => oldServerRefusal(cmd, views,
+    () => this.options.env.BOTLING_SERVER_SOCKET ? null : botlingdHolder(this.paths.serverDir)?.version ?? null);
+
   /** Waits for `start()`'s link to be open (tests). */
   async ready(): Promise<void> {
     while (this.opening || (this.restartRequested && this.closing)) await (this.opening ?? this.closing);
@@ -280,7 +284,7 @@ export class ServerClient {
       ? this.deps.bundles(port)
       : localBundleFetcher(this.paths.serverDir);
     const offline = offlineSource(this.paths.serverDir, join(dirname(this.paths.feStorage), "last-shown.json"), this.options.env.BOTLING_LANGUAGES);
-    const adapter = new RendererAdapter({ offline, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
+    const adapter = new RendererAdapter({ offline, refusal: this.refusal, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
     yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
     const scope = yield* Effect.scope;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
@@ -343,7 +347,7 @@ export class ServerClient {
         // The local socket: botlingd is usually back within seconds of a restart, so retry at 500 ms for the first minute.
         reconnectFastMs: 500, reconnectFastWindowMs: 60_000,
         // Asked again as each command is written, so one queued for a newer botlingd never reaches an older one.
-        unsendable: oldServerRefusal, ...this.deps.link,
+        unsendable: this.refusal, ...this.deps.link,
         // botlingd writes a new token at startup, so read it at each hello.
         get token() { return readToken(); },
       });
