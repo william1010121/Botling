@@ -28,7 +28,6 @@ describe("ENGINE_CAPABILITIES", () => {
   it("matches the contract's table of flags (docs/engine-contract.md §2)", () => {
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].toolInventoryKeepsSession)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].inTurnSteer)).toEqual([true, true, false]);
-    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].externalMcpOptIn)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].asksForPlugins)).toEqual([true, true, false]);
@@ -100,7 +99,6 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
   const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
     "runtimeFromSettings (core-process.ts model list stamp)": { member: (e) => ENGINE_CAPABILITIES[e].runtimeFromSettings, was: (e) => e === "agy" },
     "toolResultImages (head.ts, codex-head.ts)": { member: (e) => ENGINE_CAPABILITIES[e].toolResultImages, was: (e) => e === "claude" || e === "codex" },
-    "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
     "singleActionApprovals (bot/context.ts)": { member: (e) => ENGINE_CAPABILITIES[e].singleActionApprovals, was: (e) => e === "agy" },
     "readsOwnMemory (bot/decisions.ts withSavedMemory, bot/delivery.ts wakeLine)": { member: (e) => ENGINE_CAPABILITIES[e].readsOwnMemory, was: (e) => e === "claude" },
     "imagePathAnyType (bot/delivery.ts)": { member: (e) => ENGINE_CAPABILITIES[e].imagePathAnyType, was: (e) => e === "codex" },
@@ -119,7 +117,7 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
 
   it("has a row in this file for every boolean member added by E6 and E10-0 plus the earlier contract flags", () => {
     const known = new Set([
-      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "asksForPlugins",
+      "inTurnSteer", "workerAdapterSteers", "effortLevels", "quotaProbe", "isolatedGit", "asksForPlugins",
       "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
       "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),

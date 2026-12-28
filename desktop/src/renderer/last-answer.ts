@@ -21,8 +21,6 @@ export interface LastAnswer<T> {
   fresh: boolean;
   /** The last read of this view failed. */
   failed: boolean;
-  /** A read has answered or failed (or there is something to show). */
-  settled: boolean;
   /** Asks again; the content stays meanwhile, and on a failure. */
   refresh: () => Promise<void>;
   /** A change's answer (or a newer pushed view). False: it is not this view's shape, and nothing changed. */
@@ -82,7 +80,7 @@ export function useLastAnswer<T>(client: Client, key: string, ask: () => unknown
     }, fail);
   }, [client, key]);
   useEffect(() => { if (enabled) void refresh(); }, [refresh, enabled, again]);
-  return { view, fresh: !!own?.fresh, failed: !!own?.failed, settled: view !== null || !!own?.failed, refresh, take, drop };
+  return { view, fresh: !!own?.fresh, failed: !!own?.failed, refresh, take, drop };
 }
 
 /** How long kept controls look as usual before a missing answer shows. */

@@ -40,8 +40,6 @@ export interface SessionStart {
   skillRoots?: string[];
   /** The plugins' own MCP servers by name, for `--mcp-config` of a head with the engine layer (engine-layer.ts `pluginMcpServers`). */
   pluginMcp?: Record<string, unknown>;
-  /** Opted-in external MCP servers for this bot (external-mcp.ts), merged into `--mcp-config` under the engine layer. */
-  externalMcp?: Record<string, unknown>;
   /** The bot's model and effort (bot.json; null: the default), its subagents' model, their 1-hour cache. */
   model?: string | null;
   effort?: string | null;
@@ -144,7 +142,7 @@ export interface BotOptions {
   /** A held plugin start a turn waits for before it is sent (`Plugins.startPending`); null: nothing to wait for. */
   pluginsPending?: () => Promise<void> | null;
   /** Plugins' Claude parts (`--plugin-dir`) and the secrets their MCP servers read, for a new claude head. */
-  plugins?: () => { dirs: string[]; env: Record<string, string>; tools?: string[]; skillRoots?: string[]; mcpServers?: Record<string, unknown>; externalMcp?: Record<string, unknown> };
+  plugins?: () => { dirs: string[]; env: Record<string, string>; tools?: string[]; skillRoots?: string[]; mcpServers?: Record<string, unknown> };
   /** What the plugins' Claude parts are now (`PluginRegistry.claudeStamp`, 1.x's `pluginStamp`). */
   pluginStamp?: () => string[];
   /** The user's instructions for a machine (this one, or a satellite by id); "" when none. */

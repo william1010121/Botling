@@ -661,7 +661,6 @@ export class Core {
 
   agentWiring(...a: Parameters<CoreSend["agentWiring"]>) { return this.coreSend.agentWiring(...a); }
 
-  specialSkills(...a: Parameters<CoreSend["specialSkills"]>) { return this.coreSend.specialSkills(...a); }
 
   skillPlace(...a: Parameters<CoreSend["skillPlace"]>) { return this.coreSend.skillPlace(...a); }
 

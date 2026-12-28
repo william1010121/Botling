@@ -42,8 +42,7 @@ export function botPanelProps(p: BotPanelInput) {
     onAgentMenu: (row: SubagentRowView, at: { x: number; y: number }) => p.openAgentMenu(bot.id, row, at),
     onSettings: p.openBotSettings,
     showingSettings: p.botSettings,
-    settingsPage: p.botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => p.openSettings("models")}
-      onOpenSkills={() => p.openSettings("skills")} /> : undefined,
+    settingsPage: p.botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => p.openSettings("models")} /> : undefined,
     onCloseSettings: () => p.setBotSettings(false),
     pluginSections: rightPanelSectionsFor(view.plugins, bot).map((block) => <SlotFrame key={`${bot.id}/${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id}
       title={block.title} fontSize={13} botId={bot.id} onBuiltin={p.runBuiltin} />),

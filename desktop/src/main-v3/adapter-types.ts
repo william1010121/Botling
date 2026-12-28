@@ -76,7 +76,7 @@ export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.snapshot", "chat.open", "chat.meta", "chat.history", "chat.read", "chat.shown", "tabs.list", "chat.htmlRender", "chat.htmlData", "chat.search",
     "task.output", "waits.view", "subagent.view", "turn.await", "routines.list",
   "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "bot.alwaysAllowed", "engine.models", "codex.models",
-  "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",
+  "usage.view", "doctor.view", "doctor.run", "skills.view", "waiting.list", "plugins.list", "plugins.store",
   "plugins.panel", "plugins.web", "plugins.file", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice", "card.image", "devInstall.view", "machinePrompts.get",
   "project.files", "project.preview", "worker.cwd", "agent.targets", "agy.runtime.check", "component.detail", "slot.result",
   "satellites.list", "satellites.aliases", "satellites.content.read", "satellites.content.cancel",

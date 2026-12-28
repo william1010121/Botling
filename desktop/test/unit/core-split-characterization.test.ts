@@ -190,14 +190,11 @@ const rows: Row[] = [
   { type: "bot.settings", cmd: () => ({ type: "bot.settings", botId: MAIN }), ok: botState, events: [] },
   { type: "bot.alwaysAllowed", cmd: () => ({ type: "bot.alwaysAllowed", botId: MAIN }), ok: { entries: [] }, events: [] },
   { type: "bot.alwaysAllowed.remove", cmd: () => ({ type: "bot.alwaysAllowed.remove", botId: MAIN, entry: "Edit" }), ok: { entries: [] }, events: [] },
-  // Settings → Skills: what is read from the host's own skill folders is left out; the shape, the cap and the refusals are the point.
-  { type: "skills.view", cmd: () => ({ type: "skills.view" }), pick: (r) => ({ keys: keys(r), max: r.max, pending: r.pending, lastApplied: r.lastApplied }), events: [],
-    ok: { keys: ["bots", "common", "lastApplied", "max", "pending", "running", "skills"], max: 12, pending: { add: [], remove: [], whenIdle: false }, lastApplied: null } },
-  { type: "skills.setBot", cmd: () => ({ type: "skills.setBot", botId: MAIN, skill: "zz-no-such-skill", on: true }), err: ["not_found", "No skill named “zz-no-such-skill” is in the skill folders."], events: [] },
+  // Settings → Skills: what is read from the host's own skill folders is left out; the shape and the refusals are the point.
+  { type: "skills.view", cmd: () => ({ type: "skills.view" }), pick: (r) => ({ keys: keys(r), pending: r.pending, lastApplied: r.lastApplied }), events: [],
+    ok: { keys: ["common", "lastApplied", "pending", "running", "skills"], pending: { add: [], remove: [], whenIdle: false }, lastApplied: null } },
   { type: "skills.common", cmd: () => ({ type: "skills.common", skill: "zz-no-such-skill", op: "add" }), err: ["not_found", "No skill named “zz-no-such-skill” can be shared: it is in none of the skill folders."], events: [] },
   { type: "skills.apply", cmd: () => ({ type: "skills.apply", mode: "cancel" }), pick: (r) => ({ pending: r.pending, lastApplied: r.lastApplied }), ok: { pending: { add: [], remove: [], whenIdle: false }, lastApplied: null }, events: [] },
-  { type: "externalMcp.view", cmd: () => ({ type: "externalMcp.view", botId: MAIN }), pick: (r) => ({ keys: keys(r), botId: r.botId, max: r.max }), ok: { keys: ["botId", "max", "servers"], botId: "<uuid>", max: 16 }, events: [] },
-  { type: "externalMcp.setBot", cmd: () => ({ type: "externalMcp.setBot", botId: MAIN, name: "zz-no-such-mcp", source: "claude-user", on: true }), err: ["not_found", "No external MCP server named “zz-no-such-mcp” was found."], events: [] },
   { type: "machinePrompts.get", cmd: () => ({ type: "machinePrompts.get" }), ok: { local: "", satellites: {} }, events: [] },
   { type: "machinePrompts.set", cmd: () => ({ type: "machinePrompts.set", satelliteId: "sat-x", text: "" }), ok: { local: "", satellites: {} }, events: [] },
   { type: "devInstall.view", cmd: () => ({ type: "devInstall.view" }), ok: { pending: null, installing: null, workers: 0, turns: 0 }, events: [] },

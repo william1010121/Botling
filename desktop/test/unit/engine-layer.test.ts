@@ -277,7 +277,7 @@ describe("a worker's arguments (claude-workers.ts)", () => {
     for (const gone of LAYER_FLAGS) expect(argv(h.heads[0]!)).not.toContain(gone);
     expect(JSON.parse(flag(argv(h.heads[0]!), "--settings")!)).toMatchObject({ autoMemoryEnabled: false });
   });
-  it("is not mounted a plugin folder that holds only skills it has no use for; the chart, common, special and Maintainer ones and any folder with more stay", () => {
+  it("is not mounted a plugin folder that holds only skills it has no use for; the chart, common and Maintainer ones and any folder with more stay", () => {
     const root = temp();
     const plugin = (name: string, ...more: string[]) => {
       const dir = join(root, name);
@@ -288,7 +288,7 @@ describe("a worker's arguments (claude-workers.ts)", () => {
     // Hooks or MCP servers written inline in the manifest have no folder or file of their own.
     const inline = plugin("inline-hooks");
     writeFileSync(join(inline, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "inline-hooks", hooks: {} }));
-    const kept = [plugin("botling-bundled"), plugin("botling-common"), plugin("botling-special"), plugin("botling-maintainer"), plugin("with-hooks", "hooks"), plugin("with-agents", "agents"), inline, join(root, "not-there")];
+    const kept = [plugin("botling-bundled"), plugin("botling-common"), plugin("botling-maintainer"), plugin("with-hooks", "hooks"), plugin("with-agents", "agents"), inline, join(root, "not-there")];
     const dropped = [plugin("botling-cards"), plugin("botling-note")];
     expect(workerPluginDirs([...dropped, ...kept])).toEqual(kept);
   });

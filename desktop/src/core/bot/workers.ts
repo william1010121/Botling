@@ -267,7 +267,7 @@ export class BotWorkers extends BotWorkerWaits {
       base: () => {
         try {
           const start = this.sessionStart(false, this.prompts());
-          const bare = capabilitiesOf(this.engine).launchCarriesUserRules ? {} : { allowRules: [], externalMcp: {} };
+          const bare = capabilitiesOf(this.engine).launchCarriesUserRules ? {} : { allowRules: [] };
           const base = this.options.headConfig(this.profile, { ...start, effort: this.owner.choices().efforts.claude, ...bare });
           const tree = this.owner.options.worktree?.() ?? null;
           return tree ? { ...base, cwd: tree.cwd, addDirs: [...new Set([...(base.addDirs ?? []), ...tree.addDirs])] } : base;

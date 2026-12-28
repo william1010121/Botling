@@ -69,7 +69,7 @@ function headConfigFor(env: Env, dataDir: string) {
     const common = {
       cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
       allowedTools: allowedTools(profile.tools, session),
-      ...(layer ? { engineLayer: true, userSettings: carried.settings, pluginMcp: session.pluginMcp ?? {}, externalMcp: session.externalMcp ?? {} } : {}),
+      ...(layer ? { engineLayer: true, userSettings: carried.settings, pluginMcp: session.pluginMcp ?? {} } : {}),
       // Tools it does not get at all (`--disallowedTools`, as 1.x passes `profile.disallowedTools`).
       disallowedTools: profile.disallowedTools ?? [],
       // Plugins' Claude parts (Maintainer's component editor among them) and their MCP servers' secrets.

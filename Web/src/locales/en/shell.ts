@@ -65,25 +65,6 @@ export const shell = {
   "shell.chrome.unpinPanel": "Unpin the right panel",
   "shell.chrome.botSettings": "Bot settings",
   "shell.chrome.fullBotSettings": "Full bot settings…",
-  // external-mcp-text.ts
-  "shell.externalMcp.title": "External MCP",
-  "shell.externalMcp.note":
-    "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; " +
-      "unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
-  "shell.externalMcp.count": "{active} / {max}",
-  "shell.externalMcp.refresh": "Refresh external MCP servers",
-  "shell.externalMcp.none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
-  "shell.externalMcp.full": "This bot has reached its external MCP limit.",
-  "shell.externalMcp.sourceLabel.claude-user": "~/.claude.json",
-  "shell.externalMcp.sourceLabel.project": ".mcp.json",
-  "shell.externalMcp.changedTag": "Changed",
-  "shell.externalMcp.changedHint": "Configuration changed on disk — paused until you re-trust it.",
-  "shell.externalMcp.retrust": "Re-trust",
-  "shell.externalMcp.missingTag": "Missing",
-  "shell.externalMcp.missingHint": "Not currently found on disk — toggle off to remove.",
-  "shell.externalMcp.envPrefix": "env",
-  "shell.externalMcp.headersPrefix": "headers",
-  "shell.externalMcp.toggle": "Enable external MCP {name} ({source}) for this bot",
   // bot-settings-text.ts
   "shell.botSettings.heading": "{bot} settings",
   "shell.botSettings.back": "Back",
@@ -158,7 +139,7 @@ export const shell = {
   "shell.skills.loading": "Loading skills…",
   "shell.skills.note":
     "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending " +
-      "until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+      "until it can be applied.",
   "shell.skills.unavailable": "Skills are not available here.",
   "shell.skills.none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
   "shell.skills.categories.browser": "Browser",
@@ -193,20 +174,12 @@ export const shell = {
   "shell.skills.toastNoChange": "no change",
   "shell.skills.toastFailed": "Could not apply: {names}.",
   "shell.skills.dismiss": "Dismiss",
-  "shell.skills.botTitle": "Skills",
-  "shell.skills.botNote":
-    "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of " +
-      "its prompt stays cached. Read at the bot’s next start.",
-  "shell.skills.botCount": "{n} of {max}",
-  "shell.skills.botFull": "This bot has the most special skills it can have.",
-  "shell.skills.sharedByAll": "Every bot has",
-  "shell.skills.sharedByAllNone": "No shared skills yet.",
   "shell.skills.lib.views": "Skills view",
   "shell.skills.lib.all": "All skills",
   "shell.skills.lib.sharedList": "Sharing",
   "shell.skills.lib.lead":
     "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills " +
-      "only through Botling sharing or per-bot settings.",
+      "only through Botling sharing.",
   "shell.skills.lib.search": "Search skills",
   "shell.skills.lib.count": "{n} skills",
   "shell.skills.lib.countSome": "{shown} of {n} skills",
@@ -214,7 +187,7 @@ export const shell = {
   "shell.skills.lib.sep": ", ",
   "shell.skills.lib.from.common": "Shared in Botling",
   "shell.skills.lib.from.plugin": "Plugin · {name}",
-  "shell.skills.lib.from.folder": "Botling’s special-skills folder",
+  "shell.skills.lib.from.folder": "Botling’s own skills folder",
   "shell.skills.lib.matrix.skill": "Skill",
   "shell.skills.lib.matrix.from": "From",
   "shell.skills.lib.matrix.filter": "Show",
@@ -225,12 +198,6 @@ export const shell = {
   "shell.skills.lib.matrix.no": "Cannot use it",
   "shell.skills.lib.matrix.unknown": "Availability unknown",
   "shell.skills.lib.matrix.codexUnknown": "Codex availability could not be checked.",
-  "shell.skills.lib.matrix.given": "Claude · {names}",
-  "shell.skills.missing": "not installed",
-  "shell.skills.editShared": "Change the shared skills in Settings → Skills",
-  "shell.skills.nextStart": "Takes effect at the bot’s next start.",
-  "shell.skills.botToggle": "Give {name} to this bot",
-  "shell.skills.noneToGive": "No other skills to give.",
   // Doctor.tsx (Settings → Engine setup: updating Claude Code)
   "shell.claudeUpdate.button": "Update Claude Code to {version}",
   "shell.claudeUpdate.copy": "Copy the update command",

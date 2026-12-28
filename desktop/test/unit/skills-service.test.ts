@@ -1,4 +1,4 @@
-// Settings → Skills (M8b follow-up): the settings writer for a bot's special skills, the shared list's pending edits and how they are
+// Settings → Skills: the shared list's pending edits and how they are
 // applied to `<data>/common-skills`, the skill list with its categories, and the service (auto-apply when no bot runs, confirm when
 // one does, the `seen` guard). Real folders under a temp dir; no bots, no window.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -8,9 +8,8 @@ import { ContractError, SkillsView } from "../../src/contract";
 import { codexExtraRoots, discoverCodexSkills } from "../../src/core/agent/codex-skills";
 import { writeAgySkills } from "../../src/core/agent/agy-acp-skills";
 import { commonSkillsStamp } from "../../src/core/plugins/engine-skills";
-import { specialSkillNames } from "../../src/core/special-skills";
 import {
-  SkillsService, applyCommon, listSkills, markCommon, parseSkillFile, readPending, setBotSkill, skillCategory, writePending, type SkillsBotRow,
+  SkillsService, applyCommon, listSkills, markCommon, parseSkillFile, readPending, skillCategory, writePending, type SkillsBotRow,
 } from "../../src/core/skills-service";
 import { CoreSkills, botAtWork } from "../../src/core/server/skills";
 import { tempDir } from "../helpers";
@@ -40,53 +39,6 @@ describe("readPending / writePending", () => {
   it("writes nothing when nothing is pending and keeps the other keys", () => {
     expect(writePending({ language: "en", skillsPending: { add: ["a"], remove: [], whenIdle: false } }, { add: [], remove: [], whenIdle: true })).toEqual({ language: "en" });
     expect(writePending({ language: "en" }, { add: ["a"], remove: ["b"], whenIdle: true })).toEqual({ language: "en", skillsPending: { add: ["a"], remove: ["b"], whenIdle: true } });
-  });
-});
-
-describe("setBotSkill (the settings writer for botSkills)", () => {
-  const bot = { id: "BOT1", folder: "/nowhere/project", parent: null };
-  it("adds to the bot's own list by its id and keeps the other keys and bots", () => {
-    const raw = { language: "en", botSkills: { OTHER: ["x"] } };
-    const next = setBotSkill(raw, bot, "colab-ops", true);
-    expect(next).toEqual({ language: "en", botSkills: { OTHER: ["x"], BOT1: ["colab-ops"] } });
-    expect(raw).toEqual({ language: "en", botSkills: { OTHER: ["x"] } }); // not changed in place
-    expect(specialSkillNames(next, bot)).toEqual(["colab-ops"]);
-  });
-  it("is the same value again when set twice", () => {
-    const once = setBotSkill({}, bot, "a", true);
-    expect(setBotSkill(once, bot, "a", true)).toEqual(once);
-  });
-  it("takes a skill away from the id's list and from a folder key that also gave it", () => {
-    const raw = { botSkills: { BOT1: ["a", "b"], [bot.folder]: ["b", "c"] } };
-    const next = setBotSkill(raw, bot, "b", false) as { botSkills: Record<string, string[]> };
-    expect(next.botSkills).toEqual({ BOT1: ["a"], [bot.folder]: ["c"] });
-    expect(specialSkillNames(next, bot)).toEqual(["a", "c"]);
-  });
-  it("drops an empty list and an empty table", () => {
-    expect(setBotSkill({ botSkills: { BOT1: ["a"] } }, bot, "a", false)).toEqual({});
-    expect(setBotSkill({ x: 1, botSkills: { BOT1: ["a"], O: ["z"] } }, bot, "a", false)).toEqual({ x: 1, botSkills: { O: ["z"] } });
-  });
-  it("turning off a skill the bot never had changes nothing", () => {
-    expect(setBotSkill({ botSkills: { BOT1: ["a"] } }, bot, "zzz", false)).toEqual({ botSkills: { BOT1: ["a"] } });
-  });
-  it("refuses a 13th skill, a bad name and a bad bot id", () => {
-    const twelve = Array.from({ length: 12 }, (_, i) => `s${i}`);
-    expect(() => setBotSkill({ botSkills: { BOT1: twelve } }, bot, "s12", true)).toThrow(ContractError);
-    expect(setBotSkill({ botSkills: { BOT1: twelve } }, bot, "s3", true)).toEqual({ botSkills: { BOT1: twelve } }); // already there: not counted again
-    for (const name of ["../x", "a/b", "", ".", "..", " x", "x\ny"]) expect(() => setBotSkill({}, bot, name, true), name).toThrow(ContractError);
-    for (const id of ["../x", "", "a/b", "x".repeat(65)]) expect(() => setBotSkill({}, { id, folder: null, parent: null }, "a", true), id).toThrow(ContractError);
-  });
-  it("a prototype key is just a bot id: nothing leaks from Object", () => {
-    for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
-      const next = setBotSkill({}, { id, folder: null, parent: null }, "a", true) as { botSkills: Record<string, string[]> };
-      expect(Object.hasOwn(next.botSkills, id), id).toBe(true);
-      expect(Object.getPrototypeOf(next.botSkills)).toBe(Object.prototype);
-      expect(({} as Record<string, unknown>).a).toBeUndefined();
-      expect(specialSkillNames(next, { id, folder: null })).toEqual(["a"]);
-    }
-    // A malformed table is replaced, not extended.
-    expect(setBotSkill({ botSkills: ["x"] }, bot, "a", true)).toEqual({ botSkills: { BOT1: ["a"] } });
-    expect(setBotSkill({ botSkills: { BOT1: "x" } }, bot, "a", true)).toEqual({ botSkills: { BOT1: ["a"] } });
   });
 });
 
@@ -349,7 +301,7 @@ describe("applyCommon (the shared folder)", () => {
     expect(existsSync(join(w.common, "a"))).toBe(false);
     expect(existsSync(join(real, "SKILL.md"))).toBe(true);
   });
-  it("removing a copy moves it to special-skills: still a skill a bot can be given, nothing deleted", () => {
+  it("removing a copy moves it to special-skills: still a skill that can be shared again, nothing deleted", () => {
     const w = world();
     skill(w.common, "clean-flowchart", "the copy");
     expect(applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: [], remove: ["clean-flowchart"], whenIdle: false } })).toEqual({ add: [], remove: ["clean-flowchart"], failed: [] });
@@ -471,11 +423,10 @@ describe("SkillsService", () => {
     expect(codex).toHaveBeenCalledTimes(4);
   });
 
-  it("refuses to share or assign skills installed only for Codex", () => {
+  it("refuses to share skills installed only for Codex", () => {
     const w = world();
     skill(join(w.home, ".codex", "skills"), "native");
     const { svc } = service(w, [row("A")]);
-    expect(() => svc.setBot("A", "native", true)).toThrow(ContractError);
     expect(() => svc.common("native", "add")).toThrow(ContractError);
     expect(existsSync(w.settings)).toBe(false);
   });
@@ -499,7 +450,7 @@ describe("SkillsService", () => {
     expect(view.skills.find(skill => skill.name === "placed-only")?.availableFrom).toEqual({ agy: ["native-plugin"], codex: ["native-plugin"] });
   });
 
-  it("view: bots with their special skills (including ones no source has), what runs, the cap and the common names", () => {
+  it("view: what runs, the common names and nothing of a `botSkills` an older version left in settings.json (CS-25)", () => {
     const w = world();
     skill(w.common, "ego-browser");
     skill(w.user, "colab-ops");
@@ -507,42 +458,25 @@ describe("SkillsService", () => {
     const { svc } = service(w, [row("A"), row("B", { working: true, role: "manager" })]);
     const view = svc.view();
     expect(view.common).toEqual(["ego-browser"]);
-    expect(view.max).toBe(12);
-    expect(view.bots.map((bot) => [bot.id, bot.running, bot.special, bot.role])).toEqual([["A", false, ["colab-ops", "lost-skill"], "bot"], ["B", true, [], "manager"]]);
+    expect(Object.keys(view).sort()).toEqual(["common", "lastApplied", "pending", "running", "skills"]);
+    // The old key gives no bot the skill and is left in the file.
+    expect(view.skills.find((entry) => entry.name === "colab-ops")).toMatchObject({ source: "user", availableFrom: {} });
+    expect(JSON.stringify(view)).not.toContain("lost-skill");
+    expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({ botSkills: { A: ["colab-ops", "lost-skill"] } });
     expect(view.running).toEqual([{ id: "B", name: "Bot B" }]);
     expect(view.pending).toEqual({ add: [], remove: [], whenIdle: false });
     expect(view.lastApplied).toBeNull();
     expect(() => SkillsView.parse(view)).not.toThrow();
   });
 
-  it("setBot writes botSkills for that bot only, refusing an unknown bot, a skill no source has, and a skill that is shared already", () => {
-    const w = world();
-    skill(w.user, "colab-ops");
-    skill(w.common, "ego-browser");
-    const { svc, raw } = service(w, [row("A"), row("B")]);
-    const view = svc.setBot("A", "colab-ops", true);
-    expect(raw().botSkills).toEqual({ A: ["colab-ops"] });
-    expect(view.bots.find((bot) => bot.id === "A")!.special).toEqual(["colab-ops"]);
-    expect(view.bots.find((bot) => bot.id === "B")!.special).toEqual([]);
-    expect(() => svc.setBot("Z", "colab-ops", true)).toThrow(ContractError);
-    expect(() => svc.setBot("A", "not-installed", true)).toThrow(ContractError);
-    expect(() => svc.setBot("A", "ego-browser", true)).toThrow(ContractError);
-    svc.setBot("A", "colab-ops", false);
-    expect(raw().botSkills).toBeUndefined();
-    // A skill that has gone from every source can still be taken away.
-    writeFileSync(w.settings, JSON.stringify({ botSkills: { A: ["lost"] } }));
-    svc.setBot("A", "lost", false);
-    expect(raw().botSkills).toBeUndefined();
-  });
-
-  it("the bots are told to look at their stamp after a special skill changes and after the shared list is applied, not after a mere mark", () => {
+  it("the bots are told to look at their stamp after the shared list is applied, not after a mere mark", () => {
     const w = world();
     skill(w.user, "s1");
     skill(w.user, "s2");
     const { svc, changes, bots } = service(w, [row("A")]);
-    svc.setBot("A", "s1", true);
+    svc.common("s1", "add"); // no bot at work: applied at once
     expect(changes.n).toBe(1);
-    svc.setBot("A", "s1", true); // the same again: no change
+    svc.common("s1", "add"); // the same again: no change
     expect(changes.n).toBe(1);
     bots[0]!.working = true;
     svc.common("s2", "add");
@@ -551,12 +485,13 @@ describe("SkillsService", () => {
     expect(changes.n).toBe(2);
   });
 
-  it("setBot keeps the other keys of settings.json", () => {
+  it("an edit keeps the other keys of settings.json, those of features that are gone too", () => {
     const w = world();
     skill(w.user, "s1");
-    writeFileSync(w.settings, JSON.stringify({ language: "zh-Hant", other: { deep: [1] } }));
-    service(w, [row("A")]).svc.setBot("A", "s1", true);
-    expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({ language: "zh-Hant", other: { deep: [1] }, botSkills: { A: ["s1"] } });
+    const old = { language: "zh-Hant", other: { deep: [1] }, botSkills: { A: ["s1"] }, botExternalMcp: { A: [{ name: "docs", source: "project" }] } };
+    writeFileSync(w.settings, JSON.stringify(old));
+    service(w, [row("A", { working: true })]).svc.common("s1", "add");
+    expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({ ...old, skillsPending: { add: ["s1"], remove: [], whenIdle: false } });
   });
 
   it("common add with no bot running applies at once and says it did by itself", () => {
@@ -609,7 +544,7 @@ describe("SkillsService", () => {
     const { svc } = service(w, [row("P"), row("S", { parent: "P", working: true })]);
     svc.common("a", "add");
     expect(() => svc.apply("now", ["X"])).toThrow(ContractError);
-    expect(svc.view().bots.find((bot) => bot.id === "P")!.running).toBe(true); // the page shows the parent as running
+    expect(svc.view().running.map((bot) => bot.id)).toEqual(["S"]);
     expect(svc.apply("now", ["P"]).lastApplied).toMatchObject({ add: ["a"], auto: false });
   });
 
@@ -704,7 +639,6 @@ describe("SkillsService", () => {
       expect(() => svc.common("a", "add"), text).toThrow(ContractError);
       expect(() => svc.apply("cancel"), text).toThrow(ContractError);
       expect(() => svc.apply("whenIdle"), text).toThrow(ContractError);
-      expect(() => svc.setBot("A", "a", true), text).toThrow(ContractError);
       expect(() => svc.resume(), text).not.toThrow(); // the core's start is never stopped by it
       expect(svc.view().common, text).toEqual(["b"]); // the page still shows what there is
       expect(readFileSync(w.settings, "utf8")).toBe(text);
@@ -728,13 +662,12 @@ describe("SkillsService", () => {
     expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({ skillsPending: { add: ["a"], remove: [], whenIdle: false } });
   });
 
-  it("a plugin's skill is listed but cannot be made shared or given to one bot", () => {
+  it("a plugin's skill is listed but cannot be made shared", () => {
     const w = world();
     skill(join(w.dir, "plug"), "acme-pages");
     const { svc } = service(w, [row("A")], [{ plugin: "acme.pages", root: join(w.dir, "plug") }]);
     expect(svc.view().skills.map((entry) => [entry.name, entry.source])).toEqual([["acme-pages", "plugin"]]);
     expect(() => svc.common("acme-pages", "add")).toThrow(ContractError);
-    expect(() => svc.setBot("A", "acme-pages", true)).toThrow(ContractError);
   });
 });
 
@@ -807,9 +740,10 @@ describe("CoreSkills (the core's wiring)", () => {
       const { service: svc } = new CoreSkills(host as never);
       const view = svc.view();
       expect(view.running.map((one) => one.id)).toEqual(["B", "C"]);
-      expect(view.bots.map((one) => one.id)).toEqual(["A", "B", "C"]); // a sub bot is in its parent's row
       expect(view.skills.find((one) => one.name === "acme-pages")).toMatchObject({ source: "plugin", where: "acme.pages" });
-      svc.setBot("A", "s1", true);
+      svc.common("s1", "add");
+      expect(reloads).toEqual([]); // only a mark while bots are at work
+      svc.apply("now", ["B", "C"]);
       expect(reloads.sort()).toEqual(["A", "B", "C", "S"]);
     } finally {
       if (saved.home === undefined) delete process.env.HOME; else process.env.HOME = saved.home;

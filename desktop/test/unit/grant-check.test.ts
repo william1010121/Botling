@@ -70,7 +70,7 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
     expect(grantAllows({ ...row(), author: "builtin" }, via(), command, NAME).ok, command.type).toBe(false);
   }
   // The same installed plugin still sends an ordinary admin act (the trust model is otherwise unchanged).
-  expect(grantAllows(declared, via(), fakeCommand({ type: "externalMcp.view" }), NAME).ok).toBe(true);
+  expect(grantAllows(declared, via(), fakeCommand({ type: "skills.view" }), NAME).ok).toBe(true);
 });
 
 it("no plugin updates Claude Code, installed, built-in or with the command in its manifest and record", () => {
@@ -164,7 +164,7 @@ describe("2026-11-16 trust model: grantAllows (pure)", () => {
 
   it("revert of review F3 (user: 全部放行): an installed plugin sends admin acts undeclared; only plugins.* and the three user approvals need the manifest", () => {
     const r = row({ grants: { [H1]: grant("write") } });
-    for (const type of ["skills.view", "skills.apply", "externalMcp.setBot", "bot.restart"]) {
+    for (const type of ["skills.view", "skills.apply", "bot.restart"]) {
       expect(grantAllows(r, via(), fakeCommand({ type, botId: BOT }), NAME), type).toEqual({ ok: true });
     }
     for (const type of ["component.approve", "plugins.approve", "link.authorize", "plugins.storeInstall"]) {

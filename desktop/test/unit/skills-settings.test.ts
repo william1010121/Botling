@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Settings → Skills end to end below the window: the commands (wire shape, scope, routes), the core answering them over a real data folder, the page
-// and a bot's Skills block with a fake client (a detached jsdom tree: no window, no focus), and what the page decides from a view.
+// with a fake client (a detached jsdom tree: no window, no focus), and what the page decides from a view.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -13,15 +13,14 @@ import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
 import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
-import { BotSkills } from "../../src/renderer/BotSkills";
 import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { SkillsSettings } from "../../src/renderer/SkillsSettings";
-import { botChoices, canShare, groupSkills, pendingCounts, runningNames, sharedOn } from "../../src/renderer/skills-model";
+import { canShare, groupSkills, pendingCounts, runningNames, sharedOn } from "../../src/renderer/skills-model";
 import { skillsWords } from "../../src/renderer/skills-text";
 import { tempDir } from "../helpers";
 import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 
-const TYPES = ["skills.view", "skills.setBot", "skills.common", "skills.apply"] as const;
+const TYPES = ["skills.view", "skills.common", "skills.apply"] as const;
 const parse = (cmd: unknown) => parseInbound({ v: 10, id: "a", cmd }).ok;
 
 describe("skills commands", () => {
@@ -37,9 +36,7 @@ describe("skills commands", () => {
   it("take only well-formed words", () => {
     expect(parse({ type: "skills.view" })).toBe(true);
     expect(parse({ type: "skills.view", extra: 1 })).toBe(false);
-    expect(parse({ type: "skills.setBot", botId: "main", skill: "colab-ops", on: true })).toBe(true);
-    expect(parse({ type: "skills.setBot", botId: "main", skill: "../x", on: true })).toBe(false);
-    expect(parse({ type: "skills.setBot", botId: "main", skill: "colab-ops" })).toBe(false);
+    expect(parse({ type: "skills.common", skill: "../x", op: "add" })).toBe(false);
     expect(parse({ type: "skills.common", skill: "colab-ops", op: "undo" })).toBe(true);
     expect(parse({ type: "skills.common", skill: "colab-ops", op: "toggle" })).toBe(false);
     expect(parse({ type: "skills.apply", mode: "now", seen: ["a"] })).toBe(true);
@@ -57,7 +54,7 @@ describe("the core answers skills commands", () => {
   });
   const skill = (root: string, name: string, description: string) => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`); };
 
-  it("view, give a bot a skill, share one for every bot and cancel an edit, on the folders the core was given", async () => {
+  it("view, share a skill for every bot and cancel an edit, on the folders the core was given", async () => {
     const dir = tempDir("skills-core"), home = join(dir, "home");
     process.env.HOME = home; process.env.CLAUDE_CONFIG_DIR = join(home, ".claude");
     const data = join(dir, "data");
@@ -71,13 +68,6 @@ describe("the core answers skills commands", () => {
       expect(() => SkillsView.parse(view)).not.toThrow();
       expect(view.common).toEqual(["ego-browser"]);
       expect(view.skills.map((s: SkillView) => [s.name, s.source, s.category])).toEqual([["ego-browser", "common", "browser"], ["colab-ops", "user", "cloud"]]);
-      expect(view.bots.find((b: any) => b.id === MAIN_BOT_ID)).toMatchObject({ running: false, special: [] });
-
-      const given = await run({ type: "skills.setBot", botId: MAIN_BOT_ID, skill: "colab-ops", on: true });
-      expect(given.bots.find((b: any) => b.id === MAIN_BOT_ID).special).toEqual(["colab-ops"]);
-      await expect(run({ type: "skills.setBot", botId: "nobody", skill: "colab-ops", on: true })).rejects.toThrow();
-      await expect(run({ type: "skills.setBot", botId: MAIN_BOT_ID, skill: "ego-browser", on: true })).rejects.toThrow(/already/);
-      await expect(run({ type: "skills.setBot", botId: MAIN_BOT_ID, skill: "not-a-skill", on: true })).rejects.toThrow(/No skill/);
 
       // No bot is at work: sharing applies at once.
       const shared = await run({ type: "skills.common", skill: "colab-ops", op: "add" });
@@ -111,10 +101,6 @@ describe("what the page decides from a view", () => {
     expect(canShare({ source: "folder", where: "special-skills" })).toBe(true);
     expect(canShare({ source: "user", where: "~/.codex/skills" })).toBe(false);
   });
-  it("a bot's choices leave out the shared and the plugins' skills and keep a name no source has", () => {
-    const view = { skills: [entry("own"), entry("shared", { source: "common" }), entry("plug", { source: "plugin" }), entry("special", { source: "folder" })] };
-    expect(botChoices(view, ["own", "lost"]).map((s) => [s.name, "missing" in s ? "missing" : "there"])).toEqual([["own", "there"], ["special", "there"], ["lost", "missing"]]);
-  });
   it("counts the edits and names who runs (a few, then +n)", () => {
     expect(pendingCounts({ pending: { add: ["a"], remove: ["b", "c"], whenIdle: false } })).toEqual({ add: 1, remove: 2, any: true });
     expect(pendingCounts({ pending: { add: [], remove: [], whenIdle: false } }).any).toBe(false);
@@ -131,8 +117,7 @@ const baseView = (over: Record<string, unknown> = {}) => ({
     { name: "colab-ops", source: "user", where: "~/.claude/skills", description: "Run notebooks", category: "cloud" },
     { name: "acme-pages", source: "plugin", where: "acme.pages", description: "Reports", category: "writing" },
   ],
-  bots: [{ id: "A", name: "Alpha", folder: "/x/a", role: "bot", running: false, special: [] }, { id: "B", name: "Beta", folder: "/x/b", role: "bot", running: false, special: [] }],
-  common: ["ego-browser"], pending: { add: [], remove: [], whenIdle: false }, running: [], max: 12, lastApplied: null, ...over,
+  common: ["ego-browser"], pending: { add: [], remove: [], whenIdle: false }, running: [], lastApplied: null, ...over,
 });
 
 async function mount(component: any, props: Record<string, unknown>) {
@@ -337,94 +322,22 @@ describe("Settings → Skills page", () => {
   });
 });
 
-describe("a bot's Skills block", () => {
-  const words = skillsWords("en");
-  it("lists what only this bot could have, says the shared ones once, and gives or takes one with a single command", async () => {
-    const calls: Req[] = [];
-    let special: string[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, onOpenSkills: () => calls.push({ type: "open" }), client: fakeClient(async (cmd: Req) => {
-      calls.push(cmd);
-      if (cmd.type === "skills.setBot") special = cmd.on ? [...special, cmd.skill] : special.filter((n) => n !== cmd.skill);
-      const view = baseView();
-      return { ...view, bots: view.bots.map((b) => (b.id === "A" ? { ...b, special } : b)) };
+it("a bot's settings show the same blocks whatever its engines: no Skills or External MCP one, and neither is asked for", async () => {
+  const botView = (engines: string[]) => ({ botId: "A", engines, primary: null, primaryEffective: engines[0], model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, codexModel: null });
+  for (const engines of [["claude"], ["claude", "codex", "agy"], ["codex"], ["agy"]]) {
+    const sent: string[] = [];
+    const m = await mount(BotSettings, { bot: { id: "A", heads: engines }, settings: settingsView({}), client: fakeClient(async (cmd: Req) => {
+      sent.push(cmd.type);
+      if (cmd.type === "bot.settings") return botView(engines);
+      if (cmd.type === "bot.alwaysAllowed") return { entries: [] };
+      return { models: [], status: "error", source: "", message: "x" };
     }) });
     try {
-      expect(m.el.textContent).toContain("ego-browser"); // the shared one, said once
-      expect(toggle(m.el, words.botToggle("ego-browser"))).toBeNull();
-      expect(toggle(m.el, words.botToggle("acme-pages"))).toBeNull();
-      expect(toggle(m.el, words.botToggle("colab-ops"))!.checked).toBe(false);
-      expect(m.el.textContent).toContain(words.botCount(0, 12));
-      await click(toggle(m.el, words.botToggle("colab-ops")));
-      expect(calls.filter((c) => c.type === "skills.setBot")).toEqual([{ type: "skills.setBot", botId: "A", skill: "colab-ops", on: true }]);
-      expect(toggle(m.el, words.botToggle("colab-ops"))!.checked).toBe(true);
-      expect(m.el.textContent).toContain(words.botCount(1, 12));
-      await click(toggle(m.el, words.botToggle("colab-ops")));
-      expect(calls.at(-1)).toEqual({ type: "skills.setBot", botId: "A", skill: "colab-ops", on: false });
-      // The shared list is edited elsewhere: the link opens that page.
-      await click(button(m.el, words.editShared));
-      expect(calls.at(-1)).toEqual({ type: "open" });
+      const at = engines.join("+");
+      expect(m.el.querySelectorAll(".bot-engine"), at).toHaveLength(engines.length); // the settings are drawn
+      expect([...m.el.querySelectorAll("h3")].map((h) => h.textContent).filter((title) => /skill|mcp/i.test(title ?? "")), at).toEqual([]);
+      expect(m.el.textContent, at).not.toMatch(/external mcp|special skill/i);
+      expect([...new Set(sent)].sort(), at).toEqual(["bot.alwaysAllowed", "bot.settings", "engine.models"]);
     } finally { await m.done(); }
-  });
-
-  it("at the most, the switches that are off cannot be turned on; a name no source has can still be taken away", async () => {
-    const twelve = Array.from({ length: 12 }, (_, i) => `s${i}`);
-    const view = baseView();
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async () => ({ ...view, bots: [{ ...view.bots[0]!, special: [...twelve.slice(0, 11), "lost-one"] }] })) });
-    try {
-      expect(toggle(m.el, words.botToggle("colab-ops"))!.disabled).toBe(true);
-      expect(toggle(m.el, words.botToggle("lost-one"))!.disabled).toBe(false);
-      expect(m.el.textContent).toContain(words.missing);
-      expect(m.el.textContent).toContain(words.botFull);
-    } finally { await m.done(); }
-  });
-
-  it("a double tap gives once: one command while the first is under way", async () => {
-    let release: (value: unknown) => void = () => {};
-    const calls: Req[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async (cmd: Req) => {
-      calls.push(cmd);
-      if (cmd.type === "skills.setBot") return new Promise((resolve) => { release = resolve; });
-      return baseView();
-    }) });
-    try {
-      const box = toggle(m.el, words.botToggle("colab-ops"))!;
-      await act(async () => { box.click(); box.click(); });
-      expect(calls.filter((c) => c.type === "skills.setBot")).toHaveLength(1);
-      await act(async () => release(baseView()));
-    } finally { await m.done(); }
-  });
-
-  it("a refused give is reported through onProblem", async () => {
-    const problems: (string | null)[] = [];
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: (p: string | null) => problems.push(p), client: fakeClient(async (cmd: Req) => {
-      if (cmd.type === "skills.setBot") throw new Error("A bot has at most 12 special skills.");
-      return baseView();
-    }) });
-    try {
-      await click(toggle(m.el, words.botToggle("colab-ops")));
-      expect(problems.at(-1)).toContain("at most 12");
-    } finally { await m.done(); }
-  });
-
-  it("shows nothing for an answer that is not a skills view (a client that answers every command alike)", async () => {
-    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: fakeClient(async () => ({ engineDefaults: {} })) });
-    try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
-  });
-
-  it("a bot's settings show the block only when the bot has a Claude head", async () => {
-    const botView = (engines: string[]) => ({ botId: "A", engines, primary: null, primaryEffective: engines[0], model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, codexModel: null });
-    for (const [engines, shown] of [[["claude"], true], [["codex", "claude"], true], [["codex"], false], [["agy"], false]] as const) {
-      const m = await mount(BotSettings, { bot: { id: "A", heads: engines }, settings: settingsView({}), client: fakeClient(async (cmd: Req) => {
-        if (cmd.type === "bot.settings") return botView([...engines]);
-        if (cmd.type === "skills.view") return baseView();
-        return { models: [], status: "error", source: "", message: "x" };
-      }) });
-      try { expect(!!toggle(m.el, words.botToggle("colab-ops")), engines.join("+")).toBe(shown); } finally { await m.done(); }
-    }
-  });
-
-  it("shows nothing for a bot the view does not know", async () => {
-    const m = await mount(BotSkills, { botId: "ZZZ", lang: "en", onProblem: () => {}, client: fakeClient(async () => baseView()) });
-    try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
-  });
+  }
 });

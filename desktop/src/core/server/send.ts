@@ -25,8 +25,6 @@ import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-s
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot, sourceSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
-import { resolveActiveExternalMcp } from "../agent/external-mcp";
-import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
 /** What `CoreSend` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
 export type SendHost = Readonly<Pick<Core,
@@ -208,17 +206,7 @@ export class CoreSend {
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.host.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
       machine: machinePromptFor(this.host.options.dataDir),
-    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
-  }
-
-  /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
-  specialSkills(bot: SpecialSkillsBot) {
-    return specialSkillsOf(this.settingsFile(), bot, this.host.options.dataDir);
-  }
-
-  /** The same, made ready for Claude (links and plugin folder kept, as the head's launch wants them): the `--plugin-dir` folders, and the names that linked, which the prompt tells. */
-  specialSkillsReady(bot: SpecialSkillsBot) {
-    return specialSkillDirs(this.host.options.dataDir, bot.id, this.specialSkills(bot));
+    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -277,7 +265,7 @@ export class CoreSend {
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
    * Maintainer's `botling-maintainer` skill is wired ONLY when `profile` is Maintainer, so regular bots never receive it (M5 / B14).
    */
-  agentWiring(profile?: SpecialSkillsBot | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown>; externalMcp: Record<string, unknown> } {
+  agentWiring(profile?: { id?: string | null } | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
     const contributions = agentContributions(this.host.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
@@ -294,18 +282,12 @@ export class CoreSend {
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
     const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.host.options.dataDir, "plugin-skills", "claude")));
     // Claude reads the bundled skill in place using the resource folder’s native manifest.
-    // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
-    const special = profile ? this.specialSkillsReady(profile).dirs : [];
     const mcpServers = pluginMcpServers(contributions.claude);
-    const externalMcp = profile && typeof this.settingsFile === "function"
-      ? resolveActiveExternalMcp(this.settingsFile(), profile, { pluginMcp: mcpServers }).servers
-      : {};
     return {
       ...wiring,
-      dirs: [...(bundled ? [bundled] : []), ...wiring.dirs, ...special],
+      dirs: [...(bundled ? [bundled] : []), ...wiring.dirs],
       skillRoots: [...new Set([...(bundled ? [bundled] : []), ...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
       mcpServers,
-      externalMcp,
     };
   }
 
