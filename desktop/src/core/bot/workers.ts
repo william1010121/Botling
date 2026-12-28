@@ -242,20 +242,21 @@ export class BotWorkers extends BotWorkerWaits {
 
   /** Resolve the live core only after admission. Looking up an old report must not wake a sleeping head. */
   pluginWorkerPort(): WorkerPort | string {
-    const plugins = () => capabilitiesOf(this.engine);
-    if (!plugins().pluginWorkers || (plugins().workersRunIn === "own-process" && !this.claudeWorkersOn())) return "That bot does not support plugin workers.";
+    const ownProcess = () => capabilitiesOf(this.engine).workersRunIn === "own-process";
+    const unsupported = "That bot does not support plugin workers.";
+    if (ownProcess() && !this.claudeWorkersOn()) return unsupported;
     const core = () => {
       if (this.shuttingDown) throw new Error("The bot is stopping.");
-      if (plugins().workersRunIn === "own-process" && this.claudeWorkersOn()) return this.ensureClaudeWorkers().core;
-      if (plugins().workersRunIn === "head" && plugins().pluginWorkers) { const core = this.host.ensureHead().session?.core; if (core) return core; }
-      throw new Error("That bot does not support plugin workers.");
+      const core = !ownProcess() ? this.host.ensureHead().session?.core : this.claudeWorkersOn() ? this.ensureClaudeWorkers().core : undefined;
+      if (!core) throw new Error(unsupported);
+      return core;
     };
     return {
       id: this.id,
       start: (args, by) => startPluginWorker(core(), args, by),
       send: async (id, text, by) => core().sendToWorker(id, text, "owner", by),
       stop: async id => core().stopWorker(id),
-      look: id => plugins().workersRunIn === "own-process" ? this.ensureClaudeWorkers().look(id) : pluginWorkerState(this.workerViews.get(id)),
+      look: id => ownProcess() ? this.ensureClaudeWorkers().look(id) : pluginWorkerState(this.workerViews.get(id)),
     };
   }
 

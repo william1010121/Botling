@@ -9,6 +9,7 @@
 import type { ChartResources } from "../chart-skill";
 import type { Engine } from "../heads";
 import type { TerminateResult } from "../process/tree";
+import type { WorkerCore } from "../worker-core";
 import type { CodexSession } from "./codex";
 import type { HeadConfig } from "./head";
 
@@ -70,8 +71,8 @@ export interface HeadAdapter {
   readonly retiring?: boolean;
   /** Antigravity: whether its process group is gone, checked now. */
   groupConfirmedGone?(): boolean;
-  /** Codex: the thread session that owns its workers' core. */
-  readonly session?: Pick<CodexSession, "core">;
+  /** Codex (its thread session) and Antigravity (its ACP head, once started): what holds the core of the workers it runs. */
+  readonly session?: { readonly core: WorkerCore };
   /** Codex: what a restart needs to carry on (workers at work, why it must not, the turn to continue). */
   readonly restartWorkers?: CodexSession["restartWorkers"];
   readonly restartBlocker?: CodexSession["restartBlocker"];

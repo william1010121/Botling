@@ -90,6 +90,8 @@ export class AgyAcpHead implements HeadAdapter {
   constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: HeadItem): void }, private tree?: ProcessTreeAdapter,
     private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void } = {}) {}
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
+  /** Its workers' core, for a plugin's worker (`pluginWorkerPort`); none before it starts or without app workers. */
+  get session() { return this.workers; }
   get pid() { return this.process?.pid ?? -1; }
   start() {
     if (this.process) throw new Error("ACP process already started.");
@@ -278,7 +280,12 @@ export class AgyAcpHead implements HeadAdapter {
       if (this.restarting) { this.restarting.result = item; return; }
       this.closeInserts();
     }
-    if (item.kind === "init") { this.config.sessionId = item.sessionId; updateAgyPermissions(this, {sessionId:item.sessionId}); }
+    if (item.kind === "init") {
+      const provisional = this.config.sessionId;
+      this.config.sessionId = item.sessionId;
+      if (provisional !== item.sessionId) this.workers?.core.ownerRenamed(provisional, item.sessionId);
+      updateAgyPermissions(this, {sessionId:item.sessionId});
+    }
     this.handlers.onItem(item);
   }
   private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {

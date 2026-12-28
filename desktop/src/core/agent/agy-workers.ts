@@ -466,7 +466,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
  * Dormant until live validation (agy-capabilities.ts). No production gate is lifted by it.
  */
 export class AgyWorkers {
-  private core:WorkerCore;
+  readonly core:WorkerCore;
   private adapter:AgyAcpAdapter;
   /** `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers. */
   constructor(config:AgyConfig,emit:(i:HeadItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){

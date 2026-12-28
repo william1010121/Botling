@@ -38,7 +38,7 @@ describe("HeadAdapter: capability table per class", () => {
     { member: "offerInsert()", claude: false, codex: false, agy: true, read: (head) => typeof head.offerInsert === "function" },
     { member: "withdrawInsert()", claude: false, codex: false, agy: true, read: (head) => typeof head.withdrawInsert === "function" },
     { member: "groupConfirmedGone()", claude: false, codex: false, agy: true, read: (head) => typeof head.groupConfirmedGone === "function" },
-    // bot/workers pluginWorkerPort: `head instanceof CodexHead` → `head.session.core`
+    // bot/workers pluginWorkerPort: `head instanceof CodexHead` → `head.session.core` (Antigravity's comes with its start: agy-plugin-workers.test.ts)
     { member: "session.core", claude: false, codex: true, agy: false, read: (head) => !!head.session?.core },
     // restart restartEntries: Codex's restart facts, claude's launch config
     { member: "restartWorkers", claude: false, codex: true, agy: false, read: (head) => Array.isArray(head.restartWorkers) },
