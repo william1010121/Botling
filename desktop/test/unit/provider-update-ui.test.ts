@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { OLD_SERVER_COMMAND_MESSAGE } from "../../src/main-v3/adapter-types";
+import { RequestFailed } from "../../src/renderer/client";
 import { DoctorSection } from "../../src/renderer/Doctor";
 import type { DoctorView, EventEnvelope } from "../../src/contract";
 import type { DoctorCheck, ProviderUpdate } from "../../src/contract/doctor";
@@ -99,6 +101,17 @@ it("shows why an update failed and lets it be tried again, also after coming bac
   expect(ui.host.querySelector('[role="alert"]')!.textContent).toBe("更新失敗：Error: no permission");
   expect(ui.button()!.disabled).toBe(false);
   expect(ui.button()!.getAttribute("aria-label")).toBe("把 Claude Code 更新到 2.1.305");
+  await ui.close();
+});
+
+it("shows an older background service's refusal in its own words, and Run again only for a failed request", async () => {
+  const ui = await page(view());
+  ui.request.mockRejectedValueOnce(new RequestFailed({ code: "conflict", message: OLD_SERVER_COMMAND_MESSAGE }));
+  await ui.press(ui.button()!);
+  expect(ui.host.querySelector('[role="alert"]')!.textContent).toBe(OLD_SERVER_COMMAND_MESSAGE);
+  ui.request.mockRejectedValueOnce(new Error("connection lost"));
+  await ui.press(ui.button()!);
+  expect(ui.host.querySelector('[role="alert"]')!.textContent).toContain("Run again");
   await ui.close();
 });
 

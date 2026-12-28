@@ -9,7 +9,7 @@ import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import { PICTURE_SOURCE_BYTES } from "../../src/contract/clipboard-image";
 import { MODEL_PICTURE_BYTES, modelPicture, modelPictureCopy, readPicture, writeModelPicture } from "../../src/core/model-picture";
-import { OLD_SERVICE_PICTURE, oldServicePictureWarning, picturePreparer, pictureTools, prepareModelPictures } from "../../src/main/model-picture";
+import { OLD_SERVICE_PICTURE, oldServicePictureWarning, picturePreparer, pictureTools, prepareModelPictures, windowPictures } from "../../src/main/model-picture";
 
 /** The hidden page and its partition's protocol. A page loads only when a test says so (`run`, what its script does). */
 const electron = vi.hoisted(() => ({
@@ -17,9 +17,12 @@ const electron = vi.hoisted(() => ({
   run: null as null | ((call: string) => Promise<unknown>),
   handlers: new Map<string, (request: { url: string }) => Response>(),
   handled: 0,
+  focused: null as object | null,
+  boxes: [] as unknown[][],
 }));
 vi.mock("electron", () => ({
   BrowserWindow: class {
+    static getFocusedWindow() { return electron.focused; }
     destroyed = false; partition: string; loaded = ""; scripts: string[] = [];
     constructor(options: { webPreferences: { partition: string } }) { this.partition = options.webPreferences.partition; electron.windows.push(this); }
     loadURL(url: string) { this.loaded = url; return electron.run ? Promise.resolve() : new Promise(() => {}); }
@@ -33,6 +36,7 @@ vi.mock("electron", () => ({
     } }),
   },
   nativeImage: {},
+  dialog: { showMessageBox: async (...args: unknown[]) => { electron.boxes.push(args); } },
 }));
 vi.mock("../../web-remote/src/shrink", () => ({ shrink: async (blob: Blob) => blob }));
 
@@ -234,6 +238,35 @@ describe("the window's preparing", () => {
     language = "zh-Hant";
     warn();
     expect(show).toHaveBeenLastCalledWith(OLD_SERVICE_PICTURE["zh-Hant"]);
+  });
+
+  it("main's preparing keeps the copies in the server's data folder, and warns by the server attached at each call", async () => {
+    const dir = tempDir("model-window"), serverDir = tempDir("model-window-server");
+    const core: { paths: { serverDir: string }; views: Record<string, unknown> | null } = { paths: { serverDir }, views: { modelPictures: 1 } };
+    let language: "en" | "zh-Hant" = "en";
+    const big = large(7), path = file(dir, "big.png", big), notes: string[] = [];
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    electron.run = async () => ({ mime: "image/jpeg", base64: Buffer.from("small").toString("base64") });
+    try {
+      const prepare = windowPictures(file(dir, "page.js", "/* page */"), core, (line) => notes.push(line), () => language);
+      await prepare([path]);
+      expect(notes).toEqual([]);
+      const copy = modelPictureCopy(big, join(serverDir, "model-pictures"));
+      expect(copy && readFileSync(copy, "utf8")).toBe("small");
+      expect(electron.boxes).toEqual([]);
+      core.views = {}; // the window is on an older server now
+      await prepare([path]);
+      await settled();
+      expect(electron.boxes).toEqual([[{ type: "warning", buttons: ["OK"], ...OLD_SERVICE_PICTURE.en }]]);
+      language = "zh-Hant";
+      electron.focused = { id: 1 };
+      await prepare([path]);
+      await settled();
+      expect(electron.boxes[1]).toEqual([electron.focused, { type: "warning", buttons: ["OK"], ...OLD_SERVICE_PICTURE["zh-Hant"] }]);
+      core.views = { modelPictures: 1 }; // and it was replaced
+      await prepare([path]);
+      expect(electron.boxes).toHaveLength(2);
+    } finally { electron.run = null; electron.focused = null; electron.boxes = []; }
   });
 
   it("a picture that takes over 20 s is given up, and its page closed", async () => {

@@ -141,6 +141,13 @@ it("asks only a server that says it knows `doctor.update`, and keeps none for la
   expect(now.server.applied.map((a) => (a.cmd as Command).type)).toEqual(["doctor.update"]);
 });
 
+it("hands on what the server attached now said in its welcome, and nothing without a link", async () => {
+  const { client } = await open({ [WELCOME_ENGINE_UPDATES]: 1 });
+  expect(client.views).toEqual({ [WELCOME_ENGINE_UPDATES]: 1 });
+  await client.stop();
+  expect(client.views).toBeNull();
+});
+
 const peek: Command = { type: "waits.view", botId: "b1", peek: true };
 
 it("asks `waits.view` no more of a release that ended the link on it, and asks the next release again", async () => {

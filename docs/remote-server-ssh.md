@@ -184,7 +184,7 @@ reach https://nodejs.org and retry. The folders sent in the configuration are th
 user's action on a stop state (supervisor and link `retry()`). Handoffs to a set-up satellite need no approval, and the
 page says so in one plain line.
 
-Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build is `4.0.0`, so the
+Version notes: `BOTLINGD_VERSION` is already stamped from `package.json` by the build, but every dev build of one release has the same number (`4.0.1` now), so the
 bundle hash is what tells builds apart. `MIN_FE_VERSION` (`desktop/src/server/botlingd-start.ts`) is still `"3.0.0-m1"`;
 P does not need it moved (the peer link chooses features by capability flags, and the window only ever talks to the
 primary of its own build), so it is left to its own card. Features are chosen by capability flags in the peer

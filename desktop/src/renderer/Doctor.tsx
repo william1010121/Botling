@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { UPDATE_MINUTES, type DoctorCheck, type DoctorView } from "../contract/doctor";
 import type { Lang } from "../../../Web/src/i18n";
 import type { Key } from "../../../Web/src/locales/en";
-import type { Client } from "./client";
+import { RequestFailed, type Client } from "./client";
 import { Icon } from "./icons";
 import { say } from "./shortcut-labels";
 
@@ -19,7 +19,8 @@ const outdated = (check: DoctorCheck) => broken(check) || newer(check.latest, ch
 export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | null }) {
   const [result, setResult] = useState<DoctorView | null>(null);
   const [running, setRunning] = useState(false);
-  const [problem, setProblem] = useState(false);
+  /** True: the check failed; words: why an update was refused. */
+  const [problem, setProblem] = useState<boolean | string>(false);
   const state = result;
   useEffect(() => {
     let live = true, updated = false;
@@ -50,7 +51,8 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     void client.request({ type: "doctor.update", tool, ...(confirmed === undefined ? {} : { confirmed }) }).then(value => setResult(previous => {
       const known = previous?.updates?.[tool]?.state;
       return known && known !== "confirm" ? previous : value;
-    }), () => setProblem(true));
+      // An older background service refuses it until it has restarted: trying again does not help.
+    }), (error: unknown) => setProblem(error instanceof RequestFailed && error.error.code === "conflict" ? error.error.message : true));
   };
   const updatable = state?.checks.filter(check => outdated(check) && !check.updateBlocked && state.updates?.[check.tool]?.state !== "running") ?? [];
   return <section className="settings-group" aria-label="Command-line tools">
@@ -65,7 +67,7 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
           aria-label={say(lang, "shell.providerUpdate.all")} title={say(lang, "shell.providerUpdate.all")}><Icon name="downloadAll" /></button>}
         {busy ? <span role="status">Checking…</span> : state?.checkedAt && <span className="settings-hint">Checked {new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
       </div>
-      {problem && <p className="settings-note" role="alert">The check could not finish. Run again to retry.</p>}
+      {problem && <p className="settings-note" role="alert">{problem === true ? "The check could not finish. Run again to retry." : problem}</p>}
     </div>
     <p className="settings-note">Claude Code, Codex, and Antigravity checks spend no tokens. Antigravity checks only local integrity; Google sign-in is not tested.</p>
   </section>;

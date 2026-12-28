@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHECK_EVERY_MS, Updater, compareVersions, feedSourceRun, keptState, updateBy, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
+import { CHECK_EVERY_MS, Updater, compareVersions, feedSourceRun, installSlot, keptState, updateBy, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
 
 const page = (version: string) => `https://github.com/william1010121/Botling/releases/tag/v${version}`;
 const info = (version: string, extra: Partial<UpdateInfoLike> = {}): UpdateInfoLike => ({ version, releaseName: `Botling ${version}`, releaseDate: "2026-10-01T00:00:00Z", files: [{ url: `Botling-2-${version}-mac-arm64.zip` }], ...extra });
@@ -254,5 +254,31 @@ describe("what main hands the updater", () => {
     expect([updater.forceDevUpdateConfig, feeds]).toEqual([false, []]);
     feedSourceRun(updater, "source", "4.0.0");
     expect([updater.forceDevUpdateConfig, feeds]).toEqual([true, [{ provider: "github", owner: "william1010121", repo: "Botling", channel: updateChannel("4.0.0") }]]);
+  });
+});
+
+describe("the install slot", () => {
+  it("refuses a second install while one runs, and is free again once that one ends", async () => {
+    const slot = installSlot();
+    let finish!: (value: string) => void;
+    const first = slot.run(() => new Promise<string>((resolve) => { finish = resolve; }));
+    expect(slot.busy()).toBe(true);
+    let ran = false;
+    await expect(slot.run(async () => { ran = true; })).rejects.toThrow("Another install is in progress");
+    expect([ran, slot.busy()]).toEqual([false, true]);
+    finish("done");
+    expect(await first).toBe("done");
+    expect(slot.busy()).toBe(false);
+    expect(await slot.run(async () => "next")).toBe("next");
+  });
+
+  it.each<[string, () => Promise<never>]>([
+    ["fails later", () => Promise.reject(new Error("no disk"))],
+    ["throws at once", () => { throw new Error("no disk"); }],
+  ])("is free again after an install that %s", async (_how, action) => {
+    const slot = installSlot();
+    await expect(slot.run(action)).rejects.toThrow("no disk");
+    expect(slot.busy()).toBe(false);
+    expect(await slot.run(async () => "next")).toBe("next");
   });
 });
