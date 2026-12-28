@@ -70,6 +70,14 @@ describe("replacing an older botlingd", () => {
     expect(stops).toEqual(["4.0.0"]);
   });
 
+  it.each(["bots", "workers", "commands"] as const)("%s alone holds the restart", async (kind) => {
+    const { at, old, stops } = setup();
+    at.work = { ...IDLE, [kind]: 1 };
+    await old.check();
+    await old.check();
+    expect(stops).toEqual([]);
+  });
+
   it("a gap between two turns does not count as done", async () => {
     const { at, old, stops } = setup();
     at.work = { ...IDLE, bots: 1 };
