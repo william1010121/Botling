@@ -220,6 +220,7 @@ Files: `src/contract/` (the typed contract), `src/core/` (core process: `server.
 <working folder>/routines.cron, scheduled-routines.json   1.x's: the bot's routines (main: <core>/main/;
                             a project: <project>/.bot/; scheduled-routines.json beside routines.cron)
 <core>/<bot>/pins.json      1.x's: the bot's pinned components
+<core>/<bot>/ticket-pins.json   the cards pinned on research tickets (ticket mode; 4.0.0 kept them in pins.json)
 <core>/plugins/<plugin>/components/<name>/   the component library (template.html, about.md, …);
                             ccb-components first. The first launch imports 1.x's (text files only)
 <core>/approved-commands.json   1.x's format: component commands the user allowed, by folder
