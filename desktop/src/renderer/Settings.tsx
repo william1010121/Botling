@@ -333,7 +333,7 @@ function Updates({ client, settings, change }: { client: Client; settings: Setti
       <Row label="Status" hint={line}>
         <span className="settings-actions">
           <button type="button" disabled={checking} onClick={() => check(true)}>Check now</button>
-          {state && <UpdateActions client={client} state={state} onChange={setState} />}
+          {state && <UpdateActions client={client} state={state} onChange={setState} lang={settings.effectiveLanguage} />}
           {found && <button type="button" onClick={() => void client.request({ type: "updates.open" }).catch(() => {})}>Open release page</button>}
         </span>
       </Row>

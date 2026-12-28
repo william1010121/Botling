@@ -330,6 +330,9 @@ button { font: inherit; color: inherit; }
 .settings-control input[type="number"] { width: 70px; }
 .settings-control button, .settings-actions button { background: var(--chip); border: 0; border-radius: 8px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .settings-actions { padding: 6px 0; }
+/* The sidebar's restart question (.rail-update-pop) under a Settings button: it opens downwards, from the right. */
+.settings-actions .rail-update { display: inline-flex; }
+.settings-actions .rail-update-pop { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; }
 .settings-actions button:disabled { opacity: 0.5; cursor: default; }
 .agy-runtime-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .agy-runtime-actions button { min-height: 28px; }

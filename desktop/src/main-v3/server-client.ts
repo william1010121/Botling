@@ -51,6 +51,7 @@ export interface CoreClientOptions {
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
 import { offlineSource } from "./offline-snapshot";
+import { stopBotlingd } from "./stop-botlingd";
 import { oldServerRefusal } from "./adapter-types";
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
@@ -208,6 +209,8 @@ export class ServerClient {
   private restartRequested = false;
   private counter = 0;
   private lastLaunch = -Infinity;
+  /** A release install has stopped botlingd (`stopServerForInstall`): a failed dial starts none. */
+  private installing = false;
   private stopped = false;
   readonly paths: ServerPaths;
   /** botlingd is its own process, not a child of the window: no pid here. */
@@ -364,6 +367,7 @@ export class ServerClient {
 
   /** Nothing listens on the socket: start botlingd (at most once every 10 s), when its build is there. */
   private onDialError(error: NodeJS.ErrnoException): void {
+    if (this.installing) return;
     if (error.code !== "ENOENT" && error.code !== "ECONNREFUSED") return;
     const now = this.clock.now();
     if (now - this.lastLaunch < LAUNCH_EVERY_MS) return;
@@ -381,6 +385,27 @@ export class ServerClient {
     } catch (error) {
       this.options.audit(`botlingd did not start: ${String(error)}`);
     }
+  }
+
+  /**
+   * Stops this app's botlingd cleanly ahead of a release install and keeps this window from starting it again; the
+   * returned function allows that again (the install did not happen). Throws, having allowed it, when botlingd is still
+   * running.
+   */
+  async stopServerForInstall(timeoutMs?: number): Promise<() => void> {
+    this.installing = true;
+    const allow = () => { this.installing = false; };
+    try {
+      // Attached to a server whose lock names none: something runs that could not be stopped.
+      if (!await stopBotlingd(this.paths.serverDir, timeoutMs) && this.link?.attached) {
+        throw new Error("Botling's background service could not be found to stop it, so nothing was installed.");
+      }
+    } catch (error) {
+      allow();
+      throw error;
+    }
+    this.options.audit("botlingd stopped for a release install");
+    return allow;
   }
 
   /** The server's asks of the window (§6.3 `shell.*`): `shell.seal`/`shell.open` and the 2.x app ops, answered with `shell.done`. */

@@ -16,7 +16,7 @@ import {UpdateActions} from '${join(desktop, "src/renderer/Updates.tsx")}';
 window.calls=[]; window.failStage=false;
 const initial = {current:'2.0.0',enabled:true,checkedAt:0,error:null,installError:null,readyVersion:null,newer:{version:'2.0.1',asset:'test.zip'}};
 function App(){const [state,setState]=useState(initial); window.setTrustError=()=>setState({...initial,installError:'Update trust is not configured'});
-const client={request:async(cmd)=>{window.calls.push(cmd.type);if(cmd.type==='updates.stage'){if(window.failStage)throw Error('Download failed');return {...initial,readyVersion:'2.0.1'}};return {restarting:true}}};
+const client={request:async(cmd)=>{window.calls.push(cmd.type);if(cmd.type==='updates.stage'){if(window.failStage)throw Error('Download failed');return {...initial,readyVersion:'2.0.1'}};if(cmd.type==='devInstall.view')return {pending:null,installing:null,workers:0,turns:0};return {restarting:true}}};
 return <UpdateActions client={client} state={state} onChange={setState}/>}; createRoot(document.getElementById('root')).render(<App/>);`);
   await build({ entryPoints: [entry], outfile: join(base, "ui.js"), bundle: true, platform: "browser", jsx: "automatic", nodePaths: [join(desktop, "node_modules")] });
   writeFileSync(join(base, "index.html"), '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="ui.js"></script>');
@@ -38,7 +38,7 @@ test("staging and restart require separate explicit clicks", async () => {
   await expect(page.getByRole("button", { name: "Restart to update" })).toBeVisible();
   expect(await page.evaluate(() => (window as any).calls)).toEqual(["updates.stage"]);
   await page.getByRole("button", { name: "Restart to update" }).click();
-  expect(await page.evaluate(() => (window as any).calls)).toEqual(["updates.stage", "updates.restart"]);
+  expect(await page.evaluate(() => (window as any).calls)).toEqual(["updates.stage", "devInstall.view", "updates.restart"]);
 });
 test("failed verification never enables restart", async () => {
   await page.evaluate(() => { (window as any).failStage = true; });
