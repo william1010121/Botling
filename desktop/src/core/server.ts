@@ -657,7 +657,6 @@ export class Core {
 
   prompts(...a: Parameters<CoreSend["prompts"]>) { return this.coreSend.prompts(...a); }
 
-
   codexWorkerPrompt(...a: Parameters<CoreSend["codexWorkerPrompt"]>) { return this.coreSend.codexWorkerPrompt(...a); }
 
   agyWorkerPrompt(...a: Parameters<CoreSend["agyWorkerPrompt"]>) { return this.coreSend.agyWorkerPrompt(...a); }
@@ -667,7 +666,6 @@ export class Core {
   promptSlots(...a: Parameters<CoreSend["promptSlots"]>) { return this.coreSend.promptSlots(...a); }
 
   agentWiring(...a: Parameters<CoreSend["agentWiring"]>) { return this.coreSend.agentWiring(...a); }
-
 
   skillPlace(...a: Parameters<CoreSend["skillPlace"]>) { return this.coreSend.skillPlace(...a); }
 

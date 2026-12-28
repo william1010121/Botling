@@ -141,7 +141,7 @@ export const shell = {
     "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending " +
       "until it can be applied.",
   "shell.skills.unavailable": "Skills are not available here.",
-  "shell.skills.none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
+  "shell.skills.none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills or ~/.agents/skills.",
   "shell.skills.categories.browser": "Browser",
   "shell.skills.categories.charts": "Charts & diagrams",
   "shell.skills.categories.cloud": "Cloud & servers",

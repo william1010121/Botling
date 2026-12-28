@@ -380,7 +380,7 @@ function service(w: ReturnType<typeof world>, bots: SkillsBotRow[], plugins: { p
   const raw = () => JSON.parse(existsSync(w.settings) ? readFileSync(w.settings, "utf8") : "{}") as Record<string, unknown>;
   return { svc, bots, logs, raw, changes };
 }
-const row = (id: string, over: Partial<SkillsBotRow> = {}): SkillsBotRow => ({ id, name: `Bot ${id}`, folder: `/nowhere/${id}`, parent: null, role: "bot", working: false, ...over });
+const row = (id: string, over: Partial<SkillsBotRow> = {}): SkillsBotRow => ({ id, name: `Bot ${id}`, working: false, ...over });
 
 describe("SkillsService", () => {
   it.each(["absent", "null", "rejected", "throws"])("keeps Codex unknown when the probe is %s", async kind => {
@@ -455,7 +455,7 @@ describe("SkillsService", () => {
     skill(w.common, "ego-browser");
     skill(w.user, "colab-ops");
     writeFileSync(w.settings, JSON.stringify({ botSkills: { A: ["colab-ops", "lost-skill"] } }));
-    const { svc } = service(w, [row("A"), row("B", { working: true, role: "manager" })]);
+    const { svc } = service(w, [row("A"), row("B", { working: true })]);
     const view = svc.view();
     expect(view.common).toEqual(["ego-browser"]);
     expect(Object.keys(view).sort()).toEqual(["common", "lastApplied", "pending", "running", "skills"]);
@@ -541,7 +541,7 @@ describe("SkillsService", () => {
   it("a running sub bot is seen when the page showed it or its parent", () => {
     const w = world();
     skill(w.user, "a");
-    const { svc } = service(w, [row("P"), row("S", { parent: "P", working: true })]);
+    const { svc } = service(w, [row("P"), row("S", { working: true })]);
     svc.common("a", "add");
     expect(() => svc.apply("now", ["X"])).toThrow(ContractError);
     expect(svc.view().running.map((bot) => bot.id)).toEqual(["S"]);

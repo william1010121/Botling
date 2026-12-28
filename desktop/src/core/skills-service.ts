@@ -262,7 +262,7 @@ export function applyCommon(input: { dataDir: string; env?: NodeJS.ProcessEnv; h
 }
 
 /** What the service knows of a bot (the core's rows; `working`: a turn or a subagent is at work). */
-export interface SkillsBotRow { id: string; name: string; folder: string; parent: string | null; role: "main" | "manager" | "bot"; working: boolean }
+export interface SkillsBotRow { id: string; name: string; working: boolean }
 
 export interface SkillsServiceOptions {
   dataDir: string; settingsFile: string;

@@ -15,8 +15,9 @@ language, report and research-only boundaries; they receive no worker tools.
 `app_task_checkpoint` uses `task_id`, `run`, `outcome`, `evidence` and optional
 `dependency_task_id`. Outcomes match Codex: `complete`, `waiting_user`,
 `waiting_dependency`, `blocked`. The dependency must be another active task.
-The bridge requires an exact single-action approval, including for checkpoints.
-Full permission for local tools does not bypass worker-tool approval.
+The bridge runs the worker tools, checkpoints included, without a card
+(`AGY_AUTO_ALLOWED_TOOLS`): they only start, steer or stop app-managed workers and
+grant no file or command permission. A worker's own tool calls keep their approvals.
 
 A delivered report requires a checkpoint or same-task continuation. Independent
 handoffs do not resolve it. One omitted decision causes one reconciliation turn;

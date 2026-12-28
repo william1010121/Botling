@@ -137,7 +137,7 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.skills.loading": "正在讀取技能…",
   "shell.skills.note": "共用技能會出現在每個機器人的技能清單中。修改共用清單會改變每個機器人的提示詞，所以修改會先標示為「待套用」，等到可以套用時才生效。",
   "shell.skills.unavailable": "這裡無法使用技能。",
-  "shell.skills.none": "找不到技能。技能是含有 SKILL.md 的資料夾，放在 ~/.claude/skills、~/.agents/skills 或應用程式的 special-skills 資料夾。",
+  "shell.skills.none": "找不到技能。技能是含有 SKILL.md 的資料夾，放在 ~/.claude/skills 或 ~/.agents/skills。",
   "shell.skills.categories.browser": "瀏覽器",
   "shell.skills.categories.charts": "圖表與流程圖",
   "shell.skills.categories.cloud": "雲端與伺服器",
