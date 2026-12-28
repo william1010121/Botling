@@ -13,7 +13,7 @@ folder unchanged).
 - **An update now also replaces Botling's background service.** It restarts by itself once bots, workers and background commands are done; until then the sidebar shows Restart, which says what it would interrupt. You no longer have to restart the computer.
 - **A Linux `.deb` shows the Update button too.** It opens the download page of the new version.
 - **Settings → Updates checks when you ask and updates with one press.** It says what the check found, and why when it fails.
-- **Update Claude Code, Codex and Antigravity from Settings → Engine setup.** One press updates a program the way it was installed; it asks first when the update would replace files that running work uses. An install Botling does not update itself, such as one by bun or pnpm, gets a command to copy instead of the button. A restart says when an update is under way.
+- **Update Claude Code, Codex and Antigravity from Settings → Engine setup.** One press updates a program the way it was installed; it asks first when the update would replace files that running work uses. An install by bun or pnpm gets a command to copy instead of the button. A restart says when an update is under way.
 - **Large pictures reach the bot.** A picture too large for the model gets a smaller copy as you add it, and your file stays as it is; the chat names any picture the bot could not view.
 - **Idle workers are no longer resumed on a cold cache by default.** Unless you chose another limit, a worker idle for more than 50 minutes is not continued by its bot, on every engine; models with a shorter measured window keep it. A message you write yourself always goes on.
 - **Saving a long chat no longer makes the app pause.** The background service writes its files in small steps.

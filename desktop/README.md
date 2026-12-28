@@ -2,7 +2,7 @@
 
 Developer shell updates: [renderer build/watch and Cmd+R workflow](docs/renderer-development.md).
 
-Current line: **4.x** (`package.json` version `4.0.0`). The app is still named **Botling 3** (`productName`, app id
+Current line: **4.x** (`package.json` version `4.0.1`). The app is still named **Botling 3** (`productName`, app id
 `io.github.william1010121.Botling3`, data folder `<appData>/Botling 3`); 4.x ships on the `-v4` update channel (see
 [`docs/release-v3.md`](../docs/release-v3.md)). The 2.x phase-by-phase build history, decisions and spike verdicts
 that used to fill this file are in [`docs/history.md`](../docs/history.md); how to work in this repo is in
