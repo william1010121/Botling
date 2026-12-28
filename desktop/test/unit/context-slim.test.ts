@@ -1,6 +1,6 @@
 // The memory file's size limit at a wake, and how short the recent chat is (2026-12-28).
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -33,6 +33,14 @@ describe("memory.md in a wake note", () => {
       expect(readMemory(fifo)).toBe("");
       expect(existsSync(released)).toBe(false);
     } finally { process.kill(-writer.pid!, "SIGKILL"); }
+    // Bytes waiting in it (held open by a reader, the writer gone) are not the memory either.
+    const held = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const gone = openSync(fifo, constants.O_WRONLY);
+      writeSync(gone, "not memory");
+      closeSync(gone);
+      expect(readMemory(fifo)).toBe("");
+    } finally { closeSync(held); }
   });
   it("past the limit says it was cut, how long the file is and where details go, and leaves the file alone", () => {
     const long = "a".repeat(MEMORY_LIMIT) + "TAIL";
