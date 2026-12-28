@@ -99,10 +99,10 @@ export function pictureTools(script: string): PictureTools {
     },
     async shrink(data, type) {
       serve();
-      current = data;
       const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: PARTITION } });
       let timer: NodeJS.Timeout | undefined;
       try {
+        current = data;
         const made = await Promise.race([
           (async () => {
             await window.loadURL(PAGE);

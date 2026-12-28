@@ -29,7 +29,8 @@ const app = any({
   requestSingleInstanceLock: () => process.env.PROBE_LOCK === "1",
   hasSingleInstanceLock: () => process.env.PROBE_LOCK === "1",
 });
-const electron = any({ app });
+const protocol = any({ registerSchemesAsPrivileged: (schemes) => { console.log("PROBE_SCHEMES " + JSON.stringify(schemes)); } });
+const electron = any({ app, protocol });
 process.resourcesPath = process.env.PROBE_APP_DATA;
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === "electron" ? electron : load.call(this, request, ...rest); };
@@ -49,8 +50,8 @@ describe.skipIf(process.platform === "win32")("the window's main module and the 
     writeFileSync(join(work, "probe.cjs"), PROBE);
   });
 
-  /** Loads the module in a HOME that already holds the running app's script; returns the script afterwards. */
-  function launch(name: string, lock: boolean): string {
+  /** Loads the module in a HOME that already holds the running app's script; returns the script afterwards, and what was printed. */
+  function launch(name: string, lock: boolean): { script: string; printed: string } {
     const home = join(work, name);
     const bin = join(home, ".botling", "bin");
     mkdirSync(bin, { recursive: true, mode: 0o700 });
@@ -61,14 +62,20 @@ describe.skipIf(process.platform === "win32")("the window's main module and the 
       encoding: "utf8", timeout: 30_000,
     });
     expect(run.status, run.stderr).toBe(0);
-    return readFileSync(join(bin, SHOT_WRAPPER), "utf8");
+    return { script: readFileSync(join(bin, SHOT_WRAPPER), "utf8"), printed: run.stdout };
   }
 
   it("is written by the launch that holds the lock", () => {
-    expect(launch("first", true)).toContain('--component-shot "$@"');
+    expect(launch("first", true).script).toContain('--component-shot "$@"');
   });
 
   it("is left alone by a second launch, which quits", () => {
-    expect(launch("second", false)).toBe(RUNNING);
+    expect(launch("second", false).script).toBe(RUNNING);
+  });
+
+  it("registers the hidden shrink page's scheme with what its fetch of the picture needs", () => {
+    const line = launch("schemes", true).printed.split("\n").find((text) => text.startsWith("PROBE_SCHEMES "))!;
+    const schemes = JSON.parse(line.slice("PROBE_SCHEMES ".length)) as { scheme: string; privileges: Record<string, boolean> }[];
+    expect(schemes.find(({ scheme }) => scheme === "botling-picture")?.privileges).toEqual({ standard: true, secure: true, supportFetchAPI: true });
   });
 });
