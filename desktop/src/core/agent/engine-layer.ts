@@ -103,6 +103,8 @@ export function engineSkillOverrides(cwd: string, worker = false): Record<string
   return Object.fromEntries(all.filter(([name]) => !own(name)));
 }
 
+const readText = (file: string): string | null => { try { return readFileSync(file, "utf8"); } catch { return null; } };
+
 /** The Claude plugin folders of skills a worker uses: the chart skill, the app's common set, the bot's special skills and Maintainer's procedures. */
 const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "botling-common", "botling-special", "botling-maintainer"]);
 
@@ -112,12 +114,13 @@ const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "b
  * the Note's format, tickets and the other plugins' skills are the coordinator's. A folder with anything more (agents,
  * hooks, MCP servers, commands), or one that cannot be read, is mounted as before.
  */
-export function workerPluginDirs(dirs: readonly string[]): string[] {
+export function workerPluginDirs(dirs: readonly string[], read: (file: string) => string | null = readText): string[] {
   return dirs.filter((dir) => {
     try {
       const holds = readdirSync(dir).filter((entry) => entry !== ".claude-plugin" && entry !== ".DS_Store");
       if (holds.length !== 1 || holds[0] !== "skills") return true;
-      return WORKER_SKILL_PLUGINS.has(JSON.parse(readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8"))?.name);
+      // A plugin's manifest, not app state: an unreadable one leaves the folder mounted.
+      return WORKER_SKILL_PLUGINS.has(JSON.parse(read(join(dir, ".claude-plugin", "plugin.json")) ?? "")?.name);
     } catch { return true; }
   });
 }
@@ -170,7 +173,7 @@ export function engineLayerCarry(home: string = homedir(), configDir: string = p
  * is gone from the init list), so they are handed over this way. `${CLAUDE_PLUGIN_ROOT}` is filled in (the plugin's folder).
  * A server that is not an object is left out. The name is the plugin.json's, else the Botling plugin's (as `registry.claudeParts` names the tools).
  */
-export function pluginMcpServers(parts: readonly { plugin: string; dir: string }[], read: (file: string) => string | null = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } }): Record<string, unknown> {
+export function pluginMcpServers(parts: readonly { plugin: string; dir: string }[], read: (file: string) => string | null = readText): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const part of parts) {
     const text = read(join(part.dir, ".mcp.json"));

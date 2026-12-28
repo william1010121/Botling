@@ -255,6 +255,8 @@ describe("settings (AppSettings.swift's keys)", () => {
     // A bad value falls back to its own default only.
     expect(settingsView({ languageChoice: "xx", botLookChoice: "original", codexWorkerChoice: { model: "m", effort: "turbo", fast: true } }, "en"))
       .toMatchObject({ language: null, effectiveLanguage: "en", botLook: "original", codexWorkers: { model: "m", effort: null, fast: true } });
+    // "Reports and pages" was removed with the Artifact tool (2026-12-28): a stored choice loads and says nothing (CS-25).
+    for (const old of ["artifactAlways", "artifactUnlessSensitive", "localOnly"]) expect(settingsView({ resultPublishingChoice: old })).toEqual(empty);
     // A language 2.1.0 removed reads as English, even on a Japanese or Korean system.
     for (const old of ["ja", "ko", "zh-Hans"]) expect(settingsView({ languageChoice: old }, "zh-Hant")).toMatchObject({ language: "en", effectiveLanguage: "en" });
     expect(LANGUAGES).toEqual(["en", "zh-Hant"]);

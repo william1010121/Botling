@@ -26,8 +26,8 @@ describe("headArguments", () => {
     expect(flag(off, "--allowedTools")).toBe("Read,Bash");
   });
   it("removes both names of the native subagent tool only with the guard", () => {
-    expect(flag(headArguments({ ...base, ...app }), "--disallowedTools")!.split(",")).toEqual(["AskUserQuestion", "Agent", "Task"]);
-    expect(flag(headArguments(base), "--disallowedTools")).toBe("AskUserQuestion");
+    expect(flag(headArguments({ ...base, ...app }), "--disallowedTools")!.split(",")).toEqual(["AskUserQuestion", "Agent", "Task", "Grep", "Glob"]);
+    expect(flag(headArguments(base), "--disallowedTools")).toBe("AskUserQuestion,Grep,Glob");
   });
   it("a lean process (a card worker) takes no other MCP server, no skills or slash commands, only the project's settings files, and no plugins; the app's own server, --settings and --add-dir stay", () => {
     const full = { ...base, ...app, effort: "low", tools: ["Bash", "Read"], pluginDirs: ["/plug"], addDirs: ["/scripts"], allowRules: ["Bash(ls)"], systemPrompt: "RULES" };

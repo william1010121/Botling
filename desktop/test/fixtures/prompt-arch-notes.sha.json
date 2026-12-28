@@ -120,7 +120,7 @@
     "projectsAdded": { "args": [["«list»","«paths»"]], "sha": "e797e1c9162a94e9" },
     "projectsDeclined": { "args": [["«paths»"]], "sha": "0e04cfd06a0dface" },
     "reactionsChangedNote": { "args": [["«rows»"]], "sha": "5e50093ee8e463b5" },
-    "reactionsIntroNote": { "args": [["«rows»"]], "sha": "d56dc7660c744b9e" },
+    "reactionsIntroNote": { "args": [["«rows»"]], "sha": "fce8f5c996943e6a" },
     "reactionsSnapshotNote": { "args": [["«rows»"]], "sha": "1713534d7908d2f1" },
     "recentChatNote": { "args": [["«archive»","«lines»"]], "sha": "f11c9957dcdf220e" },
     "refreshAsk": { "args": [["«refresh»"]], "sha": "6602c3af9037930b" },

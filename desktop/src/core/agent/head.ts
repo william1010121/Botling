@@ -178,7 +178,8 @@ export function headArguments(config: HeadConfig): string[] {
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
   if (!config.harmless) {
     const carried: Record<string, unknown> = layer ? { ...layerSettings(config), skillOverrides: engineSkillOverrides(config.cwd, !!config.workerSkills) } : {};
-    const settings: Record<string, unknown> = { ...carried, ...(config.autoMemory === false ? { autoMemoryEnabled: false } : {}), ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
+    if (config.autoMemory === false) carried.autoMemoryEnabled = false;
+    const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
     if (layer && config.allowRules?.length) settings.permissions = layerPermissions(config, config.allowRules);
     if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
