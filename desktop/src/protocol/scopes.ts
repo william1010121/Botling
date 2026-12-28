@@ -220,7 +220,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
  * source or publish results outside the machine. Changing one needs the desktop window of that machine.
  */
 export const MACHINE_SETTINGS: ReadonlySet<SettingsChange["key"]> = new Set<SettingsChange["key"]>([
-  "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject", "resultPublishing",
+  "claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject",
   // Lets bots hand work to the user's other machines (design P): only this machine's own window turns it on.
   "experimentalSatellites",
   // Picks the folder the Gemini app connection (a loopback entry point for other apps on this Mac) writes to.

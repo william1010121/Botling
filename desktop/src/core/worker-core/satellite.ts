@@ -237,7 +237,7 @@ export function satelliteHostOf(
 const PLACE_SHOWN = 200;
 
 /** Params a remote worker never takes (design P: narrow peer role, no isolated git, no artifacts there). */
-const NOT_WITH_HOST = ["isolated_git", "role", "subagent_type", "artifact"] as const;
+const NOT_WITH_HOST = ["isolated_git", "role", "subagent_type"] as const;
 const given = (value: unknown) => value !== undefined && value !== null && value !== "" && value !== false;
 /** Outside text as one clean line (a satellite's tool titles and errors), cut short. */
 const oneLine = (text: string, max = 400) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, max);

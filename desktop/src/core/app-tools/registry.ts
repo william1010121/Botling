@@ -74,7 +74,6 @@ const PARAMS = {
   // The destination adapter validates the selected effort after the handoff route is known.
   effort: () => ({ type: "string", enum: [...EFFORT_LEVELS] }),
   engine: ({ engines = ["claude", "codex", "agy"] }) => ({ type: "string", enum: [...engines] }),
-  artifact: () => ({ type: "boolean", description: "Optional, only with model haiku (refused otherwise): give this worker the Artifact tool. Where workers have no Artifact tool, none has it unless you set this; set it only for a haiku worker whose job is to publish a page the user asked for, and say so in its instructions." }),
   role: () => ({ type: "string", enum: ["component-editor"], description: "Only for the plugin-library Maintainer: launch its existing Claude ccb-core component editor on its configured model. No new folders, tools, authorization or settings. Omit for ordinary work." }),
   isolated_git: () => ({
     type: "object",
@@ -229,7 +228,7 @@ export const HOST_DESCRIPTION = "Optional: start this worker on another machine 
   "It cannot start workers of its own.";
 /** Review R13 (CS-18): each form names only its own parameters a host refuses (R12 NOT_WITH_HOST). */
 const HOST_NOT_WITH: Record<AppToolProvider, string> = {
-  claude: " Not with subagent_type or artifact.", codex: " Not with isolated_git or role.", agy: "",
+  claude: " Not with subagent_type.", codex: " Not with isolated_git or role.", agy: "",
 };
 /** R13: app_handoff's `host` description in one provider's form. */
 export const hostDescription = (provider: AppToolProvider): string =>
@@ -393,7 +392,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
   } } },
   { name: "app_handoff", forms: {
     claude: { description: "Start an app-managed worker in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions. " + HANDOFF_DEFAULTS + "Use a model and effort offered by the selected engine. " + HANDOFF_RECEIPT + "For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
-      params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact", "host"], required: ["instructions"] },
+      params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "host"], required: ["instructions"] },
     agy: { description: "Assign an authorized task to an app-managed worker; engine identity cannot change on resume. " + HANDOFF_DEFAULTS + "Use a model and effort of the selected engine. " + HANDOFF_RECEIPT + "Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
       params: ["instructions", "name", "group", "engine", "model", "effort", "host"], required: ["instructions"] },
     codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. " + HANDOFF_DEFAULTS + HANDOFF_RECEIPT + "Model and effort belong to the selected provider. Codex accepts model slugs and short names.",
@@ -585,7 +584,7 @@ const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   codex: ["app_read", ARCHIVE_SEARCH_TOOL, "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_worker_default", "app_component_usage", "app_tickets", ...NOTE_TOOL_NAMES, ...HTML_VISUAL_TOOLS],
 };
 
-/** Whether a provider's head Greps its chat archive itself: app_archive_search is only for the heads with no Grep of their own. */
+/** Whether a provider's head searches its chat archive itself (rg): app_archive_search is only for the heads without file tools of their own. */
 export function grepsArchive(provider: AppToolProvider): boolean {
   return !PROVIDER_TOOLS[provider].includes(ARCHIVE_SEARCH_TOOL);
 }

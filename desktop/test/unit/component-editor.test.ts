@@ -63,7 +63,7 @@ describe("app-created Maintainer editor binding", () => {
     expect(route.launch?.pluginDirs).toBeUndefined();
     const args = headArguments(route.launch!);
     expect(args).toEqual(expect.arrayContaining(["--tools", "Read,Write,Edit,Bash", "--model", "haiku", "--permission-mode", "acceptEdits"]));
-    expect(args[args.indexOf("--disallowedTools") + 1]).toBe("AskUserQuestion,Agent,Task,SendMessage");
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe("AskUserQuestion,Agent,Task,SendMessage,Grep,Glob");
     expect(headArguments(b.parent)).not.toContain("--tools");
     b.parent.harmless = true;
     b.parent.harmlessTools = ["Read", "WebFetch", "Agent"];

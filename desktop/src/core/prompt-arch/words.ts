@@ -7,7 +7,7 @@ import { displayName, otherHead } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments, type OrchestrationRules } from "../orchestration/default-rules";
 import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
-import type { AppLanguage, CommandTool, HeadsSettings, ResultPublishing } from "./types";
+import type { AppLanguage, CommandTool, HeadsSettings } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
 // The visual mode's sentences, shared by Chat's visual replies and the research-ticket report (user decision 2026-12-15: a
@@ -198,10 +198,6 @@ export function specialSkillsText(names: readonly string[]): string {
     `Only you have these (the other bots do not); the Skill tool lists them as ${
       SPECIAL_SKILLS_CLAUDE_PLUGIN}:<name>. Load one when the work fits its description.`, ...clean.map((name) => `- ${name}`)].join("\n");
 }
-/** `ResultPublishing.tool`. */
-export const ARTIFACT_TOOL = "Artifact";
-/** `DesignFlow.steps`. */
-export const DESIGN_STEPS = `with the ${ARTIFACT_TOOL} tool, run quickstart with intent "design" and publish from the Design type it names`;
 /** Where a bot's files are, as the Swift `BotProfile` names them. */
 export function profilePaths(profile: Pick<BotProfile, "role" | "folder" | "memoryPath"> & Partial<Pick<BotProfile, "id" | "parent">>) {
   const main = profile.role === "main";
@@ -227,21 +223,6 @@ export function noteRule(note: string): string {
 
 export function localPage(folder: string): string {
   return `${HAND_WRITTEN_PAGE} saved to ${folder}/<english-file-name>.html; link it in your reply as [name](file://full path of that file). The app opens it in a window of its own.`;
-}
-
-export const ARTIFACT_PAGE = "one page published as a claude.ai Artifact with the Artifact tool (private by default; follow the tool's own instructions, which load its design skill first); link it in your reply as [name](the https://claude.ai/… link it returns).";
-
-const RESULTS_LIST = "Results meant for the user (a report or comparison only when the user asks or agrees after you ask in the chat; screenshots, previews)";
-
-export function resultsRule(choice: ResultPublishing, folder: string): string {
-  const local = localPage(folder);
-  const artifact = ARTIFACT_PAGE;
-  const rule = choice === "artifactUnlessSensitive"
-    ? `go into ${artifact} Only when the content is sensitive (secrets, credentials, personal data, private work the user marked private, anything the user said to keep local) or the Artifact tool is unavailable or fails (offline, not signed in), make it ${local}`
-    : choice === "localOnly"
-      ? `go into ${local} The user chose to keep results local: do not publish them with the Artifact tool.`
-      : `go into ${artifact} The user chose this for every result, sensitive or not. Only when the Artifact tool is unavailable or fails (offline, not signed in), make it ${local}`;
-  return `${RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`;
 }
 
 /** Where text goes: what is still being discussed stays short in chat; a result page answers the question first. */

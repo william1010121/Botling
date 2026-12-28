@@ -132,11 +132,10 @@ the first version, reusing a library component when one already does the job.
 </td>
 <td valign="top">
 
-### 4. `/design` gives you a Claude Design to pick from
+### 4. `/design` gives you designs to pick from
 
-Say `/design` (or ask for designs to choose from) and the bot makes a
-[Claude Design](https://claude.ai) and replies with its shareable claude.ai link. Pick one and
-the Maintainer builds that one into the app.
+Say `/design` (or ask for designs to choose from) and the bot makes an HTML page on your
+machine and links it in its reply. Pick one and the Maintainer builds that one into the app.
 
 </td>
 </tr>
@@ -215,10 +214,9 @@ shows which `claude` (and `codex`) the bots use and how each is signed in.
   `app_note_*` tools. Built in: every download has it.
 - **Decisions as buttons**, with a recommended option and what each one costs; tool permission
   asks (Allow once / Always / Don't allow) in the chat, with Claude Code's auto mode on by default.
-- **Results as claude.ai Artifacts.** Reports, comparisons and previews are published as a
-  private claude.ai Artifact and linked in the reply as a card; anything sensitive stays a local
-  HTML page. Settings → Permissions → Reports and results picks the rule. Codex has no Artifact
-  tool, so a Codex head keeps results as local pages or hands publishing to Claude.
+- **Results as local pages.** Reports, comparisons and previews are single HTML files in the
+  bot's artifacts folder, linked in the reply and opened in a window of their own. Nothing is
+  published to claude.ai.
 - **Web bots: Gemini, ChatGPT, Claude and Grok.** The left column's **Web** section opens each
   site in the chat column with its own sign-in (several Google accounts for Gemini). When an
   answer finishes, the app reads the conversation as Markdown into `~/.claudecodebot/web/`, so

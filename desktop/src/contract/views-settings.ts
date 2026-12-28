@@ -252,7 +252,6 @@ export const SettingsView = z.strictObject({
     models: z.strictObject({ claude: z.string().max(200).nullable(), codex: z.string().max(200).nullable(), agy: z.string().max(200).nullable() }),
     efforts: z.strictObject({ claude: Effort.nullable(), codex: Effort.nullable(), agy: Effort.nullable() }),
   }),
-  resultPublishing: z.enum(["artifactUnlessSensitive", "localOnly", "artifactAlways"]),
   stallReminderMinutes: z.number().int().min(0).max(10_000),
   /** The right panel folded into a strip of icons (1.x's `rightPanelCollapsed`). */
   rightPanelCollapsed: z.boolean(),
@@ -322,7 +321,6 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("defaultPrimaryEngine"), value: Engine.nullable() }),
   z.strictObject({ key: z.literal("defaultEngineModel"), value: z.strictObject({ engine: Engine, model: ModelId.nullable() }) }),
   z.strictObject({ key: z.literal("defaultEffort"), value: z.strictObject({ engine: Engine, effort: Effort.nullable() }) }),
-  z.strictObject({ key: z.literal("resultPublishing"), value: z.enum(["artifactUnlessSensitive", "localOnly", "artifactAlways"]) }),
   z.strictObject({ key: z.literal("stallReminderMinutes"), value: z.number().int().min(0).max(1_440) }),
   z.strictObject({ key: z.literal("rightPanelCollapsed"), value: z.boolean() }),
   z.strictObject({ key: z.literal("developerMode"), value: z.boolean() }),

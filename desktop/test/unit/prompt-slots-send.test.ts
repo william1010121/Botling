@@ -39,7 +39,6 @@ function send(run: (command: unknown) => string | null, known: unknown[] = comma
   return new Stub(host as never);
 }
 const lines = (text: string) => text.split("\n");
-const resultsRule = (text: string) => lines(text).find((line) => line.includes("Results meant for the user")) ?? "";
 
 describe("CoreSend.promptSlots(): what an entry's engines and abilities do on the way to the text", () => {
   it("forwards engines and requires: the picture line the plugin gives is told to Claude and Codex heads, never to Antigravity's", () => {
@@ -79,7 +78,8 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     const section = (name: string, text: string) => text.slice(text.indexOf(`<${name}>\n`), text.indexOf(`</${name}>`));
     const withClaude = core.prompts(profile as never, "codex", makeHeads(["claude", "codex"])).system;
     expect(withClaude.startsWith("<role>\n")).toBe(true);
-    expect(section("engine", withClaude)).toContain(`<handoff to="claude">`);
+    // Since 2026-12-28 nothing is published to claude.ai, so <engine> names no peer: the handoff is <work>'s.
+    expect(section("engine", withClaude)).not.toContain("<handoff");
     expect(section("work", withClaude)).toContain("This bot supports Claude and Codex");
     const withAgy = core.prompts(profile as never, "codex", makeHeads(["codex", "agy"])).system;
     expect(withAgy.startsWith("<role>\n")).toBe(true);

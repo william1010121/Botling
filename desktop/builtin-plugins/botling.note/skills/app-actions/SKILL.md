@@ -1,6 +1,6 @@
 ---
 name: app-actions
-description: "The exact form and limits of the reply tags that ask the Botling app to do something for a bot: @Name (ask another bot), <component>, <suggest-component>, <plugin> and browser site tools, <install>, <remove-bot>, <new-bot>, <new-project>, <open-question>, and /design. Load it before the first of these in a session, or when unsure of a tag's attributes or limits."
+description: "Exact form and limits of the reply tags that ask the Botling app to act: @Name, <component>, <suggest-component>, <plugin> and site tools, <install>, <remove-bot>, <new-bot>, <new-project>, <open-question>, /design. Load before the first one in a session or when unsure of a tag."
 ---
 
 # App actions: the reply tags
@@ -46,7 +46,7 @@ When the user asks you to delete or remove a project or bot from Botling: end yo
 
 ## `/design`
 
-When your actions list `/design` (you have the Artifact tool) and the user says it, the result is a Claude Design on claude.ai, not a local HTML file: run quickstart with intent "design", publish from the Design type it names, and reply with the claude.ai link it returns as `[name](link)`. Do not open it yourself. When it is not listed, a design is a local HTML page, made as your other rules say (a design skill of yours comes first).
+A design is a local HTML page, made as your other rules say (a design skill of yours comes first).
 
 ## Several decisions at once: `<choices question="…">`
 

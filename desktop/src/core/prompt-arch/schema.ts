@@ -53,7 +53,8 @@ export const V2_MAINTAINER_BUDGET = 10_400;
 // 2026-11-21: reply 900 → 950 and the Claude worker total 2,200 → 2,250 for one sentence (findings to relay go in the final message, not a .md file).
 export const V2_WORKER_SECTION_BUDGETS = { role: 400, invariants: 600, reply: 950, work: 900, state: 0, actions: 300, engine: 600, bot: 800 } as const;
 /** Total v2 character budgets for M6 worker and specialized contexts (design.md §1 totals). */
-export const V2_CLAUDE_WORKER_BUDGET = 2_250;
+// 2_300 since 2026-12-28: the line saying how to search .bot/ with rg (no Grep tool in a session with Bash).
+export const V2_CLAUDE_WORKER_BUDGET = 2_300;
 export const V2_CODEX_WORKER_BUDGET = 4_000;
 export const V2_AGY_WORKER_BUDGET = 4_000;
 export const V2_EDITOR_BUDGET = 6_000;

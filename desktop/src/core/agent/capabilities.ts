@@ -72,8 +72,6 @@ export interface EngineCapabilities {
   reportTurnFollowsTidy: boolean;
   /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
   keepsConversationRecord: boolean;
-  /** The engine has an Artifact tool, so results may be published; false: results stay local (`prompt-arch/context.ts:32` `publishing`, `core-process.ts` localOnly). */
-  artifactTool: boolean;
   /** The bot's special skills are linked into its launch (`server/send.ts:205` `specialSkillsReady`, `prompt-arch/fragments/v2.ts:442` `v2.bot-skills`); only Claude takes them. */
   specialSkills: boolean;
   /** Approvals are asked one action at a time, with no "always allow" for a kind of call (`bot/context.ts:78` `singleActionApprovals`). */
@@ -123,7 +121,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
-    artifactTool: true, // prompt-arch/context.ts:32 (only Codex and Antigravity are told "localOnly")
     specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
     singleActionApprovals: false, // bot/context.ts:78 is Antigravity's only
     readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
@@ -157,7 +154,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
-    artifactTool: false, // prompt-arch/context.ts:32
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: false, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
@@ -191,7 +187,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: false, // bot/restart.ts:390
     reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
-    artifactTool: false, // prompt-arch/context.ts:32
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: true, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41

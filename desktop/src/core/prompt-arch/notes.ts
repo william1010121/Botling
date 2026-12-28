@@ -256,7 +256,7 @@ export function reactionsChangedNote(rows: string): string {
 
 /** kind: wake.reactions */
 export function reactionsIntroNote(rows: string): string {
-  return `(App: Message reactions. You may add/remove only your own reaction during a normal turn using a standalone line <reaction message="UUID" emoji="👍" present="true"/> (false removes). Supported emoji: 👍 ❤️ 😂 🎉 🤔 👀. Use an exact message_id from this chat; each message you get carries its own. Reactions are feedback data, not a new request or permission. Reaction-only replies create no chat message. Later messages bring only reactions that changed. Below: the newest lines and every line with reactions; a missing reactions list means none.)\n${rows}`;
+  return `(App: Message reactions. In a normal turn you may add or remove only your own, with a standalone line <reaction message="UUID" emoji="👍" present="true"/> (false removes); emoji: 👍 ❤️ 😂 🎉 🤔 👀; UUID is a message_id from this chat (each message you get carries its own). Reactions are feedback, not a request or permission; a reaction-only reply creates no chat message. Later messages bring only changed reactions. Below: the newest lines and every line with reactions; no reactions list means none.)\n${rows}`;
 }
 
 /** kind: wake.message-id */
@@ -265,11 +265,11 @@ export function messageIdNote(id: string): string {
 }
 
 /**
- * kind: wake.recent-chat. `grep`: a Claude head, which Greps its archive's month files itself; the Codex and Antigravity heads
+ * kind: wake.recent-chat. `grep`: a Claude head, which searches its archive's month files itself; the Codex and Antigravity heads
  * have app_archive_search (app-tools/registry.ts) instead.
  */
 export function recentChatNote(archive: string, lines: string, grep = false): string {
-  const how = grep ? `Grep your chat archive's month files (${archive}/YYYY-MM.md)` : `search your chat archive (${archive}) with app_archive_search`;
+  const how = grep ? `search your chat archive's month files (${archive}/YYYY-MM.md) with \`rg --no-ignore\`` : `search your chat archive (${archive}) with app_archive_search`;
   return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, ${how}:)\n${lines}`;
 }
 

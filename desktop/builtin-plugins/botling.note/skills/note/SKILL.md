@@ -1,6 +1,6 @@
 ---
 name: note
-description: "The format of the user's Note for a bot (the Note tab, the file note.md: <project>/.bot/note.md): cells cut by <!-- cell --> / <!-- cell: id --> lines (the ids of note.db, read and changed with the app_note_* tools; a 問 quote starts with > 〔Note #id · Fork › Route〕), branches with <!-- branch: … --> / <!-- route: … --> / <!-- end branch --> markers, live <show> card lines, frozen card images, and what the whiteboard preview shows. Load it whenever you read, quote, summarize or write a Note or note.md, or meet those markers, instead of searching Botling's source."
+description: "Format of the user's Note for a bot (Note tab; <project>/.bot/note.md): <!-- cell -->, branch and route markers, 問 quotes, <show> card lines, card images. Load before reading, quoting, summarizing or writing a Note or note.md, or on meeting those markers, instead of searching Botling's source."
 ---
 
 # The Note (note.md)

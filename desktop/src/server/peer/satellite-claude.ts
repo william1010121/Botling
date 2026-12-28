@@ -13,7 +13,7 @@ type EngineRow = PeerCapabilities["engines"][number];
 
 
 /** The tools a satellite Claude worker may use without asking (its permission setting decides the rest). */
-const SATELLITE_ALLOWED_TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
+const SATELLITE_ALLOWED_TOOLS = ["Bash", "Read", "Edit", "Write"];
 
 /** The Claude adapter of a satellite: the `claude` CLI at `command`, no browser, no tab tools, no plugins. */
 export function claudeSatelliteCores(command: () => string, head: (config: HeadConfig, handlers: HeadHandlers) => ClaudeWorkerHead): SatelliteCoreFactory {

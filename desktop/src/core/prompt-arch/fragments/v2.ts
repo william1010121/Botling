@@ -177,7 +177,7 @@ const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty. A wake hands you the file up to ${MEMORY_LIMIT_TEXT}: keep in it what every wake needs and one-line pointers \"topic → file, when to read it\"; details go in topic files in your memory folder (<bot>).`;
 const STATE_AUTO_MEMORY = "Those files hold project state. A lasting preference of the user (how they like work done, whatever the project) goes in Claude Code's auto-memory folder instead.";
-const STATE_ARCHIVE = "Every message of this chat is in your archive (named in <bot>), one YYYY-MM.md file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and Read only the lines around a match.";
+const STATE_ARCHIVE = "Every message of this chat is in your archive (named in <bot>), one YYYY-MM.md file a month, each message starting \"[date time] Who:\"; search it with `rg --no-ignore` (a plain rg skips everything under .bot/) when you need something older than memory, and Read only the lines around a match.";
 const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); grep it with app_archive_search when you need something older, and delegate memory updates to a worker.";
 const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; grep it with app_archive_search when looking further back than memory, and read only the lines around a match.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
@@ -215,35 +215,20 @@ const ACTIONS_MAINTAINER: readonly string[] = [
   "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.",
 ];
 const ACTIONS_REMOVE_BOT = "<remove-bot name=\"…\" path=\"…\"/> asks the app to remove another project or bot (on a card), only on the user's request.";
-const ACTIONS_DESIGN = "\"/design\": make a Claude Design on claude.ai with the Artifact tool's design type and reply with its link.";
-/** Only a head that has the Artifact tool is told of /design; a design request without it goes to whatever design skill the bot has. */
-const designLine = (ctx: PromptContext): string[] => (ctx.flags.artifactTool ? [ACTIONS_DESIGN] : []);
 const ACTIONS_INTRO = "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.";
 
 // ---------------------------------------------------------------- engine
 const LOCAL_PAGE_SPEC = "a single HTML file with its styles inline (starting <!doctype html><meta charset=\"utf-8\">) in your artifacts folder (<bot>), linked as [name](file://full path); the app opens it in a window of its own";
 
 function engineText(ctx: PromptContext): string {
-  // Without the tool (engine-layer.ts) a page is a local file; an app worker can still be given it for a publish the user asked for.
-  const publish = ctx.flags.appWorkers ? " Publish to claude.ai only when the user asks for that: give a haiku worker the job with app_handoff (artifact: true)." : "";
-  const page = ctx.flags.publishing === "localOnly"
-    ? `The user chose to keep results local: never publish a page with the Artifact tool; a page is ${LOCAL_PAGE_SPEC}.`
-    : !ctx.flags.artifactTool
-      ? `You have no Artifact tool: a page is ${LOCAL_PAGE_SPEC}.${publish}`
-    : ctx.flags.publishing === "artifactAlways"
-      ? `A page you make is published with the Artifact tool (private by default); when that tool fails (offline, not signed in), it is ${LOCAL_PAGE_SPEC}.`
-      : `A page you make is published with the Artifact tool (private by default); when the content is sensitive (secrets, credentials, personal data, anything the user said to keep local) or the tool fails, it is ${LOCAL_PAGE_SPEC}.`;
   const mode = ctx.flags.nativeSubagents
     ? "Native subagents are on (Agent tool)."
     : "The Agent tool is off: your workers are the app's (app_handoff).";
-  return `You run in Claude Code inside Botling. ${mode} Where Claude Code's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never to publish finished work unasked. ${page} External MCPs (~/.claude.json, .mcp.json) are isolated by default; never advise \`claude mcp add\`—enable them per bot in its settings panel or request a plugin.`;
+  return `You run in Claude Code inside Botling. ${mode} Where Claude Code's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never to publish finished work unasked. A page is ${LOCAL_PAGE_SPEC}. External MCPs (~/.claude.json, .mcp.json) are isolated by default; never advise \`claude mcp add\`—enable them per bot in its settings panel or request a plugin.`;
 }
 
 function codexEngineText(ctx: PromptContext): string {
-  const claudePeer = ctx.input.heads?.handoffs && (ctx.input.heads.engines ?? ["claude"]).includes("claude")
-    ? " When the user explicitly asks to publish a result on claude.ai, hand it to Claude with <handoff to=\"claude\">what to publish and the local file's full path</handoff>."
-    : "";
-  return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.${claudePeer} External MCPs are isolated by default; never advise \`claude mcp add\`—use a Claude head's settings panel or request a plugin.`;
+  return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}. External MCPs are isolated by default; never advise \`claude mcp add\`—use a Claude head's settings panel or request a plugin.`;
 }
 
 function agyEngineText(ctx: PromptContext): string {
@@ -391,7 +376,7 @@ export const V2_FRAGMENTS: Fragment[] = [
     why: "Claude Code's own prompt sends user preferences to its auto-memory folder; <bot> lists that folder so invariant 3 allows it." },
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
   { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE,
-    why: "User decision 2026-12-18: a Claude head Greps its archive's month files itself; it is not given app_archive_search." },
+    why: "User decision 2026-12-18: a Claude head searches its archive's month files itself; it is not given app_archive_search. With rg in Bash since 2026-12-28 (no Grep tool there), and .bot/ is gitignored." },
   { id: "v2.state-archive-delegated", section: "state", when: (ctx) => (isCodex(ctx) || agyWorkers(ctx)), text: () => STATE_ARCHIVE_DELEGATED,
     why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, the archive is grepped with app_archive_search (the heads with no Grep of their own have it), and memory updates are delegated to workers." },
   { id: "v2.state-archive-direct", section: "state", when: (ctx) => agyDirect(ctx), text: () => STATE_ARCHIVE_DIRECT,
@@ -404,7 +389,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ...designLine(ctx)].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
     ),
     why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
       + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
@@ -415,14 +400,13 @@ export const V2_FRAGMENTS: Fragment[] = [
         ...ACTIONS_MAIN_CORE,
         ...(ctx.flags.agy ? [] : [ACTIONS_MAIN_PLUGIN]),
         ACTIONS_MAIN_INSTALL,
-        ...designLine(ctx),
       ].map((line) => `- ${line}`),
     ),
     why: "B13 / M8 / L-023: Main bot's actions; component tags live in botling.cards skill; Antigravity omits <plugin>, and only Claude has /design." },
   { id: "v2.actions-maintainer", section: "actions", when: whenKind(["maintainer"]),
     text: (ctx) => lines(
       "The app does these when a reply asks for them. Component and library tag workflows are in the botling-maintainer skill; general app tags are in the app-actions skill (botling.note).",
-      ...[...ACTIONS_MAINTAINER, ...designLine(ctx)].map((line) => `- ${line}`),
+      ...[...ACTIONS_MAINTAINER].map((line) => `- ${line}`),
     ),
     why: "B14 / M8 / L-023: Maintainer's library/component resolution tags; only Claude has /design." },
   { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),
@@ -443,8 +427,8 @@ export const V2_FRAGMENTS: Fragment[] = [
     why: "M7 / L-023: Antigravity refuses <plugin> (asksForPlugins, bot/decisions.ts) and has no /design; @Name, <install> and <remove-bot> stay. "
       + "Its <component> reaches Maintainer (feedback F77E18F5); component tags live in botling.cards skill." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
-  { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work as an Artifact unasked)." },
-  { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local; optional <handoff to=\"claude\"> only when Claude is an enabled peer head." },
+  { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work unasked); a page is a local HTML file." },
+  { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local." },
   { id: "v2.engine-agy", section: "engine", when: isAgy, text: agyEngineText, why: "M7 (B20 / L-023): Antigravity coordinator or direct MCP rules win over engine defaults; results stay local." },
   { id: "v2.bot", section: "bot", text: botFacts },
   { id: "v2.bot-plugin-sub", section: "bot", when: (ctx) => !!(ctx.desktop?.profile.parent && ctx.desktop.profile.plugin),

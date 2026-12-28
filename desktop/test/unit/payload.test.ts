@@ -207,7 +207,7 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     plugins: [pluginView("botling.design", [], [], true)], broken: [], host: { running: true, problem: null }, secretsProblem: null,
     slash: [
       { name: "todo", about: "Open the TODO panel", command: "zeta.open", plugin: "zeta" },
-      { name: "design", about: "Make a Claude Design and get its claude.ai link", plugin: "botling.design" },
+      { name: "design", about: "Design a screen or page as a local HTML file", plugin: "botling.design" },
       { name: "design", about: "Not the app's", command: "alpha.design", plugin: "alpha" },
       { name: "todo", about: "Another TODO", command: "alpha.todo", plugin: "alpha" },
     ],
@@ -221,7 +221,7 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
   });
   it("keeps the app's own /design first and as it is today when no plugin adds any", () => {
     // `bot` is a project bot, which also has the app's own /discuss (first); a bot of its own has /chart and /design.
-    expect(chatState({ ...bot, role: "bot" }, chat).state.slashCommands).toEqual([{ name: "chart", about: "Choose or draw a chart" }, { name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
+    expect(chatState({ ...bot, role: "bot" }, chat).state.slashCommands).toEqual([{ name: "chart", about: "Choose or draw a chart" }, { name: "design", about: "Design a screen or page as a local HTML file" }]);
     expect(chatState(bot, chat).state.slashCommands?.map((row) => row.name)).toEqual(["discuss", "chart", "design"]);
     expect(chatState(bot, chat).state.messageMenu).toEqual([]);
   });
@@ -229,7 +229,7 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     const { state } = chatState({ ...bot, role: "bot" }, chat, new Date(), null, { plugins });
     expect(state.slashCommands).toEqual([
       { name: "chart", about: "Choose or draw a chart" },
-      { name: "design", about: "Make a Claude Design and get its claude.ai link" },
+      { name: "design", about: "Design a screen or page as a local HTML file" },
       { name: "design (alpha)", about: "Not the app's", command: "alpha.design" },
       { name: "todo", about: "Another TODO", command: "alpha.todo" },
       { name: "todo (zeta)", about: "Open the TODO panel", command: "zeta.open" },

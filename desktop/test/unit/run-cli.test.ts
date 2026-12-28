@@ -21,7 +21,7 @@ describe("botling run: arguments and environment", () => {
   });
 
   it("starts a real bot that bypasses permissions on a fresh data folder, keeping none of the launching app's own variables", () => {
-    expect(runSettings({ bypass: true, worktrees: false })).toEqual({ claudeBypassPermissions: true, codexBypassPermissions: true, resultPublishingChoice: "localOnly", updateCheckEnabled: false, worktreesEnabled: false });
+    expect(runSettings({ bypass: true, worktrees: false })).toEqual({ claudeBypassPermissions: true, codexBypassPermissions: true, updateCheckEnabled: false, worktreesEnabled: false });
     expect(runSettings({ bypass: false, worktrees: true })).not.toHaveProperty("worktreesEnabled");
     const env = coreEnvironment({ PATH: "/usr/bin", ANTHROPIC_API_KEY: "k", BOTLING_IMPORT_FROM: "/home/me/.claudecodebot", BOTLING_APP_COMMAND: "Botling", BOTLING_CLAUDE_PATH: "/opt/claude" }, "/tmp/data", { model: "opus", bypass: true });
     expect(env).toMatchObject({ PATH: "/usr/bin", ANTHROPIC_API_KEY: "k", BOTLING_DATA_DIR: "/tmp/data", BOTLING_AGENT: "claude", BOTLING_HARMLESS: "0", BOTLING_QUIT_TIDY_MS: "0", BOTLING_MODEL: "opus", BOTLING_CLAUDE_PATH: "/opt/claude" });

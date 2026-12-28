@@ -108,7 +108,7 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
             {shown && current?.id === "models" && <ModelsWorkers client={client} settings={shown} change={change} bots={bots} modelBotId={modelBotId} codexModels={codexModels} plugins={plugins} onProblem={setProblem} onNavigate={go}
               onOpenBot={onOpenBot ? (botId) => { onOpenBot(botId); onClose(); } : undefined} />}
             {shown && current?.id === "permissions" && <Permissions client={client} settings={shown} change={change} />}
-            {shown && current?.id === "chat" && <ChatAndReports client={client} settings={shown} change={change} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
+            {shown && current?.id === "chat" && <ChatAndReports client={client} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
             {shown && current?.id === "machine" && <MachinePromptSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} satellitesOn={satellitesOn} />}
             {current?.id === "setup" && <EngineSetup client={client} settings={shown} change={change} />}
             {shown && satellitesOn && current?.id === "satellites" && <SatellitesSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} />}
@@ -211,7 +211,7 @@ const PERMISSION_ENGINES = [
     fullText: "Reads, writes and shell commands are allowed, also outside the project, with your Mac user’s access; removes Botling’s command sandbox. Stops running Antigravity sessions to apply." },
 ] as const;
 
-/** Settings → Permissions: how much bots and their workers may do without asking, per engine; and where results go. */
+/** Settings → Permissions: how much bots and their workers may do without asking, per engine. */
 function Permissions({ client, settings, change }: { client: Client; settings: SettingsView; change: (next: SettingsChange) => Promise<boolean> }) {
   return <>
     <p className="settings-lead">How much a bot and its workers may do without asking you. Applies to every bot, when an engine process next starts.</p>
@@ -235,22 +235,7 @@ function Permissions({ client, settings, change }: { client: Client; settings: S
       );
     })}
     <p className="settings-note">Auto lets the engine allow low- and medium-risk actions and ask you for high-risk ones; its judgment is not guaranteed. Unknown risk, review failures and OS or sandbox blocks are not auto-approved. Protected paths, managed policies and OS protections always apply. Running sessions keep their mode until they restart: let work finish, then restart the app. No new conversation is needed.</p>
-    <Group title="Where results go">
-      <Row label="Reports and pages" hint="An Artifact is a private claude.ai page; a local page stays on this Mac.">
-        <PublishAs settings={settings} change={change} />
-      </Row>
-    </Group>
   </>;
-}
-
-function PublishAs({ settings, change }: { settings: SettingsView; change: (next: SettingsChange) => void }) {
-  return (
-    <select aria-label="Publish as" value={settings.resultPublishing} onChange={(event) => change({ key: "resultPublishing", value: event.target.value as SettingsView["resultPublishing"] })}>
-      <option value="artifactUnlessSensitive">Artifact, sensitive ones local</option>
-      <option value="localOnly">Always a local HTML page</option>
-      <option value="artifactAlways">Always an Artifact</option>
-    </select>
-  );
 }
 
 /** Antigravity's live permission state: what its running sessions confirmed (selection and effect are kept apart). */
@@ -277,14 +262,9 @@ export function AntigravityPermissions({client,settings,change}: {client:Client;
   </Group>;
 }
 
-/** Settings → Chat & reports: chat summaries (botling.catchup) and how reports are published. */
-function ChatAndReports({ client, settings, change, plugins, onProblem, onNavigate }: { client: Client; settings: SettingsView; change: (next: SettingsChange) => void; plugins: PluginsView | null; onProblem: (problem: string | null) => void; onNavigate: (section: SettingsSection) => void }) {
-  return <>
-    <ChatSummaries client={client} plugins={plugins} onProblem={onProblem} onModel={() => onNavigate("models")} />
-    <Group title="Reports and results" note="What a bot does with a report or a page it made.">
-      <Row label="Publish as"><PublishAs settings={settings} change={change} /></Row>
-    </Group>
-  </>;
+/** Settings → Chat & reports: chat summaries (botling.catchup). */
+function ChatAndReports({ client, plugins, onProblem, onNavigate }: { client: Client; plugins: PluginsView | null; onProblem: (problem: string | null) => void; onNavigate: (section: SettingsSection) => void }) {
+  return <ChatSummaries client={client} plugins={plugins} onProblem={onProblem} onModel={() => onNavigate("models")} />;
 }
 
 /** Settings → Engine setup: each engine's command-line tool (installed, version, signed in) and Antigravity's runtime path. */

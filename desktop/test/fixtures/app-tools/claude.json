@@ -38,10 +38,6 @@
       "xhigh",
       "max"
      ]
-    },
-    "artifact": {
-     "type": "boolean",
-     "description": "Optional, only with model haiku (refused otherwise): give this worker the Artifact tool. Where workers have no Artifact tool, none has it unless you set this; set it only for a haiku worker whose job is to publish a page the user asked for, and say so in its instructions."
     }
    },
    "required": [

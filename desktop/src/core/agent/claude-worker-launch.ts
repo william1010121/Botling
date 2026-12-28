@@ -14,7 +14,7 @@ import { composeClaudeWorker } from "../prompt-arch";
 import type { WorkerLedgerRecord } from "../worker-core";
 import type { ClaudeAdapterOptions } from "./claude-workers";
 import { existingWorkerDirs, nonEmpty } from "./claude-worker-proc";
-import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
+import { workerPluginDirs } from "./engine-layer";
 import type { AppToolSpec, HeadConfig } from "./head";
 
 /** The in-process MCP server Claude coordinators get (head.ts `appMcp`). */
@@ -112,15 +112,14 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   if (def && "error" in def) throw new Error(def.error);
   const siteToolsFolder = options.siteToolsFolder?.();
   const extra = existingWorkerDirs(options.extraDirs?.() ?? []);
-  // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
-  // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
-  // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
-  const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(claudeWorkerModel(options, r, base));
   // app_wait and app_progress run a shell command: a definition whose tools leave out Bash does not get them.
   const listed = options.workerTools?.() ?? CLAUDE_WORKER_TOOLS;
   const workerTools = def?.tools && !def.tools.includes("Bash") ? listed.filter((tool) => !WAIT_TOOLS.has(tool.name)) : listed;
+  // A worker a plugin started keeps every skill folder: what the plugin asks of it may be one of its own skills.
+  const trimSkills = base.engineLayer === true && r.engineData.pluginStarted !== true;
   const config: HeadConfig = {
-    ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
+    // No auto-memory (its instructions and index): what a worker needs is in its handoff.
+    ...base, autoMemory: false, ...(base.engineLayer ? { workerSkills: true } : {}), ...(trimSkills && base.pluginDirs ? { pluginDirs: workerPluginDirs(base.pluginDirs) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base),
     appMcp: { server: CLAUDE_APP_SERVER, tools: [...workerTools, ...tabMcpTools(r.startedBy ? [] : options.tabTools?.(), true)] },
     agentGuard: CLAUDE_WORKER_GUARD,

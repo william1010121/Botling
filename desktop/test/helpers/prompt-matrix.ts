@@ -4,7 +4,7 @@
 // rendered and hashed. test/fixtures/prompt-matrix.json holds the SHA-256 of each combination; a prompt change made on purpose
 // re-records the fixture (see prompt-matrix.test.ts) and says so in the commit.
 import { createHash } from "node:crypto";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type SlotEntry } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
 import { COMMAND_SLOT } from "../command-slot";
@@ -79,7 +79,8 @@ export interface MatrixCase {
   instructions: string | null;
   instructionsFile: string | null;
   tree: "none" | "tree" | "same-as-folder";
-  results: ResultPublishing;
+  /** The removed "Reports and pages" setting (2026-12-28). Nothing reads it; the dimension stays so the recorded cases keep their places. */
+  results: (typeof RESULTS)[number];
   language: "en" | "zh-Hant";
   heads: number;
   claudeWorkers: boolean;
@@ -90,7 +91,7 @@ export interface MatrixCase {
   parentName: string | null;
 }
 
-const RESULTS: ResultPublishing[] = ["artifactUnlessSensitive", "localOnly", "artifactAlways"];
+const RESULTS = ["artifactUnlessSensitive", "localOnly", "artifactAlways"] as const;
 const BASE: MatrixCase = {
   engine: "claude", desktopEngine: "claude", kind: 1, bareDesktopProfile: false, instructions: "Prefer small diffs.", instructionsFile: null, tree: "none",
   results: "artifactUnlessSensitive", language: "en", heads: 0, claudeWorkers: true, delegation: null,
@@ -149,7 +150,7 @@ export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPromp
   const attached = c.tree === "tree" ? TREE : c.tree === "same-as-folder" ? kind.folder : null;
   (globalThis as { __promptMatrixAgyRuntime?: boolean }).__promptMatrixAgyRuntime = c.agyRuntime;
   const base = botPrompts({
-    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, results: c.results, workingFolder: attached, rules,
+    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, workingFolder: attached, rules,
     parentName: kind.parent ? c.parentName : null,
   });
   const maintainer = kind.maintainer ? { checkCommand: "check-cmd", shotCommand: "shot-cmd", siteToolsFolder: "/data/browser-tools" } : null;

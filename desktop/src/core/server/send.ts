@@ -16,7 +16,7 @@ import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
 import { composeAgyWorker, composeCodexWorker, makeContext, normalize } from "../prompt-arch";
 import { machinePromptFor } from "../machine-prompts";
-import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
+import { botPrompts, desktopPrompts, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
 import { MAINTAINER_ID } from "../store/records";
 import { Layout, type BotProfile } from "../store/workspace";
@@ -24,8 +24,7 @@ import { siteToolsFolder } from "../site-tools-guard";
 import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-skill";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot, sourceSkillRoot } from "../plugins/engine-skills";
-import { engineLayerFor, pluginMcpServers } from "../agent/engine-layer";
-import { capabilitiesOf } from "../agent/capabilities";
+import { pluginMcpServers } from "../agent/engine-layer";
 import { resolveActiveExternalMcp } from "../agent/external-mcp";
 import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
@@ -159,9 +158,8 @@ export class CoreSend {
   }
 
   /** settings.json as 1.x writes it (`AppSettings`): only the keys the prompts need. */
-  settings(): { language: string | undefined; results: string | undefined } {
-    const value = this.settingsFile();
-    return { language: value?.languageChoice as string | undefined, results: value?.resultPublishingChoice as string | undefined };
+  settings(): { language: string | undefined } {
+    return { language: this.settingsFile()?.languageChoice as string | undefined };
   }
 
   /** The app's language: settings.json's, else the system's (`AppLanguage.preferred`). */
@@ -205,9 +203,6 @@ export class CoreSend {
       rules,
       profile: { ...profile, instructions: profile.instructions ?? null },
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
-      results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
-      // As the launch decides it (core-process.ts, head.ts): the engine layer disallows the tool.
-      artifactTool: capabilitiesOf(engine).artifactTool && !engineLayerFor(this.settingsFile(), profile.folder),
       engine,
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
@@ -247,7 +242,6 @@ export class CoreSend {
       rules: activeRules,
       profile: { ...profile, instructions: profile.instructions ?? null },
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
-      results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
       engine,
       heads: null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,

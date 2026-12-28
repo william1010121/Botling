@@ -20,15 +20,15 @@ import type { Engine } from "./heads";
 import { composeSystem, composeWorker } from "./prompt-arch/compose";
 import { makeContext, normalize, type NormalInput } from "./prompt-arch/context";
 import { LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, headsRule, profilePaths } from "./prompt-arch/words";
-import type { AppLanguage, BotPrompts, DesktopProfile, HeadsSettings, MaintainerFacts, PromptInput, ResultPublishing, SlotEntry } from "./prompt-arch/types";
-export type { AppLanguage, BotPrompts, CommandTool, HeadsSettings, MaintainerFacts, PromptInput, ResultPublishing, SlotEntry } from "./prompt-arch/types";
+import type { AppLanguage, BotPrompts, DesktopProfile, HeadsSettings, MaintainerFacts, PromptInput, SlotEntry } from "./prompt-arch/types";
+export type { AppLanguage, BotPrompts, CommandTool, HeadsSettings, MaintainerFacts, PromptInput, SlotEntry } from "./prompt-arch/types";
 export {
-  AGY_BREVITY_RULE, ARTIFACT_PAGE, CHOICES_NOT_MEMORY_RULE, CLAUDE_WORKERS_RULE, CODEX_MAIN_NO_FILES_LINE, FILE_LINK_RULE,
+  AGY_BREVITY_RULE, CHOICES_NOT_MEMORY_RULE, CLAUDE_WORKERS_RULE, CODEX_MAIN_NO_FILES_LINE, FILE_LINK_RULE,
   HAND_WRITTEN_PAGE, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, NATIVE_SUBAGENT_LINE, ON_REQUEST_SUBAGENT_LINE, ON_REQUEST_WORKERS_RULE,
   QUESTION_GROUP_RULE, RELAY_PREFIX, RESTATE_RULE,
   SITE_TOOLS_RULE, SUB_BOT_RELAY_PREFIX, claudeWorkersRule, codexLocalReportRule, fillSection,
   headsRule, instructionsFileLine, languageRule, localPage, noteRule, onRequestWorkersRule,
-  PLUGIN_CHILD_CHAT_LINE, profilePaths, reportOnlyRule, resultsRule, routinesRule, shellQuote,
+  PLUGIN_CHILD_CHAT_LINE, profilePaths, reportOnlyRule, routinesRule, shellQuote,
 } from "./prompt-arch/words";
 
 export const isAppLanguage = (value: unknown): value is AppLanguage => typeof value === "string" && value in LANGUAGE_PROMPT_NAMES;
@@ -39,8 +39,6 @@ export const REMOVED_LANGUAGES = ["zh-Hans", "ja", "ko"] as const;
 export const savedLanguage = (value: unknown): AppLanguage | undefined =>
   isAppLanguage(value) ? value : (REMOVED_LANGUAGES as readonly unknown[]).includes(value) ? "en" : undefined;
 
-export const isResultPublishing = (value: unknown): value is ResultPublishing =>
-  value === "artifactUnlessSensitive" || value === "localOnly" || value === "artifactAlways";
 
 /** `AppLanguage.preferred`: the first of the system's preferred languages the app has, else English. */
 export function preferredLanguage(languages: string[]): AppLanguage {

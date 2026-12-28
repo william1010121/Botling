@@ -174,7 +174,7 @@ function folder(engine: Engine, scenario: Scenario): string {
 function claudeBase(cwd: string, sessionId: string = randomUUID()): HeadConfig {
   return {
     command: "claude", cwd, sessionId, resume: false,
-    allowedTools: [...TOOLBOX, "Bash"], disallowedTools: [], pluginDirs: [], env: { CLAUDE_CODE_ARTIFACT: "1" },
+    allowedTools: [...TOOLBOX, "Bash"], disallowedTools: [], pluginDirs: [], env: {},
     model: null, addDirs: [], effort: null,
     ...claudeSessionPermissionConfig({ autoMode: true, allowRules: [], claudeBypassPermissions: false }),
     harmless: false, harmlessTools: [], systemPrompt: "You are a Botling bot.",

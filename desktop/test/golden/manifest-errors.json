@@ -7071,8 +7071,8 @@
         "manifest": {
           "name": "botling.design",
           "version": "1.0.0",
-          "displayName": "Claude Design",
-          "description": "/design in the input box: the bot makes a Claude Design on claude.ai and replies with its link.",
+          "displayName": "Design",
+          "description": "/design in the input box: the bot designs a screen or page and replies with a local HTML file.",
           "license": "GPL-3.0-or-later",
           "engines": {
             "ccb": "^2.0.0"
@@ -7094,12 +7094,12 @@
             "kind": "slash",
             "plugin": "botling.design",
             "name": "design",
-            "about": "Make a Claude Design and get its claude.ai link"
+            "about": "Design a screen or page as a local HTML file"
           }
         ],
         "problems": [],
         "warnings": [],
-        "displayName": "Claude Design",
+        "displayName": "Design",
         "publisher": "Botling",
         "engine": "^2.0.0"
       },

@@ -448,7 +448,6 @@ describe("Settings' model, effort and permission choices", () => {
     try {
       await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Summarize between your messages"]')!.click());
       expect(sent.at(-1)).toMatchObject({ type: "plugins.setting", key: "botling.catchup.interval", value: true });
-      expect(select(host, "Publish as")).toBeDefined();
       await rerender(sheet(plugins({}, false)));
       expect(host.querySelector('input[aria-label="Summarize between your messages"]')).toBeNull();
       expect(host.textContent).toContain("Turn on the Chat summaries plugin");

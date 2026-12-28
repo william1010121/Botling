@@ -238,9 +238,9 @@
     },
     {
       "name": "botling.design",
-      "title": "Claude Design",
+      "title": "Design",
       "version": "1.0.0",
-      "description": "/design in the input box: the bot makes a Claude Design on claude.ai and replies with its link.",
+      "description": "/design in the input box: the bot designs a screen or page and replies with a local HTML file.",
       "enabled": true,
       "failure": null,
       "hostState": "none",
@@ -712,7 +712,7 @@
   "slash": [
     {
       "name": "design",
-      "about": "Make a Claude Design and get its claude.ai link",
+      "about": "Design a screen or page as a local HTML file",
       "plugin": "botling.design"
     },
     {
