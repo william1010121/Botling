@@ -74,7 +74,7 @@
     "claudeHandoff": { "args": [["«inProgressHeading»","«memory»"]], "sha": "592c51c4fd1528c5" },
     "claudeResume": { "args": [["«memory»","«inProgressHeading»"]], "sha": "f0724660b0bd00e1" },
     "claudeTidy": { "args": [["«memory»"]], "sha": "eb61078b8cb616f9" },
-    "claudeWake": { "args": [["«memory»"]], "sha": "a407b0ebb0b70bec" },
+    "claudeWake": { "args": [["«memory»"]], "sha": "36495071b93848fa" },
     "codexHandoff": { "args": [["«inProgress»","«memory»"]], "sha": "c3a28e42e2510fcb" },
     "codexTidy": { "args": [["«memory»"]], "sha": "bc00ac41732c1fdf" },
     "collaborationChanged": { "args": [["«engines»"]], "sha": "eae2525cb2dd8d60" },

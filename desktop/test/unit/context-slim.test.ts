@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { readMemory, recentChat, RECENT_LINE_LENGTH, RECENT_OLD_REPLY_LENGTH } from "../../src/core/briefing";
+import { readMemory, recentChat, RECENT_FULL_LINES, RECENT_LINE_LENGTH, RECENT_OLD_REPLY_LENGTH } from "../../src/core/briefing";
 import { savedMemoryNote } from "../../src/core/prompt-arch/notes";
 import { MEMORY_LIMIT } from "../../src/core/prompt-arch/words";
 import type { ChatRecord } from "../../src/core/store/records";
@@ -28,10 +28,22 @@ describe("memory.md in a wake note", () => {
     const path = file("long", long);
     const note = savedMemoryNote("/p/.bot/memory.md", readMemory(path));
     expect(note).toContain("CUT: the file is 8,004 characters and only the first 8,000 characters follow");
+    expect(note).toContain("Answer the current message first. Then have a worker (app_handoff)");
+    expect(note).toContain("Without app workers, do this yourself after answering.");
     expect(note).toContain("topic files in /p/.bot/memory/");
     expect(note).not.toContain("TAIL");
     expect(note.endsWith("a".repeat(MEMORY_LIMIT))).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(long);
+  });
+  it("past the limit names the headings it does not show and the one it cuts", () => {
+    const head = "## Current status\nok\n## In progress\n";
+    const inside = savedMemoryNote("/p/memory.md", `${head}${"a".repeat(MEMORY_LIMIT)}\n## Waiting on you\n## Decided\n`);
+    expect(inside).toContain('Not in the part shown: "Waiting on you", "Decided". "In progress" is cut partway.');
+    // Cut exactly between two sections: nothing is partway.
+    const between = `${head}${"a".repeat(MEMORY_LIMIT - head.length)}\n## Waiting on you\n## Decided\n`;
+    const note = savedMemoryNote("/p/memory.md", between);
+    expect(note).toContain('Not in the part shown: "Waiting on you", "Decided".');
+    expect(note).not.toContain("cut partway");
   });
 });
 
@@ -41,19 +53,29 @@ describe("the recent chat", () => {
   const kept = (length: number) => `${"w".repeat(length)}…`;
   const lines = (records: ChatRecord[]) => recentChat(records, { archive: null }).split("\n").filter((line) => line.startsWith("["));
 
-  it("keeps the user's lines, open questions and the latest exchange; older replies are short", () => {
-    const out = lines([
+  const full = kept(RECENT_LINE_LENGTH), short = kept(RECENT_OLD_REPLY_LENGTH);
+  const lengths = (records: ChatRecord[]) => lines(records).map((line) => (line.includes(`: ${full}`) ? "full" : line.includes(`: ${short}`) ? "short" : line));
+  const bots = (count: number) => Array.from({ length: count }, (_, i) => row(`b${i}`, "bot", long));
+
+  it("keeps the last 8 lines at full length, whoever wrote them; older bot replies are short", () => {
+    expect(RECENT_FULL_LINES).toBe(8);
+    expect(lengths(bots(11))).toEqual([...Array(3).fill("short"), ...Array(8).fill("full")]);
+    // A line that says nothing (a chart alone) takes none of the eight places.
+    expect(lengths([...bots(9), row("r", "bot", '<render id="x"/>')])).toEqual(["short", ...Array(8).fill("full")]);
+  });
+  it("further back still keeps the user's lines, open questions and the latest exchange", () => {
+    const out = lengths([
       row("1", "user", long),
       row("2", "bot", long),
       row("3", "bot", long, { choices: [{ label: "Yes" }, { label: "No" }] } as Partial<ChatRecord>),
       row("4", "bot", long, { choices: [{ label: "Yes" }], chosen: 0 } as Partial<ChatRecord>),
       row("5", "user", long),
       row("6", "bot", long),
-      row("7", "bot", long),
-      row("8", "bot", long),
+      ...bots(9),
     ]);
-    const full = kept(RECENT_LINE_LENGTH), short = kept(RECENT_OLD_REPLY_LENGTH);
-    expect(out.map((line) => (line.includes(`: ${full}`) ? "full" : line.includes(`: ${short}`) ? "short" : line))).toEqual(["full", "short", "full", "short", "full", "full", "short", "full"]);
+    // 2 and 4 are old and answered; 3 is open; 6 is the reply to the user's last line.
+    expect(out.slice(0, 7)).toEqual(["full", "short", "full", "short", "full", "full", "short"]);
+    expect(out.slice(7)).toEqual(Array(8).fill("full"));
   });
   it("leaves out a bot's render lines, not the user's words about them", () => {
     const text = recentChat([row("1", "user", 'what is <render id="a"/>?'), row("2", "bot", 'Here.\n<render id="abc-1"/>\nDone.'), row("3", "bot", '<render id="only"/>')], { archive: null });
