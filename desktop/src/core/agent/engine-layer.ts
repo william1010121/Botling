@@ -19,9 +19,9 @@
 //   "all"           every bot
 //   "off"           no bot
 //   ["/path", …]    the bots whose project folder is one of these paths
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { realFolder } from "../real-folder";
 
 /** What a bot not named in `promptLayout.v2` gets: M8 flips this. */
@@ -55,6 +55,28 @@ export const ENGINE_OFF_TOOLS = [
  * subagents, which are off. In the hidden `claudeWorkers: "native"` mode (no guard) it stays.
  */
 export const APP_WORKERS_OFF_TOOLS = ["SendMessage"] as const;
+
+/**
+ * Claude Code's built-in skills with no use inside Botling, hidden through `--settings` `skillOverrides` (their listing
+ * costs ~1.2k tokens): terminal keys and interface mods, the engine's own scheduling and loops (the app's routines),
+ * its Workflow tool (off), its cloud review set-up, and the one that writes permission files (a bot never does).
+ */
+export const ENGINE_OFF_SKILLS = [
+  "keybindings-help", "plugin-authoring", "schedule", "loop", "workflow-authoring", "eval-builder", "claude-approvals", "fewer-permission-prompts",
+] as const;
+/** Hidden while the Artifact tool is off. */
+export const ARTIFACT_SKILLS = ["artifact-design", "artifact-diagramming", "artifact-capabilities"] as const;
+
+/** `skillOverrides` for a session in `cwd`. A project's own skill or command of the same name (there or above) is left alone. */
+export function engineSkillOverrides(cwd: string, keepArtifact: boolean): Record<string, "off"> {
+  const own = (name: string): boolean => {
+    for (let dir = cwd; ; dir = dirname(dir)) {
+      if (existsSync(join(dir, ".claude", "skills", name)) || existsSync(join(dir, ".claude", "commands", `${name}.md`))) return true;
+      if (dirname(dir) === dir) return false;
+    }
+  };
+  return Object.fromEntries([...ENGINE_OFF_SKILLS, ...(keepArtifact ? [] : ARTIFACT_SKILLS)].filter((name) => !own(name)).map((name) => [name, "off" as const]));
+}
 
 /** Settings keys that decide how the engine signs in or reaches its API (Claude Code's settings schema): carried as they are when they are text. */
 const AUTH_STRING_KEYS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "forceLoginMethod", "forceLoginOrgUUID"] as const;

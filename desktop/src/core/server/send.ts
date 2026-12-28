@@ -24,7 +24,8 @@ import { siteToolsFolder } from "../site-tools-guard";
 import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-skill";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot, sourceSkillRoot } from "../plugins/engine-skills";
-import { pluginMcpServers } from "../agent/engine-layer";
+import { engineLayerFor, pluginMcpServers } from "../agent/engine-layer";
+import { capabilitiesOf } from "../agent/capabilities";
 import { resolveActiveExternalMcp } from "../agent/external-mcp";
 import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
@@ -205,6 +206,8 @@ export class CoreSend {
       profile: { ...profile, instructions: profile.instructions ?? null },
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
       results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
+      // As the launch decides it (core-process.ts, head.ts): the engine layer disallows the tool.
+      artifactTool: capabilitiesOf(engine).artifactTool && !engineLayerFor(this.settingsFile(), profile.folder),
       engine,
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,

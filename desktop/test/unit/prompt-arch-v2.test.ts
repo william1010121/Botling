@@ -37,7 +37,7 @@ const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
   siteToolsFolder: "/data/browser-tools",
 };
 
-interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
+interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null; artifactTool?: boolean }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
   const engine = options.engine ?? "claude";
@@ -50,6 +50,7 @@ function context(name: string, options: Options = {}) {
       : options.heads || undefined;
   const input: NormalInput = normalize({
     profile, engine, parentName: k.parent ? "botling" : null,
+    ...(options.artifactTool ? { artifactTool: true } : {}),
     ...(options.rules ? { rules: options.rules } : {}),
     ...(heads ? { heads } : {}),
     ...(options.tree ? { workingFolder: options.tree } : {}),
@@ -63,6 +64,8 @@ function context(name: string, options: Options = {}) {
 }
 const v2 = (name: string, options: Options = {}) => context(name, options);
 const textOf = (name: string, options: Options = {}) => composeSystem(v2(name, options)).text;
+/** A head whose session has the Artifact tool (the engine layer is off for its folder). */
+const withTool = (name: string) => textOf(name, { artifactTool: true });
 const HEADS = ["manager", "own", "sub", "sub-job", "plugin-sub"] as const;
 const ALL_V2_ROLES = [...HEADS, "main", "maintainer"] as const;
 
@@ -195,7 +198,7 @@ describe("the structure of a v2 text", () => {
     const subBot = sub.slice(sub.indexOf("\n<bot>\n"));
     expect(subBot).toContain('Kind: child chat of the project bot "botling" (same folder)');
     // The inbox, artifacts and card scripts are the project's .bot/ ones (a child chat shares the folder: cards.ts scriptsDir is <folder>/.bot/card-scripts for every bot); the archive is read only for every kind.
-    expect(subBot).toContain("Your files: .bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/\n");
+    expect(subBot).toContain("Your files: .bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/, Claude Code's auto-memory folder for this project\n");
     // Sub bots were removed: no bot is told of handoff.md or progress.md files any more.
     for (const kind of ["manager", "own", "sub"] as const) expect(textOf(kind), kind).not.toMatch(/handoff\.md|progress\.md|progress file/);
     expect(subBot).not.toContain("sub-bots/sub-id/card-scripts");
@@ -273,7 +276,7 @@ describe("what the sections say", () => {
   });
 
   it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {
-    const engine = section("engine");
+    const engine = section("engine", withTool("manager"));
     expect(engine).toContain("Where Claude Code's own guidance differs from this text, this text applies");
     expect(engine).toContain("never to publish finished work unasked");
     expect(engine).toContain("The Agent tool is off");
@@ -281,17 +284,26 @@ describe("what the sections say", () => {
     expect(engine).toContain("when the content is sensitive");
     const local = (publishing: "localOnly" | "artifactAlways") => {
       const profile = { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" };
-      const input = normalize({ profile, results: publishing });
+      const input = normalize({ profile, results: publishing, artifactTool: true });
       return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES })).text;
     };
     expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
     expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
     expect(section("engine", local("artifactAlways"))).not.toContain("sensitive");
+    // Without the tool (the engine layer, the default) a page is a local file and /design is not offered.
+    const off = section("engine");
+    expect(off).toContain("You have no Artifact tool: a page is a single HTML file");
+    expect(off).toContain("app_handoff (artifact: true)");
+    expect(off).not.toContain("published with the Artifact tool");
+    for (const name of ["manager", "main", "maintainer"] as const) {
+      expect(section("actions", textOf(name)), name).not.toContain("/design");
+      expect(section("actions", withTool(name)), name).toContain('"/design": make a Claude Design');
+    }
   });
 
   it("B11: one line per rare feature, the syntax is in the app-actions skill; routines have only the pointer", () => {
     const actions = section("actions");
-    for (const words of ["@Name", "<plugin>", "<install>", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    for (const words of ["@Name", "<plugin>", "<install>", "<remove-bot", "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
     // Sub bots were removed (2026-12-18): no head is told of <sub-bot> or <remove-sub-bot>, nor of asking a sub bot.
     expect(actions).not.toMatch(/<sub-bot|<remove-sub-bot|sub bot/);
     expect(actions).not.toContain("<component name=");
@@ -310,7 +322,8 @@ describe("what the sections say", () => {
     expect(state.indexOf('"## Current status"')).toBeLessThan(state.indexOf('"## In progress"'));
     expect(state.indexOf('"## In progress"')).toBeLessThan(state.indexOf('"## Waiting on you"'));
     expect(state.indexOf('"## Waiting on you"')).toBeLessThan(state.indexOf('"## Decided"'));
-    expect(state).toContain("under 150 lines");
+    expect(state).toContain("under 12 KB and at most 150 lines");
+    expect(state).toContain("auto-memory folder");
     expect(state).toContain("The main bot follows you through");
     expect(state).toContain("app_note_*");
     expect(state).toContain("note skill (botling.note)");
@@ -468,7 +481,7 @@ describe("M5 / B13: Main bot on v2", () => {
 
   it("lists Main bot actions (<new-bot>, <new-project>, <open-question>, <remove-bot>, plugins/install/design), no <sub-bot> or <component>, and app-actions skill documents Main tags", () => {
     const actions = section("actions");
-    for (const words of ["@Name", "<new-bot", "<new-project", "<open-question", "<remove-bot", "<plugin>", "<install>", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    for (const words of ["@Name", "<new-bot", "<new-project", "<open-question", "<remove-bot", "<plugin>", "<install>", "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
     expect(actions).not.toContain("<component name=");
     expect(actions).not.toContain("<suggest-component name=");
     expect(actions).not.toContain("<sub-bot");
@@ -532,7 +545,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
 
   it("gives Maintainer its own library/component resolution tags in <actions> and never tells it to send <component>/<plugin> to itself", () => {
     const actions = section("actions");
-    for (const words of ["@Name", '<give-component bot="bot name">', '<take-component bot="bot name">', '<component-declined id="request id">', '<component-spec id="spec id">', "<need-folder>", "<new-bot", "<install>", '"/design"', "botling-maintainer skill"]) {
+    for (const words of ["@Name", '<give-component bot="bot name">', '<take-component bot="bot name">', '<component-declined id="request id">', '<component-spec id="spec id">', "<need-folder>", "<new-bot", "<install>", "botling-maintainer skill"]) {
       expect(actions, words).toContain(words);
     }
     expect(actions).not.toContain("<component name=");

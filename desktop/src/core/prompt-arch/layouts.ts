@@ -25,7 +25,7 @@ export const V2_SECTIONS: V2SectionLayout = [
     "v2.work-relay",
   ] },
   { section: "state", fragments: [
-    "v2.state-memory", "v2.state-follow",
+    "v2.state-memory", "v2.state-auto-memory", "v2.state-follow",
     "v2.state-archive", "v2.state-archive-delegated", "v2.state-archive-direct",
     "v2.state-note", "v2.state-routines", "v2.state-slot",
   ] },

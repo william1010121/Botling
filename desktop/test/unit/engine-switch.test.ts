@@ -80,7 +80,7 @@ describe("switching a head's engine", () => {
     const codex = lines(join(dir, "codex.log")).map((entry) => JSON.stringify(entry));
     expect(codex.some((text) => text.includes("The model is about to change. Use app_handoff"))).toBe(true);
     const claude = lines(join(dir, "claude.log")).map((entry) => String(entry.text));
-    const resume = claude.findIndex((text) => text.startsWith("(App: You just took over with a new model. Read "));
+    const resume = claude.findIndex((text) => text.startsWith("(App: You just took over with a new model. Read all of "));
     expect(resume).toBe(0);
     // Claude reads memory.md itself: no snapshot is pasted in.
     expect(claude[0]).not.toContain("Saved memory snapshot");

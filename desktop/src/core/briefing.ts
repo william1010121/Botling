@@ -6,9 +6,10 @@
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
 import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChatNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MEMORY_LIMIT } from "./prompt-arch/words";
 import { swiftJSON } from "./swift-json";
 import { answerSummary, savedPicks, savedQuestions, type Question } from "./questions";
 import { fromSwiftDate, HISTORY_LIMIT, type ChatRecord, type ReactionRecord, type Role } from "./store/records";
@@ -90,6 +91,34 @@ export function archiveMonth(swiftDate: number, timeZone?: string): string {
 /** `Bot.recentLines`: how many of the chat's last lines a wake-up brings along, and how long each may be. */
 export const RECENT_LINES = 20;
 export const RECENT_LINE_LENGTH = 600;
+/** An older reply of a bot's, its open questions and the latest exchange aside: enough to say what it was about. */
+export const RECENT_OLD_REPLY_LENGTH = 200;
+/** An attached chart's own line: its id means nothing to a head reading the chat back. */
+const RENDER_LINE = /^[ \t]*<render\s+id="[^"\n]*"\s*\/>[ \t]*(?:\r?\n|$)/gm;
+
+/** A question of this line still waits for the user. */
+function openQuestion(record: ChatRecord): boolean {
+  const group = savedQuestions(record.questions);
+  if (group) return !savedPicks(group, record.picks) && record.answer == null;
+  return !!record.choices?.length && typeof record.chosen !== "number" && record.answer == null;
+}
+
+/** memory.md past `MEMORY_LIMIT`, or null (also for no file, or one that is not a regular file). Reads only. */
+export function memoryOversize(file: string): { bytes: number; lines: number } | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return null;
+    const content = readFileSync(fd);
+    let lines = content.length && content[content.length - 1] !== 10 ? 1 : 0;
+    for (const byte of content) if (byte === 10) lines++;
+    return content.length > MEMORY_LIMIT.bytes || lines > MEMORY_LIMIT.lines ? { bytes: content.length, lines } : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
 
 /** `Bot.recentChat(leavingOut:)`: the chat's last lines for a bot that just woke up; empty in a new chat. */
 /** `Bot.speaker(_:head:)`: who said a line as `head` (the head being told) reads it, in a bot with two heads. */
@@ -112,9 +141,16 @@ function groupOptions(questions: Question[]): string {
  * before them are never cut.
  */
 export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; tail?: number; grep?: boolean }): string {
-  const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
-    let text = trimmed(record.text);
-    if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
+  const kept = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES);
+  // The latest exchange is kept as the user's own lines are: their last line, the reply to it, and the bot's last word.
+  const asked = kept.map((record) => (record.role === "user" && (trimmed(record.text) || record.attachments?.length) ? "user" : "")).lastIndexOf("user");
+  const reply = kept.findIndex((record, index) => index > asked && record.role === "bot");
+  const last = kept.map((record) => record.role).lastIndexOf("bot");
+  const lines = kept.flatMap((record, index) => {
+    let text = trimmed(record.role === "bot" ? record.text.replace(RENDER_LINE, "") : record.text);
+    const older = record.role === "bot" && asked >= 0 && index !== reply && index !== last && !openQuestion(record);
+    const limit = older ? RECENT_OLD_REPLY_LENGTH : RECENT_LINE_LENGTH;
+    if (characterCount(text) > limit) text = `${characterPrefix(text, limit)}…`;
     if (record.attachments?.length) text += `${text ? " " : ""}(files: ${record.attachments.map((file) => filePath(file.url)).join(", ")})`;
     const group = savedQuestions(record.questions);
     if (group) {

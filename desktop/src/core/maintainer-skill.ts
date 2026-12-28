@@ -98,7 +98,7 @@ The user turned a bot's reply into a component with one press.
 
 ## Component \`/design\` mockups
 
-When a component request says \`/design\` or asks for designs to choose from, first make a Claude Design: with the Artifact tool, run quickstart with intent \`"design"\` and publish from the Design type it names, using \`ccb-components\`'s look (colours, type, spacing) as the design system, and reply with the claude.ai link. Build the chosen one into \`ccb-components\` only after the user picks.
+When a component request says \`/design\` or asks for designs to choose from, first make mockups in \`ccb-components\`'s look (colours, type, spacing). With the Artifact tool that is a Claude Design (run quickstart with intent \`"design"\`, publish from the Design type it names, reply with the claude.ai link); without it, one local HTML page in your artifacts folder, linked in your reply. Build the chosen one into \`ccb-components\` only after the user picks.
 
 ## Browser site tools & 3-step visual-tool procedure
 

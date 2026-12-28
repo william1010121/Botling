@@ -228,6 +228,8 @@ describe("the developer project changing", () => {
     expect(calls.find((call) => call[0] === "briefing")![1].bot).toBe("GARDEN");
     const notes = calls.filter((call) => call[0] === "tell");
     expect(notes[0]).toEqual(["tell", "GARDEN", "note", expect.stringMatching(/^\(App: Developer mode\. This folder is Botling's own source/), undefined]);
+    // A change is reviewed by another worker before it is merged.
+    expect(String((notes[0] as unknown[])[3])).toMatch(/another worker (review the change|reviews the change)/);
     expect(notes[1]).toEqual(["tell", "DEV", "note", DEVELOPER_OFF_NOTE, undefined]);
   });
 });

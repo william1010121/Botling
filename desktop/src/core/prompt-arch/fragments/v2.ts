@@ -10,7 +10,7 @@ import { QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
-import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PLUGIN_CHILD_CHAT_LINE, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
+import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_LIMIT_TEXT, MEMORY_SECTIONS, PLUGIN_CHILD_CHAT_LINE, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
 import { capabilitiesOf } from "../../agent/capabilities";
 import { L } from "./locals";
 
@@ -175,7 +175,8 @@ const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; 
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result, its conclusion in the first sentence, or say where you are stuck, with a <choices> block when the user must decide.`;
 
 // ---------------------------------------------------------------- state
-const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
+const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under ${MEMORY_LIMIT_TEXT}, and compress old parts when it grows.`;
+const STATE_AUTO_MEMORY = "That file holds project state. A lasting preference of the user (how they like work done, whatever the project) goes in Claude Code's auto-memory folder instead.";
 const STATE_ARCHIVE = "Every message of this chat is in your archive (named in <bot>), one YYYY-MM.md file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and Read only the lines around a match.";
 const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); grep it with app_archive_search when you need something older, and delegate memory updates to a worker.";
 const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; grep it with app_archive_search when looking further back than memory, and read only the lines around a match.";
@@ -214,15 +215,21 @@ const ACTIONS_MAINTAINER: readonly string[] = [
   "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.",
 ];
 const ACTIONS_REMOVE_BOT = "<remove-bot name=\"…\" path=\"…\"/> asks the app to remove another project or bot (on a card), only on the user's request.";
-const ACTIONS_DESIGN = "\"/design\" or a design request: make a Claude Design on claude.ai with the Artifact tool's design type and reply with its link.";
+const ACTIONS_DESIGN = "\"/design\": make a Claude Design on claude.ai with the Artifact tool's design type and reply with its link.";
+/** Only a head that has the Artifact tool is told of /design; a design request without it goes to whatever design skill the bot has. */
+const designLine = (ctx: PromptContext): string[] => (ctx.flags.artifactTool ? [ACTIONS_DESIGN] : []);
 const ACTIONS_INTRO = "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.";
 
 // ---------------------------------------------------------------- engine
 const LOCAL_PAGE_SPEC = "a single HTML file with its styles inline (starting <!doctype html><meta charset=\"utf-8\">) in your artifacts folder (<bot>), linked as [name](file://full path); the app opens it in a window of its own";
 
 function engineText(ctx: PromptContext): string {
+  // Without the tool (engine-layer.ts) a page is a local file; an app worker can still be given it for a publish the user asked for.
+  const publish = ctx.flags.appWorkers ? " Publish to claude.ai only when the user asks for that: give a haiku worker the job with app_handoff (artifact: true)." : "";
   const page = ctx.flags.publishing === "localOnly"
     ? `The user chose to keep results local: never publish a page with the Artifact tool; a page is ${LOCAL_PAGE_SPEC}.`
+    : !ctx.flags.artifactTool
+      ? `You have no Artifact tool: a page is ${LOCAL_PAGE_SPEC}.${publish}`
     : ctx.flags.publishing === "artifactAlways"
       ? `A page you make is published with the Artifact tool (private by default); when that tool fails (offline, not signed in), it is ${LOCAL_PAGE_SPEC}.`
       : `A page you make is published with the Artifact tool (private by default); when the content is sensitive (secrets, credentials, personal data, anything the user said to keep local) or the tool fails, it is ${LOCAL_PAGE_SPEC}.`;
@@ -249,6 +256,8 @@ function agyEngineText(ctx: PromptContext): string {
 }
 
 // ---------------------------------------------------------------- bot
+/** Claude Code's auto-memory folder as one of a Claude head's own files; its exact path is in Claude Code's own prompt. */
+const autoMemory = (ctx: PromptContext): string[] => (ctx.flags.claude ? ["Claude Code's auto-memory folder for this project"] : []);
 function botFacts(ctx: PromptContext): string {
   const { profile, paths, tree, memory, parentName, language } = L(ctx);
   if (ctx.kind === "mainBot") {
@@ -259,7 +268,7 @@ function botFacts(ctx: PromptContext): string {
       `Memory: ${memory}`,
       `Archive: ${paths.archive} (read only)`,
       `Artifacts folder: ${paths.artifacts}`,
-      `Your files: ${memory}, ${paths.routines}, your artifacts folder, and projects' and bots' inbox files`,
+      `Your files: ${[memory, paths.routines, "your artifacts folder", "projects' and bots' inbox files", ...autoMemory(ctx)].join(", ")}`,
       `Note: ${paths.note}`,
       `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
     );
@@ -278,7 +287,7 @@ function botFacts(ctx: PromptContext): string {
       `Memory: ${memory}`,
       `Archive: ${paths.archive} (read only)`,
       `Artifacts folder: ${paths.artifacts}`,
-      `Your files: ${memory}, ${paths.routines}, your artifacts folder, the plugin library${siteTools ? ", and the browser site tools folder" : ""}`,
+      `Your files: ${[memory, paths.routines, "your artifacts folder", "the plugin library", ...(siteTools ? ["the browser site tools folder"] : []), ...autoMemory(ctx)].join(", ")}`,
       `Note: ${paths.note}`,
       `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
     );
@@ -286,7 +295,7 @@ function botFacts(ctx: PromptContext): string {
   const kind = ctx.kind === "subBot" ? `child chat of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
   // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a child chat shares the folder); memory and routines are its own.
   // Antigravity draws no cards or charts (L-023), so it does not claim .bot/card-scripts/.
-  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"])].join(", ");
+  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"]), ...autoMemory(ctx)].join(", ");
   return lines(
     `Name: ${profile.name}`,
     `Kind: ${kind}`,
@@ -378,6 +387,8 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
+  { id: "v2.state-auto-memory", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_AUTO_MEMORY,
+    why: "Claude Code's own prompt sends user preferences to its auto-memory folder; <bot> lists that folder so invariant 3 allows it." },
   { id: "v2.state-follow", section: "state", when: whenKind(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
   { id: "v2.state-archive", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_ARCHIVE,
     why: "User decision 2026-12-18: a Claude head Greps its archive's month files itself; it is not given app_archive_search." },
@@ -393,7 +404,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,
-      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
+      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []), ...designLine(ctx)].map((line) => `- ${line}`),
     ),
     why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
       + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
@@ -404,14 +415,14 @@ export const V2_FRAGMENTS: Fragment[] = [
         ...ACTIONS_MAIN_CORE,
         ...(ctx.flags.agy ? [] : [ACTIONS_MAIN_PLUGIN]),
         ACTIONS_MAIN_INSTALL,
-        ...(ctx.flags.claude ? [ACTIONS_DESIGN] : []),
+        ...designLine(ctx),
       ].map((line) => `- ${line}`),
     ),
     why: "B13 / M8 / L-023: Main bot's actions; component tags live in botling.cards skill; Antigravity omits <plugin>, and only Claude has /design." },
   { id: "v2.actions-maintainer", section: "actions", when: whenKind(["maintainer"]),
     text: (ctx) => lines(
       "The app does these when a reply asks for them. Component and library tag workflows are in the botling-maintainer skill; general app tags are in the app-actions skill (botling.note).",
-      ...[...ACTIONS_MAINTAINER, ...(ctx.flags.claude ? [ACTIONS_DESIGN] : [])].map((line) => `- ${line}`),
+      ...[...ACTIONS_MAINTAINER, ...designLine(ctx)].map((line) => `- ${line}`),
     ),
     why: "B14 / M8 / L-023: Maintainer's library/component resolution tags; only Claude has /design." },
   { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),

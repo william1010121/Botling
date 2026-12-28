@@ -44,7 +44,7 @@ export class BotDecisions {
     const parts = [prompt];
     let memory = "";
     try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
-    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
+    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, MEMORY_LIMIT.bytes).join("") : "(No saved memory.)"));
     const recent = recentChat(chat, { archive: this.paths.archive, leavingOut: null, head: this.engine, tail: 6_000 });
     if (recent) parts.push(historicalChatNote(recent));
     return { words: parts.filter(Boolean).join("\n\n"), briefed: recent ? chat.map(row => row.id) : [] };
