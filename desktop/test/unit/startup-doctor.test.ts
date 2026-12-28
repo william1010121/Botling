@@ -31,24 +31,24 @@ describe("the start-up Doctor check", () => {
   it("waits for the first snapshot, then runs once", async () => {
     const { core, check } = open({ deferPluginStart: true });
     const after = new AfterListen({ noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 });
-    after.hold(() => core.startPlugins(), () => 1, () => {});
+    after.hold(() => core.corePluginWorld.startPlugins(), () => 1, () => {});
     expect(check).not.toHaveBeenCalled();
     after.viewSent();
     await until(() => check.mock.calls.length, { what: "the Doctor check" });
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     expect(check).toHaveBeenCalledTimes(1);
   });
 
   it("still runs when no window connects", async () => {
     const { core, check } = open({ deferPluginStart: true });
     const after = new AfterListen({ noFrontEndMs: 1, settleMs: 0, maxMs: 60_000 });
-    after.hold(() => core.startPlugins(), () => 0, () => {});
+    after.hold(() => core.corePluginWorld.startPlugins(), () => 0, () => {});
     await until(() => check.mock.calls.length, { what: "the Doctor check" });
   });
 
   it("waits for the commit of an update candidate", async () => {
     const { core, check } = open({ deferPluginStart: true, deferStartup: true });
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     expect(check).not.toHaveBeenCalled();
     core.activate();
     expect(check).toHaveBeenCalledTimes(1);

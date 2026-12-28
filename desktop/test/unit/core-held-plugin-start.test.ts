@@ -73,7 +73,7 @@ function open(dataDir: string, extra: Partial<ConstructorParameters<typeof Core>
 }
 
 /** A release far past the test's patience: only a start that is not waited for gets through. */
-const NEVER = { heldStartBounds: { releaseMs: 600_000, loadMs: 20_000 } };
+const NEVER = { deferPluginStart: { releaseMs: 600_000, loadMs: 20_000 } };
 const sent = () => until(() => fixture.heads[0]?.sent.length ? fixture.heads[0] : null, { what: "the turn to reach the head" });
 
 describe("a bot is already working at start", () => {
@@ -88,7 +88,7 @@ describe("a bot is already working at start", () => {
     expect(core.plugins.host.pid).toBeNull();
     expect(fixture.heads.flatMap((head) => head.sent)).toEqual([]);
     // botlingd's release, after the first snapshot has drained.
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     const head = await sent();
     expect(head.ready).toEqual([true]);
     // The resumed turn began before any host was there: the plugin hears of it all the same.
@@ -98,14 +98,14 @@ describe("a bot is already working at start", () => {
   it("an update candidate that is not committed yet starts no plugin program", async () => {
     const core = open(folder(false), { deferStartup: true });
     const start = vi.spyOn(core.plugins, "start");
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     expect(start).not.toHaveBeenCalled();
     core.activate();
     await until(() => core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "the plugin after the commit" });
   });
 
   it("starts them itself when nothing releases the start in time", async () => {
-    open(folder(true), { heldStartBounds: { releaseMs: 100, loadMs: 20_000 } });
+    open(folder(true), { deferPluginStart: { releaseMs: 100, loadMs: 20_000 } });
     const head = await sent();
     expect(head.ready).toEqual([true]);
   });
@@ -128,7 +128,7 @@ describe("a bot is already working at start", () => {
     const core = open(folder(true));
     const bot = core.mainBot()!;
     await bot.stop(bot.turn!.id);
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     await until(() => core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "the plugin" });
     // Past the held turn's own look at the hosts.
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -136,13 +136,13 @@ describe("a bot is already working at start", () => {
   });
 
   it("a shutdown while held sends nothing and starts no host", async () => {
-    const core = open(folder(true), { heldStartBounds: { releaseMs: 100, loadMs: 100 } });
+    const core = open(folder(true), { deferPluginStart: { releaseMs: 100, loadMs: 100 } });
     const start = vi.spyOn(core.plugins, "start");
     await core.shutdown();
     // Past the bound, and a late release by botlingd: neither starts anything.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(start).not.toHaveBeenCalled();
-    await core.startPlugins();
+    await core.corePluginWorld.startPlugins();
     expect(core.plugins.host.pid).toBeNull();
     expect(fixture.heads.flatMap((head) => head.sent)).toEqual([]);
   });

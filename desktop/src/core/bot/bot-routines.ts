@@ -29,7 +29,8 @@ const COLD_TASK_SHOWN = 2_000;
 
 /** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
 export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo"
-  | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "workerJobFull" | "waitingWorkers">> & {
+  | "waitingWorker" | "wakeWorker" | "waitingTask" | "endWorkerWait" | "workerWaitChecked" | "waitingWorkers">> & {
+  readonly workers: Pick<Bot["workers"], "workerJobFull">;
   readonly group: { prepareDelivery(...args: Parameters<Bot["group"]["prepareDelivery"]>): () => unknown };
 };
 
@@ -460,7 +461,7 @@ export class BotRoutines {
     const wait = job.wait;
     if (!wait?.resume || job.state !== "pending" || dueTime(job, now) !== null || this.waitHandoverTries.has(job.id)) return false;
     if (wait.checkedAt !== undefined && now - fromSwiftDateMs(wait.checkedAt) < WAIT_FULL_EVERY_MS) return false;
-    return this.host.workerJobFull(job.creatorEngine ?? this.mainHead(), wait.worker!, job.id);
+    return this.host.workers.workerJobFull(job.creatorEngine ?? this.mainHead(), wait.worker!, job.id);
   }
 
   /** A routine whose time came: a watch's command runs in the app (the bot is woken only when it fails); any other is dispatched. */

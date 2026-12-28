@@ -3,6 +3,7 @@
 // reading the core when it is asked. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it borrows from `Core`
 // is the narrow `PluginWorldHost` below, used as `this.host.x`; then the argument as it was in the constructor, its callbacks unchanged (`this` is this
 // collaborator). Not named `options()`: `host.options` is the `CoreOptions`.
+import { DevInstallRequest } from "./dev-install";
 import type { Core } from "../server";
 import { PROTOCOL_VERSION } from "../../contract";
 import { notePath } from "../bot-note";
@@ -24,6 +25,7 @@ export const MAINTAINER_WORKER_PLUGINS: ReadonlySet<string> = new Set(["design-d
 
 /** What `CorePluginWorld` borrows from `Core`. */
 export type PluginWorldHost = Readonly<Pick<Core,
+  | "activated"
   | "activePluginWriter"
   | "botInfo"
   | "bots"
@@ -32,7 +34,7 @@ export type PluginWorldHost = Readonly<Pick<Core,
   | "componentsTick"
   | "createPluginBot"
   | "developerProject"
-  | "devInstall"
+  | "doctor"
   | "epoch"
   | "event"
   | "followClaudeParts"
@@ -62,6 +64,33 @@ export class CorePluginWorld {
   constructor(private readonly host: PluginWorldHost) {}
   private madeTabs?: CoreTabs;
   get tabs(): CoreTabs { return (this.madeTabs ??= new CoreTabs(this.host)); }
+  /** The install card the sidebar's Update button offers (dev-install.ts). */
+  readonly devInstall = new DevInstallRequest();
+  private pluginsStarting: Promise<void> | null = null;
+  private pluginsWanted = false;
+  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it, and the start's Doctor check, until this call). */
+  startPlugins(): Promise<void> {
+    // An update candidate that is not committed yet runs no plugin program: `activate` starts them then.
+    if (!this.host.activated) { this.pluginsWanted = true; return Promise.resolve(); }
+    if (!this.pluginsStarting) {
+      // Held with the plugin programs: the start check verifies signatures synchronously, and is only a status view.
+      if (this.host.options.deferPluginStart) this.checkAtStart();
+      this.pluginsStarting = this.host.plugins.start().catch((error) => this.host.log(`plugins: ${(error as Error).message}`));
+    }
+    return this.pluginsStarting;
+  }
+  /** `activate`, before anything there can begin a turn: a held start waits for `startPlugins`, else the start check runs now. */
+  holdOrCheck(): void {
+    if (this.host.options.deferPluginStart) this.host.plugins.holdStart(() => void this.startPlugins());
+    else this.checkAtStart();
+  }
+  /** `activate`, once everything there is restored: the programs start now unless held, or were asked for before. */
+  startIfDue(): void {
+    if (!this.host.options.deferPluginStart || this.pluginsWanted) void this.startPlugins();
+  }
+  private checkAtStart(): void {
+    if (this.host.options.doctor) void this.host.doctor.run(false).catch(() => this.host.log("Doctor check failed."));
+  }
   private madeLive?: LiveSources;
   /** Live sources views watch (`live.*`): a remote host reads only where the user allowed it, as a plugin's command. */
   get live(): LiveSources {
@@ -92,7 +121,7 @@ export class CorePluginWorld {
       onPid: (pid, alive) => (alive ? this.host.ledger.record(pid) : this.host.ledger.forget(pid)),
       ...(options.mayRunServerPart ? { mayRunServerPart: options.mayRunServerPart } : {}),
       ...(options.separateHosts !== undefined ? { separateHosts: options.separateHosts } : {}),
-      ...(options.heldStartBounds ? { heldStartBounds: options.heldStartBounds } : {}),
+      ...(typeof options.deferPluginStart === "object" ? { heldStartBounds: options.deferPluginStart } : {}),
       ...(options.pluginGrant ? { pluginGrant: options.pluginGrant } : {}),
       ...(options.pluginAsks ? { pluginAsks: options.pluginAsks } : {}),
       world: {
@@ -237,7 +266,7 @@ export class CorePluginWorld {
           }),
           // Running work resumes on the new build (restart-continuation.ts); a failed checkpoint stops the install.
           installAndRestart: (command, log) => installAndQuit(command, log, {
-            prepareRestart: () => this.host.prepareRestart(), cancelRestart: () => { this.host.devInstall.stopped(); this.host.cancelRestart(); }, app: options.app, log: (line) => this.host.log(line),
+            prepareRestart: () => this.host.prepareRestart(), cancelRestart: () => { this.devInstall.stopped(); this.host.cancelRestart(); }, app: options.app, log: (line) => this.host.log(line),
           }),
           captureWindow: async () => {
             if (!options.app) return null;
@@ -247,9 +276,9 @@ export class CorePluginWorld {
             const main = this.host.mainBot();
             if (!main) { resolve(null); return; }
             // The install plugin's own words without buttons are how it says an install was refused or failed.
-            if (!choices) this.host.devInstall.stopped();
-            const card = main.appNotice(text, choices, choices ? (index) => { if (install) this.host.devInstall.answered(install, index); resolve(index); } : undefined, source ? { sourceID: source } : {});
-            if (install && choices) this.host.devInstall.offer(card, install);
+            if (!choices) this.devInstall.stopped();
+            const card = main.appNotice(text, choices, choices ? (index) => { if (install) this.devInstall.answered(install, index); resolve(index); } : undefined, source ? { sourceID: source } : {});
+            if (install && choices) this.devInstall.offer(card, install);
             if (!choices) resolve(null);
           }),
           tell: (botId, kind, text, files) => {
