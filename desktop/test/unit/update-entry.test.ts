@@ -14,6 +14,22 @@ describe("updateEntry", () => {
     expect(updateEntry(view({ newer: null }), idle)).toEqual({ kind: "none" });
     expect(updateEntry(view({ installError: "this is a development run, which does not update itself." }), idle)).toEqual({ kind: "none" });
   });
+  it("a .deb shows its page entry; a development run shows none; an older main that says neither keeps showing none", () => {
+    const deb = view({ updateBy: "page", installError: "this Linux package (.deb) cannot update itself." });
+    expect(updateEntry(deb, idle)).toEqual({ kind: "page", version: "2.1.1" });
+    expect(updateEntry({ ...deb, newer: null }, idle)).toEqual({ kind: "none" });
+    expect(updateEntry({ ...deb, enabled: false }, idle)).toEqual({ kind: "none" });
+    expect(updateEntry(view({ updateBy: "source", installError: "this is a development run, which does not update itself." }), idle)).toEqual({ kind: "none" });
+    const { updateBy: _by, ...older } = deb;
+    expect(updateEntry(older, idle)).toEqual({ kind: "none" });
+    expect(updateEntry(view({ updateBy: "app" }), idle)).toEqual({ kind: "available", version: "2.1.1" });
+  });
+  it("a page that did not open says why and is retried", () => {
+    expect(updateEntry(view({ updateBy: "page" }), { downloading: false, error: "no browser", failedStep: "open" })).toEqual({ kind: "error", version: "2.1.1", message: "no browser", retry: "open" });
+  });
+  it("a download main reports is shown, even by a window that did not start it", () => {
+    expect(updateEntry(view({ downloadPercent: 40 }), idle)).toEqual({ kind: "downloading", version: "2.1.1", percent: 40 });
+  });
   it("walks none → available → downloading → ready", () => {
     const steps: UpdateEntry[] = [
       updateEntry(view({ newer: null }), idle),

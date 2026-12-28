@@ -12,19 +12,23 @@ let dev: DevInstallView;
 let release: unknown = null;
 let unreadable = false;
 let failInstall = false;
+let failOpen = false;
 const sent: any[] = [];
-const client = {
+const fakeClient = () => ({
   request: async (cmd: any) => {
     sent.push(cmd);
     if (cmd.type === "updates.check") return release;
     if (cmd.type === "updates.restart") return { restarting: true };
+    if (cmd.type === "updates.open") { if (failOpen) throw new Error("no browser"); return { opened: true }; }
     if (cmd.type === "devInstall.view") { if (unreadable) throw new Error("no server"); return dev; }
     if (cmd.type === "devInstall.install" && failInstall) throw new Error("offline");
     if (cmd.type === "devInstall.install") { dev = { ...dev, pending: null, installing: { version: dev.pending!.version, until: Date.now() + 1_000_000 } }; return { accepted: true }; }
     throw new Error(cmd.type);
   },
-} as never;
-const Host = () => createElement(UpdateButton, { update: useUpdate(client), lang: "en" });
+}) as never;
+let client: never;
+let shown: { lang: string; compact: boolean } = { lang: "en", compact: false };
+const Host = () => createElement(UpdateButton, { update: useUpdate(client), ...shown });
 const pending = (over: Partial<NonNullable<DevInstallView["pending"]>> = {}) => ({ cardId: "C1", version: "4.0.0 (abc1234)", warnings: [], ...over });
 const installs = () => sent.filter((cmd) => cmd.type === "devInstall.install");
 
@@ -38,6 +42,9 @@ describe("the Update button for a developer build", () => {
     release = null;
     unreadable = false;
     failInstall = false;
+    failOpen = false;
+    client = fakeClient();
+    shown = { lang: "en", compact: false };
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -139,6 +146,45 @@ describe("the Update button for a developer build", () => {
     expect(host.querySelector('[role="dialog"]')!.textContent).toContain("Running work cannot be checked");
     await click(host.querySelector("button.go")!);
     expect(restarts()).toHaveLength(1);
+  });
+
+  const debRelease = () => ({ current: "4.0.0", enabled: true, newer: { version: "4.1.0", name: "n", url: "https://example.invalid", publishedAt: null, asset: "x.AppImage" }, checkedAt: 1, error: null, installError: "this Linux package (.deb) cannot update itself.", readyVersion: null, downloadPercent: null, updateBy: "page" });
+
+  it(".deb: one press opens the download page, asks nothing and downloads or restarts nothing", async () => {
+    release = debRelease();
+    dev = { pending: null, installing: null, workers: 2, turns: 1 };
+    await mount();
+    expect(button()!.textContent).toBe("Update");
+    await click(button()!);
+    expect(sent.filter((cmd) => cmd.type === "updates.open")).toEqual([{ type: "updates.open" }]);
+    expect(sent.filter((cmd) => cmd.type === "updates.stage" || cmd.type === "updates.restart")).toEqual([]);
+    expect(host.querySelector('[role="dialog"], [role="alert"]')).toBeNull();
+  });
+
+  it.each([["en", false, "Open the download page for 4.1.0"], ["en", true, "Open the download page for 4.1.0"],
+    ["zh-Hant", false, "開啟 4.1.0 的下載頁"], ["zh-Hant", true, "開啟 4.1.0 的下載頁"]])(".deb: the tooltip and aria-label say it opens the download page (%s, folded %s)", async (lang, compact, words) => {
+    release = debRelease();
+    dev = { pending: null, installing: null, workers: 0, turns: 0 };
+    shown = { lang, compact };
+    await mount();
+    expect(button()!.title).toBe(words);
+    expect(button()!.getAttribute("aria-label")).toBe(words);
+  });
+
+  it(".deb: a page that does not open shows the reason, and the next press tries again", async () => {
+    release = debRelease();
+    dev = { pending: null, installing: null, workers: 0, turns: 0 };
+    failOpen = true;
+    await mount();
+    await click(button()!);
+    expect(button()!.textContent).toBe("Retry");
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain("no browser");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    failOpen = false;
+    await click(button()!);
+    expect(sent.filter((cmd) => cmd.type === "updates.open")).toHaveLength(2);
+    expect(button()!.textContent).toBe("Update");
   });
 
   it("goes away when the card is answered in chat", async () => {
