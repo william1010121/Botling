@@ -212,7 +212,7 @@ describe("what changes while its old processes are being checked (CS-02)", () =>
 
   it("a worker moved to another bot meanwhile is reported to that bot, not to the coordinator", async () => {
     const h = setup(), done = h.core.resumeInterrupted(SINCE);
-    expect(h.core.setWorkerOwner(TASK, { botId: "other", name: "Other" })).toEqual({ ok: true });
+    expect(h.core.setWorkerOwner(TASK, { botId: "other", name: "Other", agentId: "other-agent" })).toEqual({ ok: true });
     h.settle(blocked);
     await done;
     expect(h.started).toEqual([]); expect(h.reports).toEqual([]);
