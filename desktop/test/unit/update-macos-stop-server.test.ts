@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DataDirLock, machineBootTime } from "../../src/core/store/data-dir-lock";
+import { DataDirLock, lockHolderGone, machineBootTime, readLockHolder } from "../../src/core/store/data-dir-lock";
 import { MemoryFeStorage } from "../../src/fe-link";
 import { restartForRelease } from "../../src/main/release-restart";
 import { Updater, type UpdaterLike } from "../../src/main/updates";
@@ -78,6 +78,41 @@ describe("stopBotlingd", () => {
     try { new DataDirLock(dir, { pid: child.pid!, app: "botlingd", machineBoot: () => boot }).claim(); } finally { vi.useRealTimers(); }
     await expect(stopBotlingd(dir, 500)).resolves.toBe(false);
     expect(signals()).not.toContain("SIGTERM");
+  });
+});
+
+/** `process.kill` is replaced in each of these: no real signal is sent, whatever pid the record names. */
+describe("stopBotlingd, the guards around the signal", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  /** A pid no process can have (above every system's pid_max). */
+  const NO_PID = 2_000_000_000;
+  const fakeKill = (act: (signal: string | number | undefined) => void = () => {}) =>
+    vi.spyOn(process, "kill").mockImplementation((_pid, signal) => { act(signal); return true; });
+  const fail = (code: string) => { throw Object.assign(new Error(code), { code }); };
+  /** botlingd's record for `pid`, which the stale-record check takes for live, so only the guard under test is left. */
+  const record = (pid: number) => {
+    expect(new DataDirLock(dir, { pid, app: "botlingd", version: "4.0.0" }).claim()).toEqual({ ok: true });
+    expect(lockHolderGone(readLockHolder(dir)!)).toBe(false);
+  };
+
+  it.each([["pid 1", 1], ["this process", process.pid]])("never signals %s", async (_who, pid) => {
+    const kill = fakeKill();
+    record(pid);
+    await expect(stopBotlingd(dir, 100)).resolves.toBe(false);
+    expect(kill).not.toHaveBeenCalledWith(pid, "SIGTERM");
+  });
+
+  it("counts a botlingd that left between the read and the signal as stopped", async () => {
+    const kill = fakeKill((signal) => { if (signal === "SIGTERM") fail("ESRCH"); });
+    record(NO_PID);
+    await expect(stopBotlingd(dir, 100)).resolves.toBe(true);
+    expect(kill).toHaveBeenCalledWith(NO_PID, "SIGTERM");
+  });
+
+  it("counts a process it may not probe as still running", async () => {
+    fakeKill((signal) => { if (signal === 0) fail("EPERM"); });
+    record(NO_PID);
+    await expect(stopBotlingd(dir, 100)).rejects.toThrow(/did not stop/);
   });
 });
 
@@ -198,6 +233,23 @@ describe("ServerClient.stopServerForInstall", () => {
       allow();
       await until(async () => { clock.advance(5_000); await flush(); return launch.mock.calls.length > 0; }, { what: "a launch" });
     } finally { await c.stop(); }
+  });
+
+  it("refuses when it is attached to a server no lock names, and allows starting again", async () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const launch = vi.fn();
+    const clock = new FakeClock();
+    const c = client(launch, clock);
+    try {
+      // Attached, as far as the client knows; the folder holds no lock.
+      Object.assign(c, { link: { attached: true } });
+      await expect(c.stopServerForInstall()).rejects.toThrow(/could not be found/);
+      expect(kill).not.toHaveBeenCalled();
+      Object.assign(c, { link: null });
+      c.start();
+      await c.ready();
+      await until(async () => { clock.advance(5_000); await flush(); return launch.mock.calls.length > 0; }, { what: "a launch" });
+    } finally { kill.mockRestore(); await c.stop(); }
   });
 
   it("allows starting again when the stop fails", async () => {
