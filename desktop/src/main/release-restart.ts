@@ -1,6 +1,6 @@
 // Quitting into a downloaded release. macOS needs botlingd stopped first: Squirrel's installer (ShipIt) waits, with no
 // time limit, for every running app with this app's bundle id and path, and botlingd is one (the same app run with
-// `--botlingd`). The new version's window starts its own botlingd, as any window does when nothing answers.
+// `--botlingd`). The new version's window starts its own botlingd, as every window does when nothing answers.
 import type { Updater } from "./updates";
 
 /** Squirrel copies, unpacks and checks the download before the app quits; past this, the install did not happen. */
