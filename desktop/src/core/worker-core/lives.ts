@@ -18,6 +18,7 @@ import { MAX_PROCESSES, MAX_WORKER_RECORDS, trimRecords, type WorkerLedgerRecord
 import type { Maybe, WorkerOperations } from "./operations";
 import { RunPipeline, type ControlEvent } from "./pipeline";
 import { ownedWorkerReport, REPORT_LIMIT, reportTag, STILL_RUNNING_MS, wireStatus, withDeniedNote, type ReportRef, type WorkerReport } from "./report";
+import { unresumedReport } from "./resume-interrupted";
 import { reportOwed } from "./status";
 import { shownName } from "./started-by";
 import { SATELLITE_ADAPTER, satelliteRefOf } from "./satellite";
@@ -45,6 +46,8 @@ export interface Live {
   /** start() has not returned: events are held until it has (and the run's opening items are out). */
   starting: boolean;
   held: WorkerEvent[];
+  /** The interrupted report this run left when a restart cut it, while it goes on: said again if it cannot (`ended`). */
+  cut?: string | null;
   /** While a continuation starts, the report turn it will supersede if accepted. */
   priorReport?: { run: number; completed?: boolean };
   /** The run is over (ended, stopped, interrupted): its events are dropped. */
@@ -342,6 +345,7 @@ export class WorkerLives {
     const hadActiveReport = this.activeReports.get(r.id) === before.run;
     this.activeReports.delete(r.id);
     const live = this.newLive(r);
+    if (sameRun) live.cut = before.report.text;
     if (!wait && hadActiveReport) live.priorReport = { run: before.run };
     if (wait) live.waiting = { words };
     this.save();
@@ -511,7 +515,12 @@ export class WorkerLives {
   private ended(r: WorkerLedgerRecord, live: Live, end: RunEnd) {
     live.done = true;
     this.unwatch(live);
-    const verdict = classifyRun(live.pipeline.facts({ stoppedByApp: false, interruptedBy: null, requireReply: true }));
+    // Its conversation could not be opened again after the restart: the run is still the one the restart cut.
+    const unresumed = end.unopened === true && live.cut !== undefined;
+    const verdict = unresumed
+      ? { status: "interrupted" as const, report: unresumedReport(end.error ?? "", live.cut ?? null), reason: "its conversation could not be opened after the restart" }
+      : classifyRun(live.pipeline.facts({ stoppedByApp: false, interruptedBy: null, requireReply: true }));
+    if (unresumed) r.interruptedBy = "restart";
     let text = (verdict.status === "done" || verdict.status === "failed" ? withDeniedNote(verdict.report, live.denied) : verdict.report).slice(0, REPORT_LIMIT);
     // A run woken from a wait that fails (its session is gone) still tells its owner what the check said.
     const woke = r.engineData.waitWake;
@@ -522,6 +531,7 @@ export class WorkerLives {
     // reads. A run that only carried the wait reports as usual.
     const registered = !!r.wait && r.wait.run === r.run;
     const waiting = registered && verdict.status === "done";
+    if (unresumed && registered) text = `${text}\n\n(It was waiting on "${r.wait!.label}": that check has ended too; the job itself may still be running.)`.slice(0, REPORT_LIMIT);
     if (r.wait && registered && !waiting) { this.options.waits?.cancel(r.wait.routine); delete r.wait; }
     else if (r.wait && !registered) text = `${text}\n\n(Still waiting on "${r.wait.label}": the app resumes this worker when its check reports.)`.slice(0, REPORT_LIMIT);
     Object.assign(r, { status: verdict.status, endedAt: this.now(), report: { state: waiting ? "none" : "pending", text, status: verdict.status, attempts: 0 } });

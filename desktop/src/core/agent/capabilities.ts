@@ -66,7 +66,7 @@ export interface EngineCapabilities {
   idleSessionEnds: boolean;
   /** The launch config carries the user's allow rules and external MCP servers (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
   launchCarriesUserRules: boolean;
-  /** A restart can reconcile the workers that were at work (`bot/restart.ts:390`: Antigravity's cannot, so a restart with managed work pending is blocked). */
+  /** After a restart the workers that were at work go on, or are told to the coordinator (`bot/restart.ts` `restartEntries`; false: managed work pending blocks the restart). */
   restartReconcilesWorkers: boolean;
   /** A tidy turn stays open while the head still owes a worker report turn (`bot/head.ts:396-404`, Codex's report turns follow on the same thread). */
   reportTurnFollowsTidy: boolean;
@@ -118,7 +118,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: true, // bot/head.ts:190 (only claude is told apart)
     idleSessionEnds: true, // bot/head.ts cacheCold
     launchCarriesUserRules: true, // bot/workers.ts:324
-    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
+    restartReconcilesWorkers: true,
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
     specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
@@ -151,7 +151,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: false, // bot/head.ts:186 "Codex refreshes its instructions on resume"
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
-    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
+    restartReconcilesWorkers: true,
     reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
     specialSkills: false, // server/send.ts:205
@@ -184,7 +184,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: false, // bot/head.ts:187 "agy is given them again on session/load"
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
-    restartReconcilesWorkers: false, // bot/restart.ts:390
+    restartReconcilesWorkers: true, // each in its own conversation (session/load): worker-core `resumeInterrupted`
     reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
     specialSkills: false, // server/send.ts:205

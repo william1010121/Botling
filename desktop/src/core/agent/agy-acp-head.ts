@@ -1,3 +1,4 @@
+import { ignore } from "../error-text";
 import { reportTag } from "../worker-core";
 import { MARK_ENV } from "../process/leftovers";
 import * as Effect from "effect/Effect";
@@ -85,10 +86,11 @@ export class AgyAcpHead implements HeadAdapter {
   running = false;
   /**
    * `tree`: where its process is spawned (a recorder's tee around the real one); default processTreeAdapter().
-   * `workers`: its bot's member core and worker entry (absent: a core of its own, its items through `onItem`).
+   * `wiring`: its bot's member core and worker entry (absent: a core of its own, its items through `onItem`). `restart`: an
+   * explicit restart's time; its workers go on once this conversation is open, which `taken` tells (until then the next head has it).
    */
   constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: HeadItem): void }, private tree?: ProcessTreeAdapter,
-    private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void } = {}) {}
+    private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void; restart?: { since: number; taken(): void } } = {}) {}
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
   get pid() { return this.process?.pid ?? -1; }
   start() {
@@ -280,11 +282,19 @@ export class AgyAcpHead implements HeadAdapter {
     }
     if (item.kind === "init") { this.config.sessionId = item.sessionId; updateAgyPermissions(this, {sessionId:item.sessionId}); }
     this.handlers.onItem(item);
+    if (item.kind === "init" && this.workers && this.wiring.restart) {
+      this.wiring.restart.taken();
+      void this.workers.resumeRestarted().catch((error: unknown) => ignore("agy-acp: resuming the workers a restart cut", error));
+    }
+  }
+  /** A restart now would leave a worker's report neither read nor unread. */
+  get restartBlocker(): string | undefined {
+    return this.workers?.showingReport ? "Worker report delivery is uncertain. Inspect the original coordinator conversation before any retry." : undefined;
   }
   private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {
     if (!this.config.worker && agyWorkerRuntimeEnabled()) this.workers = new AgyWorkers(this.config, this.wiring.sink ?? this.handlers.onItem,
       (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); queueMicrotask(() => { void this.drain(); }); },
-      (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
+      (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core, this.wiring.restart?.since);
     this.bridge = new AgyMcpBridge(
       cwd,
       home,

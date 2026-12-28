@@ -75,7 +75,8 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
     // User decision 2026-12-15: every engine starts a new session after the warm window, as Claude did (bot-cold-resume.test.ts).
     "idleSessionEnds (head.ts cacheCold, head-events.ts model clock and idle sleep)": { member: (e) => ENGINE_CAPABILITIES[e].idleSessionEnds, was: () => true },
     "launchCarriesUserRules (workers.ts claudeOptions)": { member: (e) => ENGINE_CAPABILITIES[e].launchCarriesUserRules, was: (e) => e === "claude" },
-    "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: (e) => e !== "agy" },
+    // Antigravity's workers go on after a restart too, since 2026-12-29 (agy-restart-workers.test.ts).
+    "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: () => true },
     "reportTurnFollowsTidy (head.ts maintenance)": { member: (e) => ENGINE_CAPABILITIES[e].reportTurnFollowsTidy, was: (e) => e === "codex" },
     "keepsConversationRecord (head.ts newSession, settings.ts)": { member: (e) => ENGINE_CAPABILITIES[e].keepsConversationRecord, was: (e) => e === "agy" },
     "pluginWorkers (workers.ts pluginWorkerPort)": { member: (e) => ENGINE_CAPABILITIES[e].pluginWorkers, was: (e) => e === "claude" || e === "codex" },

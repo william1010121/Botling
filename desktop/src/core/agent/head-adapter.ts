@@ -74,6 +74,7 @@ export interface HeadAdapter {
   readonly session?: Pick<CodexSession, "core">;
   /** Codex: what a restart needs to carry on (workers at work, why it must not, the turn to continue). */
   readonly restartWorkers?: CodexSession["restartWorkers"];
+  /** Also Antigravity's (a worker's report being shown). */
   readonly restartBlocker?: CodexSession["restartBlocker"];
   readonly restartTurn?: CodexSession["restartTurn"];
   /** claude: the launch config a restart resumes from (cwd, env). */

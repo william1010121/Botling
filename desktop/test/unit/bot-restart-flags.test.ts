@@ -20,7 +20,7 @@ const fixture = vi.hoisted(() => {
   class Head {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = [];
     sent: string[] = [];
-    constructor(readonly config: any, readonly handlers: any) { heads.push(this); }
+    constructor(readonly config: any, readonly handlers: any, _tree?: unknown, readonly wiring?: { restart?: { since: number; taken(): void } }) { heads.push(this); }
     start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
     send(text: string) { this.sent.push(text); }
     steer(_text: string) { return true; }
@@ -61,14 +61,16 @@ afterEach(async () => {
 });
 
 /** A Bot (engine claude) on fake heads, asleep. */
-function rig(options: { pluginStamp?: () => string[]; tabToolStamp?: () => string | undefined; tabTools?: () => any[] } = {}) {
+function rig(options: { pluginStamp?: () => string[]; tabToolStamp?: () => string | undefined; tabTools?: () => any[]; engine?: "claude" | "agy" } = {}) {
+  const { engine = "claude", ...more } = options;
   const folder = tempDir("bot-restart-flags"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
-  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "claude", model: "m", heads: { engines: ["claude"], answerWith: "claude" } }));
+  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", heads: { engines: [engine], answerWith: engine } }));
   const events: any[] = [];
   const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
+    agyConfig: (_p, c) => ({ ...c, command: "/never-spawn", transport: "acp", acpHome: join(folder, "acp") }),
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }),
-    emit(event) { events.push(event); }, log() {}, ...options, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
+    emit(event) { events.push(event); }, log() {}, ...more, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
   bots.push(b);
   return { b, peek: b as any, events };
 }
@@ -130,9 +132,10 @@ describe("ensureHead: a head's start takes the restart that waited (S51 review, 
   });
 });
 
+const entry = (over: object = {}) => ({ botId: "main", engine: "claude", sessionId: randomUUID(), sessionStarted: true, continue: true, queued: [], restartedAt: Date.now(), ...over });
+
 describe("adoptRestart: a failed resume never becomes a new session (S51 review, M5)", () => {
   const queued = (words: string, origin: string) => ({ words, userId: undefined, origin, turnId: randomUUID(), messageId: randomUUID(), handoffId: null, conducted: false });
-  const entry = (over: object = {}) => ({ botId: "main", engine: "claude", sessionId: randomUUID(), sessionStarted: true, continue: true, queued: [], restartedAt: Date.now(), ...over });
 
   it("the continuation turn and every turn that waited are queued marked retried, in order, and the bot is asked to go on", () => {
     const { peek } = rig();
@@ -174,6 +177,27 @@ describe("adoptRestart: a failed resume never becomes a new session (S51 review,
     expect(peek.session).toMatchObject({ sessionId: e.sessionId, started: true });
     expect(peek.briefing).toBe(false);
     expect(peek.restartRecovery).toBe(true);
+  });
+});
+
+describe("an Antigravity bot's restart hand-over", () => {
+  const handed = entry({ engine: "agy", restartedAt: 5_000 });
+
+  it("reaches its next head, and stays until that head's conversation is open", () => {
+    const { peek } = rig({ engine: "agy" });
+    vi.spyOn(peek, "next").mockImplementation(() => {});
+    peek.adoptRestart(handed);
+    peek.ensureHead();
+    expect(fixture.heads[0].wiring.restart.since).toBe(5_000);
+    expect(peek.restartWorkersSince).toBe(5_000);
+    fixture.heads[0].wiring.restart.taken();
+    expect(peek.restartWorkersSince).toBeUndefined();
+  });
+
+  it("is not given to a head started for anything else", () => {
+    const { peek } = rig({ engine: "agy" });
+    peek.ensureHead();
+    expect(fixture.heads[0].wiring.restart).toBeUndefined();
   });
 });
 
