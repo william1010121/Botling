@@ -1,12 +1,11 @@
 // BotDecisions (M7-S47): shared handoff decisions, app replies/requests, saved-memory prompts, and queued redraws.
 // Follows the bridge convention from M7-S41 (`core/bot/context.ts`).
 import { NOTE_DECISIONS_SHARED, decisionResolved, historicalChatNote, savedMemoryNote } from "../prompt-arch/notes";
-import { readFileSync } from "node:fs";
 import type { Event, MessageView } from "../../contract";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
 import { capabilitiesOf } from "../agent/capabilities";
-import { recentChat, RECENT_LINES } from "../briefing";
+import { readMemory, recentChat, RECENT_LINES } from "../briefing";
 import type { Engine } from "../heads";
 import { parseReply, unsupportedRequest, type BotRequest } from "../reply";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -37,14 +36,15 @@ export class BotDecisions {
 
   // ---- Moved from `Bot` ----
 
-  /** 1.x's `withSavedMemory`: a Codex head is given its saved memory and the recent chat with a prompt. */
-  withSavedMemory(prompt: string): { words: string; briefed: string[] } {
-    if (this.engine === "claude") return { words: prompt, briefed: [] };
+  /**
+   * 1.x's `withSavedMemory`: a Codex head is given its saved memory and the recent chat with a prompt. A claude head has
+   * its own conversation, except when it takes over from another engine (`switched`): then the memory, which the other wrote.
+   */
+  withSavedMemory(prompt: string, switched = false): { words: string; briefed: string[] } {
+    const memory = () => savedMemoryNote(this.paths.memoryFile, readMemory(this.paths.memoryFile));
+    if (this.engine === "claude") return { words: switched ? `${prompt}\n\n${memory()}` : prompt, briefed: [] };
     const chat = this.chat.slice(-RECENT_LINES);
-    const parts = [prompt];
-    let memory = "";
-    try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
-    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
+    const parts = [prompt, memory()];
     const recent = recentChat(chat, { archive: this.paths.archive, leavingOut: null, head: this.engine, tail: 6_000 });
     if (recent) parts.push(historicalChatNote(recent));
     return { words: parts.filter(Boolean).join("\n\n"), briefed: recent ? chat.map(row => row.id) : [] };

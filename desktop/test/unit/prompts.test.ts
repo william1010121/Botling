@@ -39,13 +39,13 @@ describe("prompts: the memory notes (wake, tidy, handoff, resume)", () => {
     it(`${role} on Claude reads and writes its own memory file, and answers OK when done`, () => {
       const { wake, tidy, handoff, resume } = promptsFor(role, "claude");
       expect(wake.startsWith(WAKE_LEAD)).toBe(true);
-      expect(wake).toContain(`Read ${memory(role)} before answering`);
+      expect(wake).toContain(`The app supplies ${memory(role)} below`);
       expect(tidy.startsWith(TIDY_LEAD)).toBe(true);
       expect(tidy).toContain(`Update ${memory(role)}`);
-      expect(tidy).toContain("under 150 lines");
+      expect(tidy).toContain("the file under 8,000 characters");
       expect(handoff).toContain('"In progress" section');
       expect(handoff).toContain(memory(role));
-      expect(resume).toContain(`Read ${memory(role)} first`);
+      expect(resume).toContain(`saved memory from ${memory(role)} is below`);
       for (const text of [wake, tidy, handoff, resume]) expect(text.startsWith("(App: ") && text.endsWith(")"), text).toBe(true);
       for (const text of [tidy, handoff]) expect(text).toContain("Reply only OK when done.");
       expect(tidy).not.toContain("app_handoff");
@@ -65,7 +65,7 @@ describe("prompts: the memory notes (wake, tidy, handoff, resume)", () => {
         expect(text).toContain("do not claim the memory was saved");
       }
       expect(tidy.startsWith(TIDY_LEAD)).toBe(true);
-      expect(tidy).toContain("all four section headings, and the limit of 150 lines");
+      expect(tidy).toContain("all four section headings, and the limit of 8,000 characters");
       expect(handoff).toContain("preserve the four-section format");
     });
   }

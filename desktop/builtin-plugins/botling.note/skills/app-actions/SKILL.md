@@ -46,7 +46,7 @@ When the user asks you to delete or remove a project or bot from Botling: end yo
 
 ## `/design`
 
-When the user says `/design` or asks for a design, the result is a Claude Design on claude.ai, not a local HTML file: with the Artifact tool, run quickstart with intent "design" and publish from the Design type it names, and reply with the claude.ai link it returns as `[name](link)`. Do not open it yourself.
+When your actions list `/design` (you have the Artifact tool) and the user says it, the result is a Claude Design on claude.ai, not a local HTML file: run quickstart with intent "design", publish from the Design type it names, and reply with the claude.ai link it returns as `[name](link)`. Do not open it yourself. When it is not listed, a design is a local HTML page, made as your other rules say (a design skill of yours comes first).
 
 ## Several decisions at once: `<choices question="…">`
 

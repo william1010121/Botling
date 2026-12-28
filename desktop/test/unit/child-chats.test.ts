@@ -83,7 +83,7 @@ describe("prompts", () => {
   const chat = { ...manager, name: "Settings page", role: "bot" as "main" | "manager" | "bot", job: "Continue it", id: CHAT, parent: PROJECT, memoryPath: `.bot/sub-bots/${CHAT}/memory.md` };
   const desktop = (profile: Parameters<typeof botPrompts>[0]["profile"] & Parameters<typeof desktopPrompts>[1], engine: "claude" | "codex" | "agy" = "claude") => desktopPrompts(botPrompts({ profile, engine }), profile, engine).system;
   it("lists the bot's own .bot/ files in <bot>", () => {
-    expect(botPrompts({ profile: manager }).system).toContain("Your files: .bot/memory.md, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
+    expect(botPrompts({ profile: manager }).system).toContain("Your files: .bot/memory.md, .bot/memory/, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
   });
   it("Claude and Codex bots (except main) own .bot/card-scripts/; Antigravity and main do not (L-023)", () => {
     const mainBot = { ...manager, name: "main", role: "main" as "main" | "manager" | "bot", memoryPath: "memory.md" };

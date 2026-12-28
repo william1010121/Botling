@@ -6,7 +6,7 @@
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
 import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChatNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { swiftJSON } from "./swift-json";
@@ -90,6 +90,32 @@ export function archiveMonth(swiftDate: number, timeZone?: string): string {
 /** `Bot.recentLines`: how many of the chat's last lines a wake-up brings along, and how long each may be. */
 export const RECENT_LINES = 20;
 export const RECENT_LINE_LENGTH = 600;
+/** The last lines that keep that length whoever wrote them. */
+export const RECENT_FULL_LINES = 8;
+/** A bot's reply older than those, its open questions and the latest exchange aside: enough to say what it was about. */
+export const RECENT_OLD_REPLY_LENGTH = 200;
+/** An attached chart's own line: its id means nothing to a head reading the chat back. */
+const RENDER_LINE = /^[ \t]*<render\s+id="[^"\n]*"\s*\/>[ \t]*(?:\r?\n|$)/gm;
+
+/** A question of this line still waits for the user. */
+function openQuestion(record: ChatRecord): boolean {
+  const group = savedQuestions(record.questions);
+  if (group) return !savedPicks(group, record.picks) && record.answer == null;
+  return !!record.choices?.length && typeof record.chosen !== "number" && record.answer == null;
+}
+
+/** memory.md's text for a wake; "" for no file, or one that is not a regular file (a FIFO would block). */
+export function readMemory(file: string): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : "";
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
 
 /** `Bot.recentChat(leavingOut:)`: the chat's last lines for a bot that just woke up; empty in a new chat. */
 /** `Bot.speaker(_:head:)`: who said a line as `head` (the head being told) reads it, in a bot with two heads. */
@@ -112,9 +138,21 @@ function groupOptions(questions: Question[]): string {
  * before them are never cut.
  */
 export function recentChat(records: ChatRecord[], options: Clock & { archive: string | null; leavingOut?: string | null; head?: "claude" | "codex" | "agy" | null; tail?: number; grep?: boolean }): string {
-  const lines = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES).flatMap((record) => {
-    let text = trimmed(record.text);
-    if (characterCount(text) > RECENT_LINE_LENGTH) text = `${characterPrefix(text, RECENT_LINE_LENGTH)}…`;
+  const kept = records.filter((record) => record.id !== options.leavingOut).slice(-RECENT_LINES);
+  const lines = kept.flatMap((record) => {
+    const text = trimmed(record.role === "bot" ? record.text.replace(RENDER_LINE, "") : record.text);
+    const says = text || record.attachments?.length || savedQuestions(record.questions) || record.choices?.length;
+    return says ? [{ record, text }] : [];
+  });
+  // The latest exchange is kept as the user's own lines are: their last line, the reply to it, and the bot's last word.
+  const asked = lines.map(({ record }) => record.role).lastIndexOf("user");
+  const reply = asked < 0 ? -1 : lines.findIndex(({ record }, index) => index > asked && record.role === "bot");
+  const last = lines.map(({ record }) => record.role).lastIndexOf("bot");
+  const written = lines.map(({ record, text: full }, index) => {
+    let text = full;
+    const older = record.role === "bot" && index < lines.length - RECENT_FULL_LINES && index !== reply && index !== last && !openQuestion(record);
+    const limit = older ? RECENT_OLD_REPLY_LENGTH : RECENT_LINE_LENGTH;
+    if (characterCount(text) > limit) text = `${characterPrefix(text, limit)}…`;
     if (record.attachments?.length) text += `${text ? " " : ""}(files: ${record.attachments.map((file) => filePath(file.url)).join(", ")})`;
     const group = savedQuestions(record.questions);
     if (group) {
@@ -125,11 +163,10 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
       const picked = (typeof record.chosen === "number" ? record.choices[record.chosen]?.label : undefined) ?? record.answer;
       text += ` [options: ${record.choices.map((choice) => choice.label).join(" / ")}]${picked != null ? ` → picked: ${picked}` : " (not answered yet)"}`;
     }
-    if (!text) return [];
-    return [`[${shortStamp(record.date, options)}] ${options.head ? headSpeaker(record, options.head) : speaker(record.role)}: ${text}`];
+    return `[${shortStamp(record.date, options)}] ${options.head ? headSpeaker(record, options.head) : speaker(record.role)}: ${text}`;
   });
-  if (!lines.length) return "";
-  const all = lines.join("\n");
+  if (!written.length) return "";
+  const all = written.join("\n");
   const history = options.tail === undefined ? all : [...all].slice(-options.tail).join("");
   return options.archive ? recentChatNote(options.archive, history, options.grep) : historicalChatNote(history);
 }

@@ -48,6 +48,8 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
         : renderFragments(input.rules.claudeLine(DELEGATION_CAPS.claude)) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeLine(DELEGATION_CAPS.claude)))
     : (codex || (agy && agyWorkerRuntimeEnabled()))
       && delegationPolicy(DELEGATION_CAPS[engine], { engine, worktree: null }, input.rules) !== delegationPolicy(DELEGATION_CAPS[engine], { engine, worktree: null }, DEFAULT_ORCHESTRATION_RULES);
+  // Codex and Antigravity have no Artifact tool: their results stay local (L-023).
+  const publishing = codex || agy ? "localOnly" : input.results;
   const flags: PromptFlags = {
     codex,
     agy,
@@ -55,8 +57,9 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     main,
     sub,
     tree,
-    // Codex and Antigravity have no Artifact tool: their results stay local (L-023).
-    publishing: codex || agy ? "localOnly" : input.results,
+    publishing,
+    // The session really has it: Claude, not turned off by the engine layer (the caller says), and results not kept local.
+    artifactTool: claude && input.artifactTool === true && publishing !== "localOnly",
     maintainer,
     desktop: d !== null,
     appWorkers: workers,

@@ -55,6 +55,8 @@ export interface PromptInput {
   /** A child chat (a /discuss room, a plugin tab's bot, a plugin's `bots.create` bot): its project bot's name, for its <bot> facts. */
   parentName?: string | null;
   results?: ResultPublishing;
+  /** The head's session has the Artifact tool (absent: it does not, as with the engine layer, the default). */
+  artifactTool?: boolean;
   language?: AppLanguage;
   /** Set for a bot with two heads (Claude and Codex). */
   heads?: HeadsSettings | null;
@@ -119,6 +121,8 @@ export interface PromptFlags {
   tree: string | null;
   /** Results the engine may publish (Codex and Antigravity have no Artifact tool). */
   publishing: ResultPublishing;
+  /** The head has the Artifact tool, so it may be told to publish with it. */
+  artifactTool: boolean;
   /** The profile is Maintainer. */
   maintainer: boolean;
   /** A desktop layer is present (`desktopPrompts`). */

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { ClaudeHead, headArguments, type HeadConfig } from "../../src/core/agent/head";
-import { APP_WORKERS_OFF_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLayerCarry, engineLayerFor, isHaikuModel, pluginMcpServers, splitCarry } from "../../src/core/agent/engine-layer";
+import { APP_WORKERS_OFF_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLayerCarry, engineLayerFor, isHaikuModel, pluginMcpServers, splitCarry, ARTIFACT_SKILLS, ENGINE_OFF_SKILLS, engineSkillOverrides } from "../../src/core/agent/engine-layer";
 import { CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { appTools } from "../../src/core/app-tools/registry";
 import { COMMON_SKILLS_PLUGIN, claudeSkillFolders, commonSkillsRoot } from "../../src/core/plugins/engine-skills";
@@ -97,8 +97,8 @@ describe("a head's arguments", () => {
     // Botling's own MCP server is the one in --mcp-config, so strict mode still serves the app's tools, and they stay allowed.
     expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { botling: { type: "sdk", name: "botling" } } });
     expect(list(args, "--allowedTools")).toContain("mcp__botling__app_handoff");
-    // No hooks, plugins or skills come from the user's file.
-    expect(args).not.toContain("--settings");
+    // No hooks, plugins or skills come from the user's file: the only settings given are the app's own skill switches.
+    expect(Object.keys(JSON.parse(flag(args, "--settings")!))).toEqual(["skillOverrides"]);
   });
   it("keeps the Artifact tool only when told (a designated haiku worker); the engine tools stay off", () => {
     const args = headArguments({ ...base, ...app, engineLayer: true, keepArtifact: true });
@@ -127,9 +127,9 @@ describe("a head's arguments", () => {
   it("carries the user's wanted settings in --settings: rules joined with the app's, model and effort only when the app names none", () => {
     const user = { autoCompactWindow: 300000, alwaysThinkingEnabled: true, model: "opus[1m]", effortLevel: "high", permissions: { allow: ["Bash(ls:*)"], deny: ["Bash(rm -rf /)"], ask: ["Bash(git push:*)"] } };
     const on = JSON.parse(flag(headArguments({ ...base, ...app, engineLayer: true, userSettings: user, allowRules: ["Bash(npm test)"] }), "--settings")!);
-    expect(on).toEqual({ autoCompactWindow: 300000, alwaysThinkingEnabled: true, model: "opus[1m]", effortLevel: "high", permissions: { allow: ["Bash(ls:*)", "Bash(npm test)"], deny: ["Bash(rm -rf /)"], ask: ["Bash(git push:*)"] } });
+    expect(on).toEqual({ skillOverrides: engineSkillOverrides(base.cwd, false), autoCompactWindow: 300000, alwaysThinkingEnabled: true, model: "opus[1m]", effortLevel: "high", permissions: { allow: ["Bash(ls:*)", "Bash(npm test)"], deny: ["Bash(rm -rf /)"], ask: ["Bash(git push:*)"] } });
     const named = headArguments({ ...base, ...app, engineLayer: true, userSettings: user, model: "sonnet", effort: "low" });
-    expect(JSON.parse(flag(named, "--settings")!)).toEqual({ autoCompactWindow: 300000, alwaysThinkingEnabled: true, permissions: user.permissions });
+    expect(JSON.parse(flag(named, "--settings")!)).toEqual({ skillOverrides: engineSkillOverrides(base.cwd, false), autoCompactWindow: 300000, alwaysThinkingEnabled: true, permissions: user.permissions });
     expect(flag(named, "--model")).toBe("sonnet");
     // The app's auto-mode risk policy is the app's, whatever the user's file says.
     const auto = JSON.parse(flag(headArguments({ ...base, ...app, engineLayer: true, userSettings: { autoMode: { allow: ["x"] } }, autoMode: true }), "--settings")!);
@@ -151,7 +151,7 @@ describe("a head's arguments", () => {
   it("the user's env (tokens, proxy) is never an argument of the process; auth helpers are", () => {
     const args = headArguments({ ...base, ...app, engineLayer: true, userSettings: { env: { ANTHROPIC_AUTH_TOKEN: "sk-secret-token" }, apiKeyHelper: "/bin/key", awsAuthRefresh: "aws sso login" } });
     expect(JSON.stringify(args)).not.toContain("sk-secret-token");
-    expect(JSON.parse(flag(args, "--settings")!)).toEqual({ apiKeyHelper: "/bin/key", awsAuthRefresh: "aws sso login" });
+    expect(JSON.parse(flag(args, "--settings")!)).toEqual({ skillOverrides: engineSkillOverrides(base.cwd, false), apiKeyHelper: "/bin/key", awsAuthRefresh: "aws sso login" });
     expect(splitCarry({ env: { A: "1" }, apiKeyHelper: "/bin/key" })).toEqual({ env: { A: "1" }, settings: { apiKeyHelper: "/bin/key" } });
     expect(splitCarry({ autoCompactWindow: 1 })).toEqual({ env: {}, settings: { autoCompactWindow: 1 } });
   });
@@ -161,6 +161,27 @@ describe("a head's arguments", () => {
     const lean = headArguments({ ...base, ...app, engineLayer: true, lean: true });
     expect(lean).toEqual(headArguments({ ...base, ...app, lean: true }));
     expect(flag(lean, "--setting-sources")).toBe("project");
+  });
+});
+
+describe("the built-in skills hidden with the layer", () => {
+  const skills = (config: Partial<HeadConfig>) => JSON.parse(flag(headArguments({ ...base, ...app, ...config }), "--settings") ?? "{}").skillOverrides as Record<string, string> | undefined;
+  it("turns off only the listed ones, keeps the Artifact ones for a worker that has the tool, and nothing without the layer", () => {
+    expect(skills({ engineLayer: true })).toEqual(Object.fromEntries([...ENGINE_OFF_SKILLS, ...ARTIFACT_SKILLS].map((name) => [name, "off"])));
+    expect(Object.keys(skills({ engineLayer: true, keepArtifact: true })!)).toEqual([...ENGINE_OFF_SKILLS]);
+    expect(skills({})).toBeUndefined();
+  });
+  it("leaves a project's own skill or command of the same name, in the folder or above it", () => {
+    const project = temp();
+    mkdirSync(join(project, ".claude", "skills", "loop"), { recursive: true });
+    mkdirSync(join(project, ".claude", "commands"), { recursive: true });
+    writeFileSync(join(project, ".claude", "commands", "schedule.md"), "mine");
+    const inner = join(project, "inner");
+    mkdirSync(inner);
+    const off = engineSkillOverrides(inner, false);
+    expect(off).not.toHaveProperty("loop");
+    expect(off).not.toHaveProperty("schedule");
+    expect(off["keybindings-help"]).toBe("off");
   });
 });
 

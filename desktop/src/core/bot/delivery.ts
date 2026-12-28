@@ -2,11 +2,10 @@
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
 import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote, tabToolsPendingNote } from "../prompt-arch/notes";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
 import { attachmentKind, imageMediaType, namesPath } from "../attachments";
-import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, seenReactions } from "../briefing";
+import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, readMemory, seenReactions } from "../briefing";
 import type { Bot, Status } from "../bot";
 import { displayName, isEngine, type Engine, type Heads } from "../heads";
 import { grepsArchive } from "../app-tools/registry";
@@ -389,17 +388,14 @@ export class BotDelivery {
     return parts.filter(Boolean).join("\n\n");
   }
 
-  /** The wake line: claude reads memory.md itself; Codex is given it (`withSavedMemory`), with the chat as history. */
+  /** The wake line and memory.md as it is now; an engine that cannot read its chat gets that too (claude's is added by `compose`). */
   wakeLine(turn: Turn, recent: (leavingOut: string | null, tail?: number) => string): string {
-    const wake = this.prompts().wake;
-    if (this.engine === "claude") return wake;
-    const parts = [wake];
-    let memory = "";
-    try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
-    parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
-    // The last 6,000 characters of the lines; the note's own words (where older messages are) are never cut off.
-    const history = recent(turn.userId, 6_000);
-    if (history) parts.push(historicalChatNote(history));
+    const parts = [this.prompts().wake, savedMemoryNote(this.paths.memoryFile, readMemory(this.paths.memoryFile))];
+    if (this.engine !== "claude") {
+      // The last 6,000 characters of the lines; the note's own words (where older messages are) are never cut off.
+      const history = recent(turn.userId, 6_000);
+      if (history) parts.push(historicalChatNote(history));
+    }
     return parts.join("\n\n");
   }
 

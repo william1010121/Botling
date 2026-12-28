@@ -9,7 +9,7 @@ const BACKGROUND_WAKE_HOOK = "botling-background-wake";
 import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } from "./bot-files-grep";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
-import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
+import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS, engineSkillOverrides } from "./engine-layer";
 import { safeExternalMcpForLaunch } from "./external-mcp";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
@@ -175,7 +175,7 @@ export function headArguments(config: HeadConfig): string[] {
   if (config.effort) args.push("--effort", config.effort);
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
   if (!config.harmless) {
-    const carried: Record<string, unknown> = layer ? layerSettings(config) : {};
+    const carried: Record<string, unknown> = layer ? { ...layerSettings(config), skillOverrides: engineSkillOverrides(config.cwd, !!config.keepArtifact) } : {};
     const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
     if (layer && config.allowRules?.length) settings.permissions = layerPermissions(config, config.allowRules);
