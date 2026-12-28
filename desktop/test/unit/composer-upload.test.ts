@@ -44,3 +44,26 @@ it('keeps the original upload recoverable after a late rejection, retrying only 
   expect(queue.items[0]).toMatchObject({ file: original, state: 'failed', error: 'disk full' }); expect(upload).toHaveBeenCalledTimes(1);
   queue.retry(queue.items[0]); await vi.waitFor(() => expect(queue.items).toHaveLength(0)); expect(upload).toHaveBeenCalledTimes(2);
 });
+it('makes a pasted picture over the limit small before uploading it, and never offers to retry one that will not shrink', async () => {
+  const picture = (type: string) => ({ name: 'shot.png', size: MAX_UPLOAD_BYTES + 1, type }) as File;
+  const small = file('shot.jpg');
+  const upload = vi.fn(async () => {});
+  const shrink = vi.fn().mockResolvedValueOnce(small).mockRejectedValueOnce(new Error('unreadable'));
+  const queue = new UploadQueue(upload, () => {}, shrink);
+  queue.add('A', picture('image/png'));
+  await vi.waitFor(() => expect(queue.items).toHaveLength(0));
+  expect(upload).toHaveBeenCalledWith('A', small);
+  queue.add('A', picture('image/png'));
+  await vi.waitFor(() => expect(queue.items[0].state).toBe('failed'));
+  expect(queue.items[0].error).toContain('could not be made smaller');
+  queue.retry(queue.items[0]); expect(queue.items[0].state).toBe('failed');
+  expect(upload).toHaveBeenCalledTimes(1);
+  // A GIF would lose its movement, and a file that is no picture cannot be made small: refused as before.
+  for (const type of ['image/gif', 'application/pdf']) expect(() => queue.add('A', picture(type))).toThrow('up to 30 MB');
+  // Small files are not touched.
+  queue.remove(queue.items[0]);
+  const little = file('little');
+  queue.add('A', little);
+  await vi.waitFor(() => expect(upload).toHaveBeenLastCalledWith('A', little));
+  expect(shrink).toHaveBeenCalledTimes(2);
+});

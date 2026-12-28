@@ -28,7 +28,7 @@ function context() {
   const answers: Record<string, unknown> = {};
   const core = { call: vi.fn(async (cmd: { type: string }) => { calls.push(cmd); return answers[cmd.type]; }), request: vi.fn(async (_cmd?: unknown, _id?: unknown, _via?: unknown) => ({ ok: true, result: { via: true } })) };
   const ctx = {
-    core, note: vi.fn(), openedResults: [] as string[], openedReleases: [] as string[], storageDrags: [] as string[], linkDrags: [] as string[],
+    core, note: vi.fn(), preparePictures: vi.fn(async () => {}), openedResults: [] as string[], openedReleases: [] as string[], storageDrags: [] as string[], linkDrags: [] as string[],
     browserFor: () => null, addPage: vi.fn((html: string, panel?: boolean) => `botling-card://page/${panel ? "panel" : "tile"}-${html.length}`),
     markdownStyles: () => ({ chatCSS: "", katexCSS: "" }), reportTheme: () => "dark", appDark: () => true,
     updater: { check: vi.fn(async () => ({ newer: null })), download: vi.fn(), releasePage: vi.fn((): string | null => null) },
@@ -180,5 +180,23 @@ describe("app: updates and component pages", () => {
     expect(raw.announce).toHaveBeenCalledWith({ newer: null });
     await expect(table.run({ type: "card.page", html: "<p>x</p>", panel: true } as never, sender)).resolves.toEqual({ url: "botling-card://page/panel-8" });
     await expect(table.run({ type: "card.page", html: "<p>x</p>" } as never, sender)).resolves.toEqual({ url: "botling-card://page/tile-8" });
+  });
+});
+
+describe("the + button's picker", () => {
+  it("has the model's copies made before the core hears of the files", async () => {
+    const { dialog } = await import("electron");
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/pictures/big.png"] } as never);
+    const { table, raw, core } = context();
+    const order: string[] = [];
+    let made!: () => void;
+    raw.preparePictures.mockImplementationOnce(((paths: string[]) => { order.push(`prepare ${paths.join()}`); return new Promise<void>((resolve) => { made = resolve; }); }) as never);
+    core.call.mockImplementationOnce(async (cmd: { type: string }) => { order.push(cmd.type); return undefined; });
+    const picked = table.run({ type: "files.pick", botId: BOT } as never, sender);
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    expect(core.call).not.toHaveBeenCalled();
+    made();
+    await picked;
+    expect(order).toEqual(["prepare /pictures/big.png", "files.add"]);
   });
 });

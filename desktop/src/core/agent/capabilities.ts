@@ -82,7 +82,7 @@ export interface EngineCapabilities {
    * (`bot/decisions.ts:41` `withSavedMemory`, `bot/delivery.ts:287`, `:328`, `:340` `wakeLine`).
    */
   readsOwnMemory: boolean;
-  /** An attached image is passed by its file path whatever the extension; the others only when `imageMediaType` knows it (`bot/delivery.ts:188`). */
+  /** An attached image is passed by its file path whatever its type and size (the engine sizes it); the others only when `imageMediaType` knows it and it is within the model's limit (`core/model-picture.ts`). */
   imagePathAnyType: boolean;
   /** The conversation survives a process exit (cancel, sleep, shutdown) and the next start resumes it by its id, not by a briefing (`bot/head-events.ts:579`, `:601`, `:613`). */
   resumesAfterExit: boolean;
@@ -124,7 +124,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
     singleActionApprovals: false, // bot/context.ts:78 is Antigravity's only
     readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
-    imagePathAnyType: false, // bot/delivery.ts:188 is Codex's only
+    imagePathAnyType: false, // core/model-picture.ts
     resumesAfterExit: false, // bot/head-events.ts:601, :613 are Antigravity's only
     routeNeedsEnabledHead: false, // bot/context.ts:82
     routesDecisionAnswers: true, // bot/decisions.ts:136
@@ -157,7 +157,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: false, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
-    imagePathAnyType: true, // bot/delivery.ts:188
+    imagePathAnyType: true, // core/model-picture.ts
     resumesAfterExit: false, // bot/head-events.ts:601, :613
     routeNeedsEnabledHead: false, // bot/context.ts:82
     routesDecisionAnswers: true, // bot/decisions.ts:136
@@ -190,7 +190,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: true, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41
-    imagePathAnyType: false, // bot/delivery.ts:188
+    imagePathAnyType: false, // core/model-picture.ts
     resumesAfterExit: true, // bot/head-events.ts:601, :613 ("agy resumes by its actual conversation ID")
     routeNeedsEnabledHead: true, // bot/context.ts:82
     routesDecisionAnswers: false, // bot/decisions.ts:136

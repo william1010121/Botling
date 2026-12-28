@@ -55,6 +55,8 @@ import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
+import { oldServicePictureWarning, PICTURE_SCHEME, picturePreparer, pictureTools } from "./model-picture";
+import { modelPictureFolder } from "../core/model-picture";
 import { createPostHandler } from "./commands/post";
 import { createStartupMarkHandler } from "./commands/startup-report";
 import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
@@ -129,8 +131,11 @@ function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
   if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
+/** The app's language, for the words main says itself. */
+let appLanguage: "en" | "zh-Hant" = "en";
 function applyShellSettings(settings: ResultOf<"settings.get">) {
   applyMenu(settings.shortcuts);
+  appLanguage = settings.effectiveLanguage;
   reportTheme = settings.reportTheme ?? "dark";
   applyAppTheme(settings.appTheme);
 }
@@ -176,6 +181,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "botling-card", privileges: { standard: true, secure: true } },
   // Fetch: the chat page reads a chart card's data files from its own origin (CHAT_CSP allows that path only).
   { scheme: "botling-chat", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  PICTURE_SCHEME,
 ]);
 
 if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
@@ -449,13 +455,22 @@ const linkDrags: string[] = [];
 /** A dropped file, or a staged large paste (`clipboard`), waits in the input box like a picked one. A folder is refused. */
 async function droppedFile(botId: string, path: string, clipboard?: true): Promise<Attached> {
   try { if (!statSync(path).isFile()) return false; } catch { return false; }
+  await preparePictures([path]);
   const answer = await core.request({ type: "files.add", botId, paths: [path], ...(clipboard ? { clipboard } : {}) });
   return attachAnswer(answer);
 }
 
+/** A large picture's copy for the model is made before the core hears of it (model-picture.ts). */
+const shrinker = pictureTools(join(root, "out/model-picture/page.js"));
+const preparePictures = picturePreparer(modelPictureFolder(core.paths.serverDir), shrinker, note,
+  oldServicePictureWarning(() => core.views, () => appLanguage, (words) => {
+    const owner = BrowserWindow.getFocusedWindow(), box = { type: "warning" as const, buttons: ["OK"], ...words };
+    return owner ? dialog.showMessageBox(owner, box) : dialog.showMessageBox(box);
+  }));
+
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
 const commands = createMainCommandTable({
-  core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation,
+  core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation, preparePictures,
   browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark, reportPageScript: reportPageScript(builtinPluginsDir),
 });
 ipcMain.on("botling:startup-mark", createStartupMarkHandler({ appContents, note, mark: (name) => startup.mark(name) }));

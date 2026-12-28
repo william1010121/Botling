@@ -4,6 +4,8 @@ import { z } from "zod";
 import { FILE_DATA_LIMIT } from "./editor-card";
 
 export const MAX_CLIPBOARD_IMAGE_BYTES = FILE_DATA_LIMIT / 4 * 3;
+/** A picture over this is not read to be made smaller, pasted or on disk. */
+export const PICTURE_SOURCE_BYTES = 200_000_000;
 
 /** Shown when the running background service predates staged files. */
 export const OLD_SERVICE_MESSAGE = "Botling's background service is still an older version and cannot take this file directly. "

@@ -72,6 +72,8 @@ await Promise.all([
   build({ ...node, entryPoints: [join(here, "../relay/src/main.ts")], outfile: join(out, "relay/main.cjs") }),
   buildWebRemote({ outdir: join(out, "web-remote") }),
   buildRenderer({ root: here }),
+  // The hidden page main makes a large picture's copy for the model in (src/main/model-picture.ts).
+  build({ bundle: true, platform: "browser", format: "iife", target: "chrome130", legalComments: "eof", entryPoints: [join(here, "src/renderer/model-picture.ts")], outfile: join(out, "model-picture/page.js") }),
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
   buildChatVisual(here, join(out, "chat-visual")),

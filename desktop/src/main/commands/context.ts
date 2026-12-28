@@ -12,6 +12,8 @@ export interface MainCommandContext {
   readonly core: Pick<CoreClient, "call" | "request">;
   /** The audit trail of what the security checks refused or noticed. */
   note(entry: string): void;
+  /** Makes the model's copies of the large pictures among files about to be attached. */
+  preparePictures(paths: readonly string[]): Promise<void>;
   /** Tests read these through globals main.ts sets (`__botlingOpenedResults` and the others). */
   readonly openedResults: string[];
   readonly openedReleases: string[];

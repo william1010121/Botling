@@ -91,3 +91,33 @@ it('taking back a queued message withdraws its offer',async()=>{
  head.deliver();await settle();
  expect(head.offered).toHaveLength(0);
 });
+
+// A picture the bot cannot view (here a type no model reads) on these paths too.
+const unseen=()=>{const path=join(tempDir('unseen'),'photo.heic');writeFileSync(path,'heic');return path;};
+const notices=(b:Bot)=>b.snapshot().messages.filter((m:any)=>m.role==='notice'&&m.text.includes('could not view')&&m.text.includes('photo.heic'));
+
+it('a line steered into Claude’s turn names the picture it cannot view',async()=>{
+ const {b,head}=await working('claude');
+ b.send('look',{files:[unseen()]});
+ await until(()=>head.sent.length>1);await settle();
+ expect(notices(b)).toHaveLength(1);
+});
+
+it('a line with a picture Antigravity cannot view is not slipped into the turn under way',async()=>{
+ const {b,head}=await working('agy');
+ b.send('look',{files:[unseen()]});await settle();
+ expect(head.offered).toHaveLength(0);
+ expect(line(b,'look').queued).toBe(true);
+});
+
+it('the picture is named once for a line, sent again after a failed resume or to the other head',async()=>{
+ const b=make('claude');
+ b.send('look',{files:[unseen()]});await until(()=>fixture.heads[0]?.sent.length);await settle();
+ const first=fixture.heads[0];
+ first.running=false;first.handlers.onExit({code:1,signal:null,stderr:'No conversation found',expected:false,silent:true});
+ await until(()=>fixture.heads[1]?.sent.length);await settle();
+ expect(notices(b)).toHaveLength(1);
+ const other=(b as any).makePartner('codex') as Bot;
+ (other as any).delivery.sayMissed({userId:line(b,'look').id},['photo.heic']);
+ expect(notices(b)).toHaveLength(1);
+});

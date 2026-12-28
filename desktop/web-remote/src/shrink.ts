@@ -52,7 +52,8 @@ function seeThrough(canvas: HTMLCanvasElement): boolean {
 const encode = (canvas: HTMLCanvasElement, mime: string): Promise<Blob> =>
   new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new PictureError("unreadable")), mime, 0.85));
 
-export async function prepare(file: Blob): Promise<Prepared> {
+/** The picture made small (see the top), with the decoded original for what else is drawn from it. */
+async function shrunk(file: Blob) {
   const source = await decode(file);
   const scale = Math.min(1, MAX_SIDE / Math.max(source.width, source.height));
   let width = source.width * scale, height = source.height * scale;
@@ -68,11 +69,25 @@ export async function prepare(file: Blob): Promise<Prepared> {
     blob = await encode(canvas, mime);
   }
   if (blob.size > LIMIT_BYTES) throw new PictureError("too_large");
+  return { source, mime, blob };
+}
+
+const release = (source: Source) => { if ("close" in source && typeof source.close === "function") source.close(); };
+
+/** For the desktop (src/main/model-picture.ts, the composer's large paste): the small picture alone; its `type` is JPEG or PNG. */
+export async function shrink(file: Blob): Promise<Blob> {
+  const { source, blob } = await shrunk(file);
+  release(source);
+  return blob;
+}
+
+export async function prepare(file: Blob): Promise<Prepared> {
+  const { source, mime, blob } = await shrunk(file);
   const side = Math.min(source.width, source.height);
   const thumbSide = Math.min(THUMB_SIDE, side);
   const thumb = draw(source, thumbSide, thumbSide, { x: (source.width - side) / 2, y: (source.height - side) / 2, side })
     .toDataURL(mime, 0.7);
-  if ("close" in source && typeof source.close === "function") source.close();
+  release(source);
   const data = await blob.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", data);
   return { mime, data, thumb, sha256: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") };

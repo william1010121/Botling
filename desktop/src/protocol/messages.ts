@@ -114,6 +114,11 @@ export const WELCOME_CHAT_SEARCH = "chatSearch";
  * stores or sends one for it (main-v3/adapter-types.ts `oldServerRefusal`).
  */
 export const WELCOME_CLIPBOARD_FILES = "clipboardFiles";
+/**
+ * The key in `welcome.views` with which a server says it hands the model the window's smaller copy of a picture too large
+ * for it (value: 1; core/model-picture.ts). A window tells the user when a picture needs one and the server lacks it.
+ */
+export const WELCOME_MODEL_PICTURES = "modelPictures";
 
 export const Welcome = msg("welcome", {
   serverId: ServerId,
