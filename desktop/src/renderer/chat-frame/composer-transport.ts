@@ -1,6 +1,7 @@
 import { setComposerHost, DeliveryUncertain } from '../../../../Web/src/composer-host';
 import { fromShell, toShell, onTransportDisconnect, nativeChat } from './transport';
 import { UploadQueue } from './upload-queue';
+import { shrink } from '../../../web-remote/src/shrink';
 import { stagedName } from '../../contract/clipboard-image';
 import { FRAME_LIMIT } from '../../protocol/frame';
 import { ComposerRequests, ACCEPTANCE_TIMEOUT_MS } from './composer-requests';
@@ -93,7 +94,11 @@ const uploads = new UploadQueue(async (botID, file) => {
     if (error instanceof DeliveryUncertain) uncertainID = error.requestID;
     throw error;
   }
-}, render);
+}, render, async file => {
+  const small = await shrink(file);
+  const stem = (file.name || 'Pasted image').replace(/\.[^.]*$/, '');
+  return new File([small], `${stem}.${small.type === 'image/png' ? 'png' : 'jpg'}`, { type: small.type });
+});
 function render(): void {
   const composer = document.querySelector('.composer');
   if (!composer) return;
@@ -105,7 +110,7 @@ function render(): void {
     // Sending the same bytes again cannot make them fit: say what to do instead.
     const error = item.tooLarge ? `Too large to attach this way (limit about ${Math.floor(INLINE_ATTACHMENT_BYTES / 10_000) * 10} KB). Use the + button to add it.` : item.error;
     row.textContent = `${item.file.name}: ${item.state === 'failed' || item.state === 'uncertain' ? error : item.state === 'queued' ? 'Queued…' : 'Adding…'}`;
-    if (item.state === 'failed' && !item.tooLarge) {
+    if (item.state === 'failed' && !item.tooLarge && !item.final) {
       const retry = document.createElement('button'); retry.textContent = 'Retry'; retry.onclick = () => uploads.retry(item); row.append(retry);
     }
     if (item.state !== 'uploading' && item.state !== 'uncertain') {

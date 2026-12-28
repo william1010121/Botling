@@ -79,6 +79,8 @@ export interface BotOptions {
   agyConfig?: ((profile: BotProfile, config: AgyConfig) => AgyConfig) | null;
   /** Trusted bundled skills location, used to rebuild a chart reader on Core recovery. */
   bundledSkillsRoot?: string;
+  /** Where the window keeps the model's copies of large pictures (model-picture.ts); absent: none. */
+  modelPictures?: string;
   htmlPreviewTheme?: () => "light" | "dark" | "system";
   /** The app's language now, for the notices it writes in the chat. */
   language?: () => string;

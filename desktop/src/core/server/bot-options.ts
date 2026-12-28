@@ -2,6 +2,7 @@
 // options and the plugins, every callback reading the core when asked. What it borrows from `Core` is the narrow `BotOptionsHost` below,
 // used as `this.host.x`; the child-chat rows it also needs come from `CoreBots` (`BotOptionsLists`). The method is the one `CoreBots`
 // had, byte for byte.
+import { modelPictureFolder } from "../model-picture";
 import { machinePromptFor, machinePromptStamp } from "../machine-prompts";
 import { join } from "node:path";
 import type { ResultOf } from "../../contract/results";
@@ -108,6 +109,7 @@ export class CoreBotOptions {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       bundledSkillsRoot: options.skills?.bundledRoot,
+      modelPictures: modelPictureFolder(options.dataDir),
       htmlPreviewTheme: () => settingsView(settingsNow()).appTheme,
       language: () => this.host.language(),
       engineModels: options.engineModels,

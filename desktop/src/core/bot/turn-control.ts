@@ -65,7 +65,7 @@ export class TurnControl {
   private deliver(turn: Turn, given?: AgentHead) { return this.host.deliver(turn, given); }
   private delivered(turn: Turn) { this.host.delivered(turn); }
   private redrawQueued(turn: Turn) { this.host.redrawQueued(turn); }
-  private turnImages(turn: Turn): string[] { return this.host.delivery.turnImages(turn); }
+  private turnPictures(turn: Turn) { return this.host.delivery.turnPictures(turn); }
   private compose(turn: Turn, brief: boolean): string { return this.host.compose(turn, brief); }
   private finishTurn(turn: Turn, status: Status, error?: string) { this.host.finishTurn(turn, status, error); }
   private handOver(): Promise<void> { return this.host.handOver(); }
@@ -393,7 +393,8 @@ export class TurnControl {
     const offered = new Set(this.inserting.values());
     if (this.queue.some((turn) => !offered.has(turn))) return false;
     if (current.origin !== "user" && this.approvals.size) return false;
-    if (this.turnImages(next).length) return false;
+    const pictures = this.turnPictures(next);
+    if (pictures.images.length || pictures.missed.length) return false;
     const id = (next.userId ?? next.messageId).toLowerCase();
     if (!head.offerInsert(id, next.words)) return false;
     this.insertOffered(id, next);
@@ -440,7 +441,9 @@ export class TurnControl {
       next.head = head;
       next.sent = true;
       this.steerStarted(id.toLowerCase(), next);
-      head.send(this.compose(next, false), id, this.turnImages(next), { now: true });
+      const { images, missed } = this.turnPictures(next);
+      head.send(this.compose(next, false), id, images, { now: true });
+      this.host.delivery.sayMissed(missed);
       current.steeredNow = true;
     }
     this.joinTurn(current, next);

@@ -3,8 +3,11 @@
 // Follows the M7-S41 bridge convention.
 import { ruleAsNote, historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote, tabToolsPendingNote } from "../prompt-arch/notes";
 import { fileURLToPath } from "node:url";
+import { basename } from "node:path";
 import type { Event } from "../../contract";
-import { attachmentKind, imageMediaType, namesPath } from "../attachments";
+import { attachmentKind, namesPath } from "../attachments";
+import { modelPicture } from "../model-picture";
+import { ENGINE_CAPABILITIES } from "../agent/capabilities";
 import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, readMemory, seenReactions } from "../briefing";
 import type { Bot, Status } from "../bot";
 import { displayName, isEngine, type Engine, type Heads } from "../heads";
@@ -208,12 +211,13 @@ export class BotDelivery {
       if (tabToolsWait) words = `${tabToolsPendingNote((this.options.tabTools?.() ?? []).map((tool) => tool.name).join(", ") || "none")}\n\n${words}`;
       const history = !brief && !restarted ? this.sharedHistory(turn) : null;
       turn.catchUp = history?.ids;
-      const images = this.turnImages(turn);
+      const { images, missed } = this.turnPictures(turn);
       const chart = turn.chart === "index" ? undefined : turn.chart;
       const receipt = turn.tabRequestId ? ticketDelivery(this.owner.profile.storeDir, turn.tabRequestId) : null;
       receipt?.beforeSend();
       try {
         head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
+        this.sayMissed(missed);
       } catch (error) {
         try { receipt?.sendRejected(); }
         catch { this.log("Could not save the ticket's rejected delivery."); }
@@ -232,17 +236,30 @@ export class BotDelivery {
    * line, the chat's last lines and the reactions intro before the words; later messages have
    * their reactions update after them.
    */
-  /** The pictures your line has, for the head to look at (claude: types it reads; Codex: any picture). */
-  turnImages(turn: Turn): string[] {
-    if (!turn.userId) return [];
+  /** The pictures your line has, as the head is handed them (`modelPicture`), and the names of those the model cannot view. */
+  turnPictures(turn: Turn): { images: string[]; missed: string[] } {
+    const out = { images: [] as string[], missed: [] as string[] };
+    if (!turn.userId) return out;
     const record = this.owner.records.find((candidate) => candidate.id === turn.userId);
-    return (record?.attachments ?? []).flatMap((file) => {
-      if (file.kind !== "image" || typeof file.url !== "string" || !file.url.startsWith("file:")) return [];
-      try {
-        const path = fileURLToPath(file.url);
-        return this.engine === "codex" || imageMediaType(path) ? [path] : [];
-      } catch { return []; }
-    });
+    const anyType = ENGINE_CAPABILITIES[this.engine].imagePathAnyType;
+    for (const file of record?.attachments ?? []) {
+      if (file.kind !== "image" || typeof file.url !== "string" || !file.url.startsWith("file:")) continue;
+      let path: string;
+      try { path = fileURLToPath(file.url); } catch { continue; }
+      const shown = modelPicture(path, this.options.modelPictures, anyType);
+      if (shown) out.images.push(shown);
+      else out.missed.push(basename(path).replace(/\p{Cc}/gu, " ").slice(0, 80));
+    }
+    return out;
+  }
+
+  /** Says in the chat which pictures the bot could not view: one is never left out in silence. */
+  sayMissed(missed: string[]) {
+    if (!missed.length) return;
+    const names = missed.join(", ");
+    this.owner.appNotice(this.options.language?.() === "zh-Hant"
+      ? `bot 看不到這些圖片：${names}（檔案太大，或是它讀不了的格式）。它只拿到檔案路徑。`
+      : `The bot could not view ${names}: too large, or a picture type it cannot read. It only got the file's path.`);
   }
 
   /**

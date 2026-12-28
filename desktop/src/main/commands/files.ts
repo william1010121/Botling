@@ -33,6 +33,7 @@ export function fileCommands(ctx: MainCommandContext, links: Pick<LinkOps, "open
       paths = answer.filePaths;
     }
     if (!paths.length) return { files: [] };
+    await ctx.preparePictures(paths.slice(0, 50));
     return core.call({ type: "files.add", botId, paths: paths.slice(0, 50) });
   }
 
