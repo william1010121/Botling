@@ -31,7 +31,8 @@ export async function prepareModelPictures(paths: readonly string[], folder: str
       if (modelPictureCopy(data, folder)) continue;
       writeModelPicture(folder, data, await tools.shrink(data, type ?? (extname(path).toLowerCase() === ".bmp" ? "image/bmp" : "")));
     } catch (error) {
-      note(`could not make a smaller copy of a picture: ${errorText(error)}`);
+      // A file system error names the file: one line, whatever that name holds.
+      note(`could not make a smaller copy of a picture: ${errorText(error).replace(/\p{Cc}/gu, " ")}`);
     }
   }
 }
