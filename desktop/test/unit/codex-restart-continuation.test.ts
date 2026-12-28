@@ -264,12 +264,6 @@ it.each(["interrupted worker", "held report"])("continues in a new thread when t
   if (kind === "held report") expect(f.calls().filter(call => call.text.includes("App worker task IDs interrupted by the restart"))).toEqual([]);
 });
 
-/** Its run was over before the restart: nothing of it is interrupted. */
-const over = (record: any) => {
-  record.status = "done"; delete record.interruptedBy; delete record.recovery;
-  record.report = { state: "acknowledged", text: "seen", status: "done", attempts: 1 };
-};
-
 it.each(["codex", "claude"])("shows an idle Codex head the report a finished %s worker still owes, once and without a message", async (engine) => {
   const f = fixture();
   const { a, worker } = await withClaudeWorker(f);
@@ -278,7 +272,11 @@ it.each(["codex", "claude"])("shows an idle Codex head the report a finished %s 
   const codex = await until(() => ledgerRecords(f.dir).find(r => r.engine === "codex" && r.report.state === "acknowledged"), { what: "finished Codex worker" });
   await prepare(a);
   expect(f.entry()).toMatchObject({ continue: false });
-  editLedger(f.dir, worker.id, over);
+  // Its run was over before the restart: nothing of it is interrupted.
+  editLedger(f.dir, worker.id, record => {
+    record.status = "done"; delete record.interruptedBy; delete record.recovery;
+    record.report = { state: "acknowledged", text: "seen", status: "done", attempts: 1 };
+  });
   const owing = engine === "codex" ? codex.id : worker.id;
   editLedger(f.dir, owing, owes("HELD-REPORT evidence"));
   const original = f.calls().find(call => call.kind === "coordinator-start")!.thread;
