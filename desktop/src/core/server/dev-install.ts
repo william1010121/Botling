@@ -21,7 +21,10 @@ export function atWork(bots: Iterable<Bot>, engine?: Bot["engine"]): { workers: 
   let turns = 0;
   for (const bot of bots) {
     // `running` leaves out a worker parked in app_wait (its turn ended; a restart does not interrupt it).
-    workers += bot.members.reduce((n, member) => n + member.subagents.running.filter((worker) => !engine || ((worker as { runtime?: SubagentRuntime }).runtime?.engine ?? member.engine) === engine).length, 0);
+    workers += bot.members.reduce((n, member) => n + member.subagents.running.filter((worker) => {
+      const own = (worker as { runtime?: SubagentRuntime }).runtime?.engine;
+      return !engine || (own ?? member.engine) === engine;
+    }).length, 0);
     if (bot.members.some((member) => member.working && (!engine || member.engine === engine))) turns += 1;
   }
   return { workers, turns };

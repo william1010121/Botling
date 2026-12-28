@@ -93,7 +93,10 @@ export const runCommand: Run = (path, args, timeout, extra) => new Promise(resol
   child.stdin?.end();
 });
 export class Doctor {
-  constructor(private options: { locate?: (tool: Tool) => string | null; run?: Run; latest?: (source: LatestSource) => Promise<string | null>; home?: string; agy?: () => ReturnType<typeof agyRuntimeStatus> } = {}) {}
+  constructor(private options: {
+    locate?: (tool: Tool) => string | null; run?: Run; latest?: (source: LatestSource) => Promise<string | null>; home?: string;
+    agy?: () => ReturnType<typeof agyRuntimeStatus>;
+  } = {}) {}
   async check(includeLatest: boolean): Promise<DoctorCheck[]> {
     const run = this.options.run ?? runCommand;
     const latestOf = async (source: LatestSource | null) => includeLatest && source

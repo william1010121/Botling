@@ -110,7 +110,10 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
 
   // Codex's own installer keeps releases that are in use.
   const standalone = /^(.*)\/packages\/standalone\//i.exec(slash)?.[1];
-  if (standalone !== undefined) return runs({ file: path, args: ["update"], env: { CODEX_HOME: standalone || "/" } }, { copy: own, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
+  if (standalone !== undefined) {
+    const run = { file: path, args: ["update"], env: { CODEX_HOME: standalone || "/" } };
+    return runs(run, { copy: own, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
+  }
   if (prefix) {
     const beside = join(prefix, "bin/npm");
     const npm = isExecutable(beside) ? beside : (options.npm ?? (() => locateExecutable("npm")))();

@@ -125,7 +125,8 @@ function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDe
         </div>
       </div>}
       {ended?.state === "done" && <p className="settings-hint" role="status">
-        {word(ended.to !== ended.from ? "shell.providerUpdate.done" : available ? "shell.providerUpdate.channel" : "shell.providerUpdate.current", { from: ended.from ?? "", version: ended.to ?? "" })}</p>}
+        {word(ended.to !== ended.from ? "shell.providerUpdate.done" : available ? "shell.providerUpdate.channel" : "shell.providerUpdate.current",
+          { from: ended.from ?? "", version: ended.to ?? "" })}</p>}
       {ended?.state === "failed" && <p className="settings-hint" role="alert" style={{ color: "var(--error)", overflowWrap: "anywhere", userSelect: "text" }}>
         {word("shell.providerUpdate.failed", { why: (ended.reason === "exit" && ended.detail) || word(`shell.providerUpdate.${ended.reason ?? "exit"}`) })}
       </p>}
