@@ -190,8 +190,10 @@ export class BotHead {
   /** What its process has cost so far (claude's `total_cost_usd`, a running total; 1.x's `sessionCost`). */
   sessionCost = { last: 0 };
   idleTimer: NodeJS.Timeout | null = null;
-  /** While tidying, a Codex worker's report turn on the memory update (`internalReply` kept open in 1.x). */
-  tidyFollowUp: ((text: string) => void) | null = null;
+  /** While tidying, what `maintenance` waits for: a report turn's reply, or no words when it should look again (`tidyLooksAgain`). */
+  tidyFollowUp: ((text?: string) => void) | null = null;
+  /** No worker is owed any more, or a message waits: the tidy looks at what is left. A turn under way ends the wait with its reply. */
+  tidyLooksAgain() { if (!this.turn) this.tidyFollowUp?.(); }
   /** The next start opens a fresh session even if the current session still looks resumable. */
   freshSessionPending = false;
   /** ensureHead began a new session for the message being sent (its briefing says it all; no restart note). */
@@ -434,7 +436,7 @@ export class BotHead {
       const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
         cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
-        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst) && !this.draining && !this.shuttingDown, graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), });
+        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => this.canStartReport, graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       const restarted = this.restartWorkersSince;
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
@@ -612,6 +614,15 @@ export class BotHead {
     if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
   }
 
+  /**
+   * Whether a report turn the head keeps itself may go out now. The tidy waits for the report on its own memory update, whatever
+   * waits in line and while quitting too (`maintenance`).
+   */
+  private get canStartReport(): boolean {
+    if (this.turn || this.draining) return false;
+    return this.tidying || (!this.shuttingDown && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst));
+  }
+
   /** `Bot.sleep(tidy: true)`: memory.md is tidied, then the head ends. Nothing under way is cut off. */
   async sleep({ tidyMs = this.options.tidyTimeoutMs ?? 5 * 60_000 } = {}): Promise<void> {
     const head = this.head;
@@ -625,8 +636,16 @@ export class BotHead {
     this.updated();
     this.log("idle: tidying its notes, then going to sleep");
     if (tidyMs > 0 && !this.profile.ephemeral) {
-      const reply = await this.maintenance(this.prompts().tidy, tidyMs, head);
+      const reply = await this.maintenance(this.prompts().tidy, tidyMs, head, undefined, () => !this.queue.some((turn) => turn.open));
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
+    }
+    // Its worker is still at work (the time is over, or you wrote meanwhile): it stays awake for it, as before any sleep.
+    if (this.head === head && head.running && this.managedPending && !this.turn && !this.shuttingDown) {
+      this.log("a worker is still at work: sleeping later");
+      this.tidyEnd();
+      this.updated();
+      this.next();
+      return;
     }
     if (this.head === head && head.running) {
       // An idle sleep, not a quit (shutdown sleeps too): the exit it causes ends the session on every engine, as Claude's always did.
@@ -648,20 +667,23 @@ export class BotHead {
 
   /**
    * An app turn nobody sees that updates memory.md (the tidy, a handoff): its reply, or null when it did
-   * not end in time. Codex hands the update to a worker and ends its turn: it is done when the worker's
-   * report turn answers (1.x keeps its `internalReply` open while work is pending).
+   * not end in time. A head that hosts its workers hands the update to one and ends its turn: it is done when the
+   * worker's report turn answers (1.x keeps its `internalReply` open while work is pending), or when no worker is
+   * owed any more. `waits`: whether it still waits for workers, asked each time something changed.
    */
-  async maintenance(text: string, timeoutMs: number, head: AgentHead, briefed?: string[]): Promise<string | null> {
+  async maintenance(text: string, timeoutMs: number, head: AgentHead, briefed?: string[], waits: () => boolean = () => true): Promise<string | null> {
     const deadline = Date.now() + timeoutMs;
     const wasTidying = this.tidying;
     this.tidyStart();
     try {
       let reply = await this.internal(text, timeoutMs, briefed);
-      while (capabilitiesOf(this.engine).reportTurnFollowsTidy && reply !== null && this.head === head && head.running && (this.managedPending || this.turn) && Date.now() < deadline) {
-        reply = await new Promise<string | null>((resolve) => {
+      const owed = () => this.head === head && head.running && (!!this.turn || (this.managedPending && waits()));
+      while (capabilitiesOf(this.engine).workersRunIn === "head" && reply !== null && owed() && Date.now() < deadline) {
+        const said = await new Promise<string | null | undefined>((resolve) => {
           const timer = Number.isFinite(deadline) ? setTimeout(() => { this.tidyFollowUp = null; resolve(null); }, Math.max(0, deadline - Date.now())) : undefined;
           this.tidyFollowUp = (text) => { clearTimeout(timer); this.tidyFollowUp = null; resolve(text); };
         });
+        if (said !== undefined) reply = said;
       }
       return reply;
     } finally {

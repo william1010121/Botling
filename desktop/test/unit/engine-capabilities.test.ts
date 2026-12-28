@@ -69,6 +69,7 @@ describe("ENGINE_CAPABILITIES", () => {
 // out as the old predicate, so a changed value fails here before it changes which engine gets which behavior.
 describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in core/bot", () => {
   const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
+    // head.ts maintenance too (it waits for the worker the tidy started), where only Codex did until 2026-12-29 (agy-sleep-wait.test.ts).
     "workersRunIn (workers.ts, restart.ts, head.ts, turn-control.ts)": { member: (e) => ENGINE_CAPABILITIES[e].workersRunIn === "head", was: (e) => e === "codex" || e === "agy" },
     "nativeSubagents (restart.ts nativeChildren, turn-control.ts reportFinished, workers.ts label)": { member: (e) => ENGINE_CAPABILITIES[e].nativeSubagents, was: (e) => e === "claude" },
     "launchPromptFixed (head.ts, restart.ts freshSessionAsked)": { member: (e) => ENGINE_CAPABILITIES[e].launchPromptFixed, was: (e) => e === "claude" },
@@ -77,7 +78,6 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
     "launchCarriesUserRules (workers.ts claudeOptions)": { member: (e) => ENGINE_CAPABILITIES[e].launchCarriesUserRules, was: (e) => e === "claude" },
     // Antigravity's workers go on after a restart too, since 2026-12-29 (agy-restart-workers.test.ts).
     "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: () => true },
-    "reportTurnFollowsTidy (head.ts maintenance)": { member: (e) => ENGINE_CAPABILITIES[e].reportTurnFollowsTidy, was: (e) => e === "codex" },
     "keepsConversationRecord (head.ts newSession, settings.ts)": { member: (e) => ENGINE_CAPABILITIES[e].keepsConversationRecord, was: (e) => e === "agy" },
     "pluginWorkers (workers.ts pluginWorkerPort)": { member: (e) => ENGINE_CAPABILITIES[e].pluginWorkers, was: (e) => e === "claude" || e === "codex" },
     "confirmsRestartTurn (restart.ts retry of a continue; HEAD_CAPABILITIES)": { member: (e) => HEAD_CAPABILITIES[e].confirmsRestartTurn, was: (e) => e === "codex" },
@@ -122,7 +122,7 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
     const known = new Set([
       "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "asksForPlugins",
       "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
-      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
+      "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
     ]);
     for (const engine of ENGINES) expect(Object.keys(ENGINE_CAPABILITIES[engine]).filter((key) => !known.has(key)), engine).toEqual([]);

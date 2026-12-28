@@ -43,6 +43,7 @@ export interface EngineCapabilities {
    * Where the app-managed workers of a coordinator on this engine run: `"own-process"` (Claude: one `claude` process per
    * worker, `ClaudeWorkers`, started by the bot) or `"head"` (the Codex thread / Antigravity ACP head hosts them, and the
    * bot reads them through `head.workerHost`). Read from `bot/workers.ts` `workerHost` getter (claude → claudeWorkerHost, else the head).
+   * `"head"` also means a tidy or a handoff waits for the worker it started and its report turn (`bot/head.ts` `maintenance`).
    */
   workersRunIn: "own-process" | "head";
   /** `pluginWorkerPort` can start a plugin's worker for this bot (`bot/workers.ts:297`: Claude and Codex, not Antigravity). */
@@ -68,8 +69,6 @@ export interface EngineCapabilities {
   launchCarriesUserRules: boolean;
   /** After a restart the workers that were at work go on, or are told to the coordinator (`bot/restart.ts` `restartEntries`; false: managed work pending blocks the restart). */
   restartReconcilesWorkers: boolean;
-  /** A tidy turn stays open while the head still owes a worker report turn (`bot/head.ts:396-404`, Codex's report turns follow on the same thread). */
-  reportTurnFollowsTidy: boolean;
   /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
   keepsConversationRecord: boolean;
   /** The bot's special skills are linked into its launch (`server/send.ts:205` `specialSkillsReady`, `prompt-arch/fragments/v2.ts:442` `v2.bot-skills`); only Claude takes them. */
@@ -119,7 +118,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     idleSessionEnds: true, // bot/head.ts cacheCold
     launchCarriesUserRules: true, // bot/workers.ts:324
     restartReconcilesWorkers: true,
-    reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
     specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
     singleActionApprovals: false, // bot/context.ts:78 is Antigravity's only
@@ -152,7 +150,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
     restartReconcilesWorkers: true,
-    reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: false, // bot/context.ts:78
@@ -185,7 +182,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
     restartReconcilesWorkers: true, // each in its own conversation (session/load): worker-core `resumeInterrupted`
-    reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
     specialSkills: false, // server/send.ts:205
     singleActionApprovals: true, // bot/context.ts:78
