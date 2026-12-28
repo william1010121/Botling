@@ -27,10 +27,13 @@ First open on macOS (Open Anyway, quarantine): [First open / 首次開啟](../do
 
 Releases are found, downloaded and installed by **electron-updater** against GitHub Releases. The channel is `v<major>`
 of the app version (`desktop/release-channel.cjs`): 3.x follows `v3`, 4.x follows `v4`; the feed is `<channel>-mac.yml`.
-Updates check at most every 6 hours; Settings → Updates has **Check now**. **Download update** and **Restart to update**
-are separate clicks, and an ordinary quit never installs. Running work is saved and resumed after the restart
-(`core/restart-continuation.ts`). macOS updates need a Developer ID signed and notarized build (the release workflow does
-that); an ad-hoc signed development build cannot update itself. Releases are macOS arm64 only. How to cut a release:
+Updates check at most every 6 hours; Settings → Updates has **Check for updates**, and its one **Update** press downloads and
+restarts. The sidebar's Update button downloads on one press and restarts on the next. Either way a restart that would
+interrupt workers or turns asks first, an ordinary quit never installs, and running work is saved and resumed after the
+restart (`core/restart-continuation.ts`). A Linux `.deb` cannot update itself: its Update button opens the release's page.
+A run from source (`npm start`) looks only when asked and is updated from source. macOS updates need a Developer ID signed
+and notarized build (the release workflow does that); an ad-hoc signed development build cannot update itself. Releases are
+macOS arm64 and Linux (AppImage and `.deb`, x64 and arm64). How to cut a release:
 [`docs/release-v3.md`](../docs/release-v3.md). Update-failure recovery and rollback details are in
 [`docs/history.md`](../docs/history.md) ("Updates (2.1.0)").
 
