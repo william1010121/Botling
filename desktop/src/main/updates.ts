@@ -4,6 +4,7 @@
 // there it says a newer version exists and opens its release page (the sidebar's Update button and Settings).
 // A run from source looks only when asked and is updated from source. Developer builds are a different path
 // (botling.dev and core/self-update.ts).
+import { readFileSync, writeFileSync } from "node:fs";
 import type { ReleaseView, UpdateView } from "../contract";
 import { releaseChannel } from "../../release-channel.cjs";
 
@@ -96,6 +97,31 @@ export interface UpdaterOptions {
   load: () => { checkedAt: number; newer: ReleaseView | null } | null;
   save: (state: { checkedAt: number; newer: ReleaseView | null }) => void;
   now?: () => number;
+}
+
+/** `load` and `save` over `file`. */
+export function keptState(file: string): Pick<UpdaterOptions, "load" | "save"> {
+  return {
+    load: () => {
+      try {
+        const value = JSON.parse(readFileSync(file, "utf8"));
+        return typeof value?.checkedAt === "number" ? { checkedAt: value.checkedAt, newer: value.newer ?? null } : null;
+      } catch { return null; }
+    },
+    save: (state) => { try { writeFileSync(file, JSON.stringify(state)); } catch { /* the next check tries again */ } },
+  };
+}
+
+/**
+ * electron-updater skips an app that is not packaged and has no app-update.yml: a run from source gets both, so that
+ * "Check for updates" really looks (it is asked by hand only, and never downloads).
+ */
+export function feedSourceRun(updater: { forceDevUpdateConfig: boolean; setFeedURL(options: { provider: "github"; owner: string; repo: string; channel?: string }): void },
+  by: UpdateBy, version: string): void {
+  if (by !== "source") return;
+  const [owner, repo] = REPOSITORY.split("/") as [string, string];
+  updater.forceDevUpdateConfig = true;
+  updater.setFeedURL({ provider: "github", owner, repo, channel: updateChannel(version) });
 }
 
 /** The release page for a version (always one of this repository's own). A release's tag ends in its update channel

@@ -26,9 +26,9 @@ import { allowInlineVisualNavigation, allowShellChatNavigation, CHAT_CSP, CHAT_F
 import { registerDispatchResources } from "./dispatch-resources";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
-import { CHECK_EVERY_MS, REPOSITORY, updateBy, updateChannel, Updater } from "./updates";
+import { CHECK_EVERY_MS, feedSourceRun, keptState, updateBy, updateChannel, Updater } from "./updates";
 import { restartForRelease } from "./release-restart";
-import { OldServer, serverWork } from "./old-server";
+import { oldServerOf } from "./old-server";
 import { BOTLINGD_VERSION } from "../server/botlingd-setup";
 import { shellReportNavigation } from "./report-preview";
 import { MARKDOWN_CSP, markdownResponse, markdownStyles } from "./markdown-page";
@@ -280,41 +280,21 @@ async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
 }
 
 // A botlingd left running from before an update (old-server.ts): replaced once nothing is at work.
-const oldServer = new OldServer({
-  window: BOTLINGD_VERSION,
-  attached: () => core.attachedBotlingd(),
-  busy: () => installRequestBusy,
-  work: (version) => serverWork((cmd) => core.ask(cmd), version),
-  stop: () => withInstallRequest(async () => { (await core.stopServerForInstall())(); }),
-  note,
-});
+const oldServer = oldServerOf(core, { window: BOTLINGD_VERSION, busy: () => installRequestBusy, install: withInstallRequest, note });
 
 /**
  * Released versions (updates.ts): electron-updater against GitHub Releases, the same on every platform.
  * A development run and a Linux .deb cannot update themselves; they only see that a newer version exists.
  */
 const releaseBy = updateBy({ packaged: app.isPackaged, platform: process.platform, appImage: process.env.APPIMAGE });
-// electron-updater skips an app that is not packaged and has no app-update.yml: a run from source gets both, so that
-// "Check for updates" really looks (it is asked by hand only, and never downloads: updates.ts).
-if (releaseBy === "source") {
-  const [owner, repo] = REPOSITORY.split("/") as [string, string];
-  autoUpdater.forceDevUpdateConfig = true;
-  autoUpdater.setFeedURL({ provider: "github", owner, repo, channel: updateChannel(app.getVersion()) });
-}
-const updatesFile = join(dataDir, "updates.json");
+feedSourceRun(autoUpdater, releaseBy, app.getVersion());
 const updater = new Updater({
   current: app.getVersion(),
   channel: updateChannel(app.getVersion()),
   updater: autoUpdater,
   by: releaseBy,
   enabled: async () => ((await core.call({ type: "settings.get" })) as { updateCheck?: boolean }).updateCheck === true,
-  load: () => {
-    try {
-      const value = JSON.parse(readFileSync(updatesFile, "utf8"));
-      return typeof value?.checkedAt === "number" ? { checkedAt: value.checkedAt, newer: value.newer ?? null } : null;
-    } catch { return null; }
-  },
-  save: (state) => { try { writeFileSync(updatesFile, JSON.stringify(state)); } catch { /* the next check tries again */ } },
+  ...keptState(join(dataDir, "updates.json")),
 });
 /** Downloads the newer release if needed, saves running work, then quits and installs. */
 async function downloadRelease() {

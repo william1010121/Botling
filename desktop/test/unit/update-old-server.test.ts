@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { olderVersion, OldServer, serverWork, type ServerWork } from "../../src/main/old-server";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
-import type { OldServiceView } from "../../src/contract";
+import type { Command, OldServiceView } from "../../src/contract";
 
 const IDLE: ServerWork = { bots: 0, workers: 0, commands: 0 };
 
@@ -178,8 +178,8 @@ describe("the sidebar while an older botlingd waits for its work", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     let oldService: OldServiceView | null = null;
-    const sent: any[] = [];
-    const client = { request: async (cmd: any) => {
+    const sent: Command[] = [];
+    const client = { request: async (cmd: Command) => {
       sent.push(cmd);
       if (cmd.type === "updates.check") return { current: "4.0.1", enabled: true, newer: null, checkedAt: 1, error: null, oldService };
       if (cmd.type === "devInstall.view") return { pending: null, installing: null, workers: 0, turns: 0 };

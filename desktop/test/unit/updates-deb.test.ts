@@ -6,10 +6,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Updater, updateChannel, type UpdaterLike } from "../../src/main/updates";
+import { Updater, updateChannel, type UpdaterLike, type UpdaterOptions } from "../../src/main/updates";
 
 const req = createRequire(import.meta.url);
-const { DebUpdater } = req("electron-updater/out/DebUpdater") as { DebUpdater: any };
+/** The real class, with the seams this test replaces. */
+type RealDeb = UpdaterLike & { logger: unknown; httpExecutor: unknown; _testOnlyOptions: unknown; setFeedURL(options: object): void };
+const { DebUpdater } = req("electron-updater/out/DebUpdater") as { DebUpdater: new (options: null, app: object) => RealDeb };
 
 const atom = (tags: string[]) => `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${tags.map((tag) => `<entry><id>tag:github.com,2008:Repository/1/${tag}</id><link rel="alternate" type="text/html" href="https://github.com/o/r/releases/tag/${tag}"/><title>${tag}</title><content type="html">notes</content></entry>`).join("")}</feed>`;
 const feedFile = (version: string) => ["AppImage", "deb"].reduce((text, kind) => `${text}  - url: Botling-3-${version}-linux-amd64.${kind}\n    sha512: abc\n    size: 1\n`, `version: ${version}\nfiles:\n`) + `path: Botling-3-${version}-linux-amd64.AppImage\nsha512: abc\nreleaseDate: '2027-01-02T00:00:00.000Z'\n`;
@@ -30,8 +32,8 @@ function deb(current: string, tags: string[]) {
   };
   real._testOnlyOptions = { platform: "linux" };
   real.setFeedURL({ provider: "github", owner: "o", repo: "r", channel: updateChannel(current) });
-  let saved: { checkedAt: number; newer: any } | null = null;
-  const updater = new Updater({ current, channel: updateChannel(current), updater: real as UpdaterLike, by: "page", enabled: async () => true, load: () => saved, save: (state) => { saved = state; }, now: () => 1 });
+  let saved: ReturnType<UpdaterOptions["load"]> = null;
+  const updater = new Updater({ current, channel: updateChannel(current), updater: real, by: "page", enabled: async () => true, load: () => saved, save: (state) => { saved = state; }, now: () => 1 });
   return { updater, requested };
 }
 

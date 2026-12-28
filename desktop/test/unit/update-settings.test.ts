@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestFailed } from "../../src/renderer/client";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
 import { Updates } from "../../src/renderer/Updates";
-import type { UpdateView } from "../../src/contract";
+import type { Command, UpdateView } from "../../src/contract";
 import type { DevInstallView } from "../../src/contract/dev-install";
 
 const found = { version: "4.1.0", name: "n", url: "https://example.invalid", publishedAt: null, asset: "Botling-3-4.1.0-mac-arm64.zip" };
@@ -25,7 +25,7 @@ function gate<T>(): Gate<T> {
 /** What main holds, and the calls that wait or fail. */
 let view: UpdateView;
 let dev: DevInstallView;
-let sent: any[];
+let sent: Command[];
 let checking: Gate<void> | null;
 let checkThrows: string | null;
 let staging: Gate<void> | null;
@@ -39,7 +39,7 @@ let askThrows: string | null;
 const refused = (message: string) => new RequestFailed({ code: "bad_request", message });
 let client: never;
 const fake = () => ({
-  request: async (cmd: any) => {
+  request: async (cmd: Command) => {
     sent.push(cmd);
     switch (cmd.type) {
       case "updates.check": {

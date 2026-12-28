@@ -45,7 +45,10 @@ export function Updates({ client, settings, change }: { client: Client; settings
       </>}>
         <span className="settings-actions update-actions">
           <button type="button" disabled={checking || working} onClick={() => { setLinkError(null); void store.check(); }}>{checking ? words.checking : words.check}</button>
-          {entry.kind !== "none" && <button type="button" className="go" disabled={working} title={entry.kind === "page" ? words.page(entry.version) : service ? words.finish(entry.version) : words.to(entry.version)} onClick={press}>{label}</button>}
+          {entry.kind !== "none" && (
+            <button type="button" className="go" disabled={working} onClick={press}
+              title={entry.kind === "page" ? words.page(entry.version) : service ? words.finish(entry.version) : words.to(entry.version)}>{label}</button>
+          )}
           {view?.newer && view.updateBy !== "page" && <button type="button" onClick={openReleasePage}>{words.releasePage}</button>}
         </span>
       </Row>

@@ -6,6 +6,7 @@
 // only when its version is strictly older than the window's. An equal version is left alone whatever it was built from,
 // and so is a newer one, or one whose version cannot be read.
 import type { BotView, Command, OldServiceView } from "../contract";
+import { errorText } from "../core/error-text";
 import { compareVersions, parseVersion } from "./updates";
 
 export type ServerWork = NonNullable<OldServiceView["work"]>;
@@ -63,6 +64,22 @@ export interface OldServerDeps {
   /** Stops botlingd cleanly (SIGTERM, then a wait); throws when it is still running. */
   stop(): Promise<void>;
   note(text: string): void;
+}
+
+/** The window's own `OldServer`: `install` is the one-install-at-a-time gate, `busy` whether it is taken. */
+export function oldServerOf(
+  core: { attachedBotlingd(): string | null; ask(cmd: Command): Promise<unknown>; stopServerForInstall(): Promise<() => void> },
+  main: { window: string; busy(): boolean; install(action: () => Promise<void>): Promise<void>; note(text: string): void },
+): OldServer {
+  return new OldServer({
+    window: main.window,
+    attached: () => core.attachedBotlingd(),
+    busy: () => main.busy(),
+    work: (version) => serverWork((cmd) => core.ask(cmd), version),
+    // Allowed again at once: the window's link then starts the new one.
+    stop: () => main.install(async () => { (await core.stopServerForInstall())(); }),
+    note: (text) => main.note(text),
+  });
 }
 
 export class OldServer {
@@ -128,7 +145,7 @@ export class OldServer {
       this.deps.note(`botlingd ${version} stopped: this window is ${this.deps.window}`);
       this.state = null;
     } catch (error) {
-      const why = String((error as Error)?.message ?? error).slice(0, 500);
+      const why = errorText(error).slice(0, 500);
       this.deps.note(`botlingd ${version} not replaced: ${why}`);
       if (version !== null) this.state = { version, work, auto: false, error: why };
     }
