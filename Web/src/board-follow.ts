@@ -83,7 +83,8 @@ export class BoardFollow {
       this.gesture = null;
       return;
     }
-    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = { at: 0, board: wheelBoard(event), pageTop: page.scrollTop, pageHeight: page.scrollHeight, newestTop: newest.scrollTop, over: null, overTop: 0 };
+    if (!this.gesture || event.timeStamp - this.gesture.at > gestureGap) this.gesture = {
+      at: 0, board: wheelBoard(event), pageTop: page.scrollTop, pageHeight: page.scrollHeight, newestTop: newest.scrollTop, over: null, overTop: 0 };
     const gesture = this.gesture;
     gesture.at = event.timeStamp;
     // Another board under the pointer has moved: Chromium is scrolling it (the next flick started on it inside the pause, and the page had

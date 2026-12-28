@@ -389,7 +389,8 @@ export class SatelliteWorkerAdapter implements WorkerAdapter {
     // is refused with the reason (there, a follow-up's refusal reads as "the worker has ended").
     const words = this.words(att);
     if (words !== att.words && words.length > MAX_WORDS) {
-      this.end(att, { how: "error", finalText: null, detail: "too long", error: `Not sent: headed by that satellite's machine prompt, this is ${words.length - MAX_WORDS} characters over the ${MAX_WORDS} limit. Shorten it and send it again.` });
+      const over = `Not sent: headed by that satellite's machine prompt, this is ${words.length - MAX_WORDS} characters over the ${MAX_WORDS} limit. Shorten it and send it again.`;
+      this.end(att, { how: "error", finalText: null, detail: "too long", error: over });
       return;
     }
     att.phase = "sending";

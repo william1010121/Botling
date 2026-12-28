@@ -277,7 +277,8 @@ export class CorePluginWorld {
             if (!main) { resolve(null); return; }
             // The install plugin's own words without buttons are how it says an install was refused or failed.
             if (!choices) this.devInstall.stopped();
-            const card = main.appNotice(text, choices, choices ? (index) => { if (install) this.devInstall.answered(install, index); resolve(index); } : undefined, source ? { sourceID: source } : {});
+            const picked = choices ? (index: number) => { if (install) this.devInstall.answered(install, index); resolve(index); } : undefined;
+            const card = main.appNotice(text, choices, picked, source ? { sourceID: source } : {});
             if (install && choices) this.devInstall.offer(card, install);
             if (!choices) resolve(null);
           }),

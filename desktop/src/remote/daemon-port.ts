@@ -3,7 +3,8 @@
 // `remote-v1`, never `desktop`, so botlingd never takes it for the window (no `shell.*` asks reach it) and its commands
 // carry their own slot origin. It sends only what the gateway asks: eight reads (`chat.history` for older lines, `chat.snapshot` for the bot list,
 // `waiting.list`, `chat.open`, `chat.htmlRender` for one chart a line names, and for the phone's bot list `settings.get`
-// (pins, the Idle group, face colours) `subagent.view` (a running worker's last step) and `waits.view` (its progress)) as `req`, one mark (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
+// (pins, the Idle group, face colours) `subagent.view` (a running worker's last step) and `waits.view` (its progress)) as `req`, one mark
+// (`chat.read`, a chat's unread count to 0), and four actions (`chat.send`,
 // `chat.choose`, `chat.answer`, `turn.stop`) as slots in
 // its durable outbox, so an action is delivered once even across a dropped socket or an agent restart. For one bot's
 // settings (prefs.ts) it also reads `bot.settings` and `engine.models`, and writes `bot.configure`, `heads.answerWith`

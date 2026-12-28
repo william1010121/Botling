@@ -93,7 +93,8 @@ export function MachinePromptSettings({ client, lang, satellitesOn }: { client: 
     <Group title={label} className="machine-prompt-group"
       note={machine
         ? t(lang, "Given to workers on this satellite. Applies from the next task or follow-up message sent to it.", "給這台衛星機上的工作者。下一次交辦工作或追加訊息起生效。")
-        : t(lang, "Given to every bot and worker on this Mac. New workers get it at once; bots from their next message once idle (Claude bots start a new session).", "給這台 Mac 上的每個 bot 與工作者。新開的工作者立即套用；bot 閒下來後的下一則訊息起套用（Claude bot 會換新 session）。")}>
+        : t(lang, "Given to every bot and worker on this Mac. New workers get it at once; bots from their next message once idle (Claude bots start a new session).",
+          "給這台 Mac 上的每個 bot 與工作者。新開的工作者立即套用；bot 閒下來後的下一則訊息起套用（Claude bot 會換新 session）。")}>
       {machines.length > 1 && <Row label={t(lang, "Machine", "機器")}>
         <select aria-label={t(lang, "Machine", "機器")} value={machine} onChange={(event) => setMachine(event.target.value)}>
           {machines.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{unsaved(entry.id) ? " •" : ""}</option>)}
@@ -109,8 +110,10 @@ export function MachinePromptSettings({ client, lang, satellitesOn }: { client: 
           <span className={`settings-hint${over ? " over" : ""}`}>{length} / {MACHINE_PROMPT_MAX}</span>
           {dirty && <span className="settings-hint machine-prompt-unsaved" role="status">{t(lang, "Unsaved", "未儲存")}</span>}
           <span className="machine-prompt-actions">
-            {dirty && <button type="button" className="satellite-icon-button" title={discardTitle} aria-label={discardTitle} disabled={saving} onClick={discard}><Icon name="uturn" size={13} /></button>}
-            <button type="button" className={`satellite-icon-button${dirty && !over ? " primary" : ""}`} title={saveTitle} aria-label={saveTitle} disabled={!dirty || over || saving} onClick={() => void save()}><Icon name="check" size={13} /></button>
+            {dirty && <button type="button" className="satellite-icon-button" title={discardTitle} aria-label={discardTitle}
+              disabled={saving} onClick={discard}><Icon name="uturn" size={13} /></button>}
+            <button type="button" className={`satellite-icon-button${dirty && !over ? " primary" : ""}`} title={saveTitle} aria-label={saveTitle}
+              disabled={!dirty || over || saving} onClick={() => void save()}><Icon name="check" size={13} /></button>
           </span>
         </div>
         {over && <div className="settings-hint over" role="alert">{t(lang, `Too long: the limit is ${MACHINE_PROMPT_MAX} characters.`, `太長：上限是 ${MACHINE_PROMPT_MAX} 字。`)}</div>}

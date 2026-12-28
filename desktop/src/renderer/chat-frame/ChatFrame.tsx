@@ -50,13 +50,15 @@ const isNumber = guard(z.custom<number>((value) => typeof value === "number"));
 /** The reused chat page, in a frame. */
 // A floating and a parent chat share the same controls. Order Stop after the outstanding Start response.
 
-export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskAbout, onAskDone, bubbleBot = null, look = "original", stripLine = "", passive = false, excerpt }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
+export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, askAbout = null, onAskAbout, onAskDone, bubbleBot = null,
+  look = "original", stripLine = "", passive = false, excerpt }: { client: Client; store: WorkspaceStore; onError: (failure: unknown) => void; onSent: () => void;
   /** A plugin's `ccb.page.openChat`: show that bot's chat (at that line, when given). The app page checks the bot. */
   onOpenChat?: (botId: string, messageId?: string) => void;
   /** An additional chat in the shell uses its own iframe and leaves focus where it is. */
   passive?: boolean;
   /** Something of the shown chat to read in a floating window, with `passive`: a ticket step's replies (only these lines), or a worker's view. */
-  excerpt?: ({ ticket: string; messages: MessageView[] } | { worker: SubagentView }) & { onStep(step: string): void; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
+  excerpt?: ({ ticket: string; messages: MessageView[] } | { worker: SubagentView })
+    & { onStep(step: string): void; onJump(id: string): void; onHeight(height: number): void; onReport(url: string): void };
   /** The bot's newest line, for the report preview's strip (FloatingChat). */
   stripLine?: string;
   /** The bot whose strip the report preview offers (ReportViewer): only while its native chat can show there, i.e. the
@@ -132,13 +134,15 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const reply = replyingRef.current;
     if (reply?.botId === chat.botId) {
       const line = chat.messages.find((message) => message.id === reply.id);
-      if (line) quoted = { id: line.id, who: line.role === "user" ? "Reply to yourself" : `Reply to ${bot.name}`, preview: (((line.role === "user" && readQuotedRow(line.text)?.words) || line.text).split("\n").find(Boolean) ?? "").slice(0, 60) };
+      if (line) quoted = { id: line.id, who: line.role === "user" ? "Reply to yourself" : `Reply to ${bot.name}`,
+        preview: (((line.role === "user" && readQuotedRow(line.text)?.words) || line.text).split("\n").find(Boolean) ?? "").slice(0, 60) };
     }
     // "Ask <owner>" under a worker in the main area: the worker as the input box's reference (the same bar, its × drops it).
     if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName, current.settings?.effectiveLanguage ?? null);
     let { state, extras } = watched ? subagentState(bot, watched) : current.subagent && !only ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
       components: current.components, look: current.settings?.botLook ?? "original",
-      lang: current.settings?.effectiveLanguage ?? current.offline?.lang ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
+      lang: current.settings?.effectiveLanguage ?? current.offline?.lang ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null,
+      chatStyle: chatStyleSetting(current.settings), bots: current.bots,
       // Developer mode with Botling's source among the projects: replies get "not right" (`feedback`).
       feedback: !!current.settings?.developerMode && current.bots.some((candidate) => candidate.id === current.settings?.developerProject && candidate.role === "manager"),
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).

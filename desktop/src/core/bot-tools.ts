@@ -1,5 +1,6 @@
 // The tools every engine's bot answers itself, in the core, for its coordinator and its workers alike: the Note tools (note-tools.ts),
-// app_component_usage, app_archive_search, app_settings and app_restart_bot (heads only). Each engine hands a call here with who made it (`caller`): a worker gets only the read tools of the Note, and is refused a write even if it named one.
+// app_component_usage, app_archive_search, app_settings and app_restart_bot (heads only). Each engine hands a call here with who made it
+// (`caller`): a worker gets only the read tools of the Note, and is refused a write even if it named one.
 import { isHtmlVisualTool, type HtmlVisualTool } from "../contract/html-render";
 import { isTabTool, type TabToolName } from "./app-tools/tab-tools";
 import { isNoteTool, type NoteToolName, type ToolCaller } from "./note-tools";
