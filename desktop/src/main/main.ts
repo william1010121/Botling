@@ -27,6 +27,7 @@ import { registerDispatchResources } from "./dispatch-resources";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, REPOSITORY, updateBy, updateChannel, Updater } from "./updates";
+import { restartForRelease } from "./release-restart";
 import { shellReportNavigation } from "./report-preview";
 import { MARKDOWN_CSP, markdownResponse, markdownStyles } from "./markdown-page";
 import { createBrowserHost, type BrowserHost } from "./browser-host";
@@ -245,7 +246,9 @@ const core = new CoreClient({
       // The user picked Install and restart on the update notice in the main bot's chat (botling.dev and core/self-update.ts):
       // download the newer release unless it is already, then restart on it.
       try {
-        await installRelease();
+        await downloadRelease();
+        if (process.platform === "darwin") restartAfterAnswering();
+        else await restartWithContinuation();
         return { ok: true };
       } catch (error) {
         return { ok: false, error: String((error as Error)?.message ?? error).slice(0, 500) };
@@ -301,17 +304,24 @@ const updater = new Updater({
   save: (state) => { try { writeFileSync(updatesFile, JSON.stringify(state)); } catch { /* the next check tries again */ } },
 });
 /** Downloads the newer release if needed, saves running work, then quits and installs. */
-async function installRelease() {
+async function downloadRelease() {
   const state = await updater.check(true);
   if (!state.newer) throw new Error("There is no newer release.");
   if (updater.ready !== state.newer.version) await updater.download();
   note(`installing release ${state.newer.version} and restarting`);
-  await restartWithContinuation();
 }
 async function restartWithContinuation() {
   await core.prepareRestart();
-  try { updater.restart(); }
+  try { await restartForRelease({ platform: process.platform, core, updater }); }
   catch (error) { core.cancelRestart(); throw error; }
+}
+/** On macOS the restart stops botlingd, which made the ask: it is answered first, so its card does not read a failure. */
+function restartAfterAnswering() {
+  setTimeout(() => void withInstallRequest(restartWithContinuation).catch((error: unknown) => {
+    const why = String((error as Error)?.message ?? error).slice(0, 500);
+    note(`release not installed: ${why}`);
+    if (process.env.BOTLING_QUIET !== "1") dialog.showErrorBox("Botling was not updated", why);
+  }), 500);
 }
 /**
  * A newer release goes to the main bot's chat as an update notice, in developer mode only (botling.dev and core/self-update.ts, once per version and

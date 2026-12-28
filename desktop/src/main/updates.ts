@@ -73,6 +73,7 @@ export interface UpdaterLike {
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: "update-downloaded", listener: (info: UpdateInfoLike) => void): unknown;
   on(event: "download-progress", listener: (progress: { percent: number }) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
 }
 
 /** A name electron-updater may be given as a channel besides `latest`: `v<major>` (release-channel.cjs). */
@@ -203,9 +204,13 @@ export class Updater {
   /** The version downloaded and ready to install, or null. */
   get ready(): string | null { return this.downloaded; }
 
-  /** Quits and installs the downloaded release (the caller has saved running work first). */
-  restart() {
+  /**
+   * Quits and installs the downloaded release (the caller has saved running work first). `failed` hears an error after
+   * that, with the app still running (macOS: Squirrel's own step comes after this call).
+   */
+  restart(failed?: (error: Error) => void) {
     if (!this.downloaded) throw new Error("Nothing is downloaded yet.");
+    if (failed) this.options.updater.on("error", failed);
     this.options.updater.quitAndInstall(true, true);
   }
 

@@ -252,11 +252,16 @@ export class DataDirLock {
   }
 
   private stale(holder: LockHolder): boolean {
-    if (!this.alive(holder.pid)) return true;
-    // The holder ran before this machine started: its pid now belongs to another process.
-    if (typeof holder.machineBoot === "number" && Math.abs(holder.machineBoot - this.machineBoot()) > SAME_BOOT_MS) return true;
-    // The process with that pid started after the lock was written: it is not the one that wrote it.
-    const started = holder.at > 0 ? this.startTime(holder.pid) : null;
-    return started !== null && started > holder.at + STARTED_AFTER_MS;
+    return lockHolderGone(holder, { alive: this.alive, startTime: this.startTime, machineBoot: this.machineBoot });
   }
+}
+
+/** Whether the process that wrote this record is gone: not running, or its pid belongs to another process now. */
+export function lockHolderGone(holder: LockHolder, probe: Pick<DataDirLockOptions, "alive" | "startTime" | "machineBoot"> = {}): boolean {
+  if (!(probe.alive ?? pidAlive)(holder.pid)) return true;
+  // The holder ran before this machine started: its pid now belongs to another process.
+  if (typeof holder.machineBoot === "number" && Math.abs(holder.machineBoot - (probe.machineBoot ?? machineBootTime)()) > SAME_BOOT_MS) return true;
+  // The process with that pid started after the lock was written: it is not the one that wrote it.
+  const started = holder.at > 0 ? (probe.startTime ?? processStartTime)(holder.pid) : null;
+  return started !== null && started > holder.at + STARTED_AFTER_MS;
 }
