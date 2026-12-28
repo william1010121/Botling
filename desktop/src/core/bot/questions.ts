@@ -446,10 +446,14 @@ export class BotQuestions {
       // Other questions for the same tool are settled by "always".
       for (const [id, other] of [...this.approvals]) {
         if (other.tool !== approval.tool) continue;
+        // Only a card that offers "Always" itself is settled by it, with its own button; another keeps waiting.
+        const otherRecord = this.host.records.find((candidate) => candidate.id === id);
+        const own = otherRecord?.choices?.findIndex((candidate) => candidate.action === "alwaysAllow") ?? -1;
+        if (!otherRecord || own < 0) continue;
         clearTimeout(other.timer);
         this.approvals.delete(id);
-        const otherRecord = this.host.records.find((candidate) => candidate.id === id);
-        if (otherRecord) { otherRecord.chosen = index; this.host.changed(otherRecord); }
+        otherRecord.chosen = own;
+        this.host.changed(otherRecord);
         other.head.answer(other.requestId, true, other.input);
       }
     }

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bot } from "../../src/core/bot";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
+import { parseLine } from "../../src/core/agent/stream";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
 import type { ProcessTreeAdapter } from "../../src/core/process/tree";
 import { ProcessLedger } from "../../src/core/process/ledger";
@@ -171,6 +172,48 @@ describe("taking an entry back", () => {
     expect(stored()).toEqual(["Bash(npm test)"]);
     // Only a partner has it: it goes too.
     expect(bot.removeAlwaysAllowed("Write")).toEqual(["Bash(npm test)"]);
+  });
+});
+
+describe("Always allow and the tool's other open cards", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Two WebFetch calls waiting, from claude's own frames; `second` adds to the second one's request. */
+  function twoCards(second: Record<string, unknown> = {}) {
+    const dir = tempDir("always-others");
+    const { bot } = open(dir, { engine: "claude" });
+    const { head, answer } = running(bot, dir);
+    for (const [id, more] of [["one", {}], ["two", second]] as const) {
+      const request = { subtype: "can_use_tool", tool_name: "WebFetch", input: { url: `https://${id}.example` }, ...more };
+      for (const item of parseLine(JSON.stringify({ type: "control_request", request_id: id, request }))) if (item.kind === "permission") bot.ask(head, item, null);
+    }
+    const [one, two] = bot.records.filter((record) => record.permissionTool);
+    const always = (card: typeof one) => card!.choices!.findIndex((choice) => choice.action === "alwaysAllow");
+    const sent = (id: string) => answer.mock.calls.filter(([request]) => request === id).map(([, allow]) => allow);
+    return { bot, one: one!, two: two!, always, sent };
+  }
+
+  it("a card that offers no Always keeps waiting: nothing is sent for it and it shows no pick", () => {
+    vi.useFakeTimers();
+    const { bot, one, two, always, sent } = twoCards({ suppress_always_allow_rule: true });
+    expect(two.choices!.map((choice) => choice.action)).toEqual(["allowOnce", "deny"]);
+    bot.choose(one.id, always(one));
+    expect(sent("two")).toEqual([]);
+    expect(two.chosen).toBeUndefined();
+    // Still an open card: its time runs out as before.
+    vi.advanceTimersByTime(60_000);
+    expect(sent("two")).toEqual([false]);
+  });
+
+  it("a card that offers it in another place is answered with its own button", () => {
+    const { bot, one, two, always, sent } = twoCards();
+    // Its Always moved to the end: the first card's index is its "Don't allow".
+    two.choices!.push(...two.choices!.splice(always(two), 1));
+    const changed = vi.spyOn(bot, "changed");
+    bot.choose(one.id, always(one));
+    expect(sent("two")).toEqual([true]);
+    expect(changed).toHaveBeenCalledWith(two);
+    expect(two.choices![two.chosen!]!.action).toBe("alwaysAllow");
   });
 });
 
