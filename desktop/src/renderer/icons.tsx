@@ -12,6 +12,7 @@ const paths: Record<string, string> = {
   plus: "M8 3v10M3 8h10",
   camera: "M2.5 5.5a1 1 0 0 1 1-1h2l1-1.5h3l1 1.5h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM8 6.5a2 2 0 1 0 0 4a2 2 0 1 0 0-4z",
   download: "M8 2.8v7.2M5 7.4l3 3 3-3M3 13h10",
+  downloadAll: "M5 2.8v7.2M3 8l2 2 2-2M11 2.8v7.2M9 8l2 2 2-2M2.5 13h11",
   clock: "M7 13.2A5.2 5.2 0 1 1 12.2 8M7 5v3l2 1.2",
   uturn: "M6 4L3 7l3 3M3 7h6.5a3.5 3.5 0 0 1 0 7H8",
   bubbleAlert: "M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM8 5.5v2.7M8 9.8v.2",

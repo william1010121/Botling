@@ -324,10 +324,11 @@ export class CoreCommands {
       case "heads.set": return this.host.bot(cmd.botId).setHeads(cmd.engines);
       case "usage.view": if (!cmd.localOnly) await this.host.usage.refresh(); return usageView(this.host.usage.view(), cmd.localOnly);
       case "doctor.view": return this.host.doctor.view();
-      case "devInstall.view": return this.host.corePluginWorld.devInstall.view(this.host.mainBot(), this.host.bots.values());
+      case "devInstall.view":
+        return this.host.corePluginWorld.devInstall.view(this.host.mainBot(), this.host.bots.values(), this.host.doctor.updatesUnderWay);
       case "devInstall.install": return this.host.corePluginWorld.devInstall.install(this.host.mainBot(), cmd.cardId);
       case "doctor.run": return this.host.doctor.run(cmd.includeLatest);
-      case "doctor.updateClaude": return this.host.doctor.updateClaude();
+      case "doctor.update": return this.host.doctor.update(cmd.tool, cmd.confirmed);
       case "heads.answerWith": return this.host.bot(cmd.botId).setAnswerWith(cmd.to);
       case "handoff.stop": return this.host.bot(cmd.botId).stopHandoff(cmd.handoffId);
       case "rounds.stop": return this.host.bot(cmd.botId).group.stopRounds();

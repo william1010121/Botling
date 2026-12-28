@@ -32,7 +32,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
   "updates.check", "updates.open", "updates.stage", "updates.restart", "devInstall.view", "devInstall.install",
-  "usage.view", "doctor.view", "doctor.run", "doctor.updateClaude", "doctor.copy", "chat.reloadPage",
+  "usage.view", "doctor.view", "doctor.run", "doctor.update", "doctor.copy", "chat.reloadPage",
   "chat.badChart",
 ]);
 /** Commands main answers itself; everything else is forwarded to the core. */
@@ -240,7 +240,7 @@ export interface Results {
   "usage.view": UsageView;
   "doctor.view": DoctorView;
   "doctor.run": DoctorView;
-  "doctor.updateClaude": DoctorView;
+  "doctor.update": DoctorView;
   "doctor.copy": { copied: boolean };
   "updates.open": { opened: boolean };
   "updates.stage": UpdateView;
