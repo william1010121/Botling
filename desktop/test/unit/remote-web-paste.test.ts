@@ -20,6 +20,7 @@ class Host {
   calls: Array<{ op: string; args: Args }> = [];
   options!: HostConnectionOptions;
   features = 3;
+  longSend = false;
   lines: RemoteLine[] = [];
   answer: (op: string, args: Args) => CallResult | Promise<CallResult> | null = () => null;
   start(): void { this.options.onState?.("live"); }
@@ -335,6 +336,56 @@ describe("a long paste on the phone page", () => {
     await until(() => m.host.sends().length === 2);
     expect(m.host.sends()[1]).toBe(LONG);
     expect(m.get("[data-out].failed")).toBeNull();
+  });
+
+  it("keeps a later long message's bubble when the earlier line starts with the same 16,000 characters", async () => {
+    const head = "same start ".repeat(1_600);
+    const held: Array<(result: CallResult) => void> = [];
+    const m = mount(undefined, (host) => {
+      host.longSend = true;
+      host.answer = (op) => op === "chat.send" ? new Promise<CallResult>((resolve) => held.push(resolve)) : null;
+    });
+    await until(() => m.get(".composer-input") !== null);
+    for (const end of ["first", "second"]) { m.type(head + end); await m.app.sendMessage(); }
+    await until(() => held.length === 1);
+    // The computer has the first: its line comes (cut), the second is still on its way up.
+    m.host.lines = [line("L1", head.slice(0, 16_000), { cut: true })];
+    held[0]!({ ok: true, result: { key: m.host.calls.find((call) => call.op === "chat.send")!.args.key, state: "done" } });
+    await until(() => held.length === 2 && m.get('[data-line="L1"]') !== null);
+    await until(() => m.root.querySelectorAll("[data-out]").length === 1);
+    expect(m.get("[data-out]")!.textContent).toContain("second");
+  });
+
+  it("holds a long message already sent once, or too old, from a computer that no longer says it takes them", async () => {
+    const kv = new MemoryKeyValue();
+    const long = "z".repeat(9_000);
+    const m = mount(kv, (host) => {
+      host.longSend = true;
+      host.answer = (op) => op === "chat.send" ? { ok: false, error: { code: "unconfirmed", message: "" } }
+        : op === "receipt" ? { ok: true, result: { key: "k", state: "unknown" } } : null;
+    });
+    await until(() => m.get(".composer-input") !== null);
+    m.type(long);
+    await m.app.sendMessage();
+    await until(() => m.host.sends().length === 1);
+    expect(m.store.longSend("H1")).toBe(true);
+    // The computer goes back to an older agent: the receipt says it never had it, and it is not sent to be refused.
+    m.host.longSend = false;
+    m.host.options.onState?.("live");
+    await until(() => m.get("[data-out]")?.textContent?.includes("takes only 8,000") === true, { timeout: 10_000 });
+    expect(m.host.sends()).toHaveLength(1);
+    expect(m.store.longSend("H1")).toBe(false);
+    // One too old to go by itself: the tap says why, and nothing goes.
+    m.store.addUnconfirmed({ key: "old-long-0001", hostId: "H1", botId: "B1", op: "chat.send", text: long, at: Date.now() - 30 * 24 * 3_600_000, unknown: true });
+    m.host.options.onState?.("live");
+    await until(() => m.get('[data-out="old-long-0001"] .out-btn[title="Send again"]') !== null);
+    click(m.get('[data-out="old-long-0001"] .out-btn[title="Send again"]'));
+    await until(() => m.get(".notice")!.textContent!.includes("8,000 at most"));
+    expect(m.host.sends()).toHaveLength(1);
+    // Removing the computer forgets what it said.
+    m.store.setLongSend("H1", true);
+    m.store.removePairing("H1");
+    expect(m.store.longSend("H1")).toBe(false);
   });
 
   it("takes no page-wide key of a second computer under the window", async () => {

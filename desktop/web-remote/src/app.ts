@@ -451,6 +451,8 @@ export class RemoteApp {
   private readonly held = new Set<string>();
   /** The chat's own lines each message was written after, so its own line is told from an older one like it. */
   private readonly before = new Map<string, Set<string>>();
+  /** The message (its key) each line was taken to be: no other one takes it, after that bubble is gone too. */
+  private readonly claims = new Map<string, string>();
   private readSeq = 0;
   /** When each chat (host/bot) was last read, to say how old what shows is. */
   private readonly readAt = new Map<string, number>();
@@ -1545,6 +1547,12 @@ export class RemoteApp {
   }
 
   /** Bubbles of messages taken whose line the chat now shows. */
+  /** The sent bubbles of messages taken before read `seq` was asked go; each has taken its line first. */
+  private dropRead(hostId: string, botId: string, seq: number): void {
+    this.outgoing(hostId, botId, this.chats.get(`${hostId}/${botId}`) ?? null);
+    this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === hostId && echo.botId === botId && echo.after < seq));
+  }
+
   private pruneEchoes(hostId: string, botId: string): void {
     const kept = new Set(this.outgoing(hostId, botId, this.chats.get(`${hostId}/${botId}`) ?? null).map((mine) => mine.key));
     this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === hostId && echo.botId === botId && !kept.has(echo.key)));
@@ -1805,7 +1813,7 @@ export class RemoteApp {
     this.stored.delete(key);
     this.deps.offline?.chat(host.pairing, this.chats.get(key)!, asked);
     // A message taken before this read was asked has its line in it now; a push says only by the line itself.
-    if (by === "read") this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === host.pairing.hostId && echo.botId === botId && echo.after < seq));
+    if (by === "read") this.dropRead(host.pairing.hostId, botId, seq);
     else this.pruneEchoes(host.pairing.hostId, botId);
     if (this.showing(host, botId)) {
       this.chat = this.chats.get(key)!;
@@ -1870,7 +1878,7 @@ export class RemoteApp {
       this.keepChat(key, this.merged(prev, { ...read.result, lines }));
       this.readAt.set(key, this.now());
       this.stored.delete(key);
-      this.echoes = this.echoes.filter((echo) => !(echo.state === "sent" && echo.hostId === hostId && echo.botId === botId && echo.after < seq));
+      this.dropRead(hostId, botId, seq);
       // Tapped while it was on its way.
       if (this.showing(host, botId) && !this.chat) { this.chat = this.chats.get(key)!; this.render(); }
     } else this.preloaded.set(key, { sig: "", at: asked });
@@ -3674,16 +3682,16 @@ export class RemoteApp {
         state: item.queued ? "queued" as const : item.unknown ? "unknown" as const : this.inFlight.has(item.key) ? "sending" as const : "unconfirmed" as const,
       })),
     ];
-    // A line that came in since a message was written, with its words, is that message: one line each.
-    const claimed = new Set<string>();
+    // A line that came in since a message was written, with its words, is that message: one line each, and it stays that
+    // one's (a long line shows only its start, which a later message may begin with too).
     return all.filter((mine) => {
       const before = this.before.get(mine.key);
       // A message with pictures is told by their names (made on this device, so no older line has them).
       const stem = mine.pictures?.[0] ? stemOf(mine.pictures[0].name) : null;
       if ((!before && !stem) || mine.state === "failed" || mine.state === "queued") return true;
-      const line = chat?.lines.find((item) => item.role === "user" && !claimed.has(item.id)
+      const line = chat?.lines.find((item) => item.role === "user" && (this.claims.get(item.id) ?? mine.key) === mine.key
         && (stem ? item.attachments?.some((attachment) => stemOf(attachment.name) === stem) : says(item, mine.text) && !before!.has(item.id)));
-      if (line) claimed.add(line.id);
+      if (line) this.claims.set(line.id, mine.key);
       return !line;
     });
   }
