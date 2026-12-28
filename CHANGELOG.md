@@ -19,6 +19,16 @@ folder unchanged).
 - **An open choices card no longer narrows the reply around it.**
 - **Long replies no longer keep opening and folding.**
 - **Research tickets.** A new tab for research questions, with live cards, an evolution chart and a report that opens in a floating window.
+- **Open a worker beside the chat.** A click on a worker's row in the right pane shows it in a floating window over the chat, read only, with its state and progress; your chat, scroll position and draft stay as they were.
+- **A machine prompt in Settings.** One text of up to 4,000 characters for this Mac, and one for each SSH satellite, given to every bot and worker that runs on that machine.
+- **An Update button in the sidebar** appears when update checks are on and a newer 4.x release is found, on installs that can update themselves (macOS and the AppImage, not the `.deb`). Quick settings open on the usage rings, with the other switches under "More switches…".
+- **Faster start.** The window shows as soon as it can be drawn, with your last chat read from disk (read only) until the server is connected.
+- **Bots no longer drive the built-in browser.** The four in-app browser tools and the background page capture were removed. The browser pane stays yours.
+- **Reports and pages are local files.** Bots no longer have the Artifact tool that publishes to claude.ai, and the "Publish as" setting is gone.
+- **Saved memory has a limit of 8,000 characters.** A longer `memory.md` is cut to that when the bot wakes, and the bot is asked to back it up and move details into topic files.
+- **Fixes for stuck or falsely finished work.** Commands run by bots and workers no longer hang waiting for keyboard input; a bot or worker resumed with a background command is no longer recorded as failed, or left without a reply; a quiet command no longer releases a worker's report early, and a held report survives a restart.
+- **The phone page sends long messages.** Up to 50,000 characters; a long paste waits as a chip and opens in a window. It also shows a running worker's progress and which workers are waiting.
+- **The notes board chat scrolls to its real end** in one downward gesture.
 - **Formulas on the phone page** are now typeset.
 - **The phone page no longer freezes on a formula that defines its own macros.** Such a formula, or one over 5,000 characters, shows as its source.
 - **4.x has its own update channel.** A 4.x release is a `v4.x.y-v4` tag and its update feed is `v4-mac.yml`. Installed 3.x apps stay on the `v3` channel and will not update themselves to 4.x; the first 4.x install is manual, and a 4.x app then follows `v4`.
