@@ -99,7 +99,6 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
     "runtimeFromSettings (core-process.ts model list stamp)": { member: (e) => ENGINE_CAPABILITIES[e].runtimeFromSettings, was: (e) => e === "agy" },
     "toolResultImages (head.ts, codex-head.ts)": { member: (e) => ENGINE_CAPABILITIES[e].toolResultImages, was: (e) => e === "claude" || e === "codex" },
     "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
-    "singleActionApprovals (bot/context.ts)": { member: (e) => ENGINE_CAPABILITIES[e].singleActionApprovals, was: (e) => e === "agy" },
     "readsOwnMemory (bot/decisions.ts withSavedMemory, bot/delivery.ts wakeLine)": { member: (e) => ENGINE_CAPABILITIES[e].readsOwnMemory, was: (e) => e === "claude" },
     "imagePathAnyType (bot/delivery.ts)": { member: (e) => ENGINE_CAPABILITIES[e].imagePathAnyType, was: (e) => e === "codex" },
     "resumesAfterExit (bot/head-events.ts)": { member: (e) => ENGINE_CAPABILITIES[e].resumesAfterExit, was: (e) => e === "agy" },

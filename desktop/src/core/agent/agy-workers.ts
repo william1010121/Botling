@@ -360,7 +360,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
       case 'permission':{
         const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;
         live.approvals.set(nativeId,structuredClone(item.input));
-        return emit({type:'permission',nativeId,tool:item.tool,summary:item.summary,input:item.input});
+        return emit({type:'permission',nativeId,tool:item.tool,summary:item.summary,input:item.input,...(item.noAlways?{noAlways:true}:{})});
       }
       case 'permissionCancelled':{const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;live.approvals.delete(nativeId);return emit({type:'permissionCancelled',nativeId});}
       case 'result':{

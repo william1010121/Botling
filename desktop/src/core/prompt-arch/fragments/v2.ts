@@ -171,7 +171,7 @@ const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a 
 const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_BLOCKED = `When the app blocks a tool call ("denied by the Claude Code auto mode classifier") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
-const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
+const WORK_BLOCKED_AGY = "By default, tools need the user's approval on a card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result, its conclusion in the first sentence, or say where you are stuck, with a <choices> block when the user must decide.`;
 
 // ---------------------------------------------------------------- state
@@ -369,7 +369,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-no-reply-agy", section: "work", when: isAgy, text: () => WORK_NO_REPLY_AGY, why: "M7 / L-023: Antigravity has no monitor tools." },
   { id: "v2.work-blocked", section: "work", when: isClaude, text: () => WORK_BLOCKED },
   { id: "v2.work-blocked-codex", section: "work", when: isCodex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
-  { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
+  { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
   { id: "v2.state-auto-memory", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_AUTO_MEMORY,

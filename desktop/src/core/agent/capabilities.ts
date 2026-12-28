@@ -70,8 +70,6 @@ export interface EngineCapabilities {
   keepsConversationRecord: boolean;
   /** The bot's special skills are linked into its launch (`server/send.ts:205` `specialSkillsReady`, `prompt-arch/fragments/v2.ts:442` `v2.bot-skills`); only Claude takes them. */
   specialSkills: boolean;
-  /** Approvals are asked one action at a time, with no "always allow" for a kind of call (`bot/context.ts:78` `singleActionApprovals`). */
-  singleActionApprovals: boolean;
   /**
    * The session keeps its own conversation; the others are handed the recent chat as history. Every engine is handed
    * `memory.md` at a wake
@@ -116,7 +114,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
     specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
-    singleActionApprovals: false, // bot/context.ts:78 is Antigravity's only
     readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
     imagePathAnyType: false, // bot/delivery.ts:188 is Codex's only
     resumesAfterExit: false, // bot/head-events.ts:601, :613 are Antigravity's only
@@ -147,7 +144,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
     specialSkills: false, // server/send.ts:205
-    singleActionApprovals: false, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
     imagePathAnyType: true, // bot/delivery.ts:188
     resumesAfterExit: false, // bot/head-events.ts:601, :613
@@ -178,7 +174,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
     specialSkills: false, // server/send.ts:205
-    singleActionApprovals: true, // bot/context.ts:78
     readsOwnMemory: false, // bot/decisions.ts:41
     imagePathAnyType: false, // bot/delivery.ts:188
     resumesAfterExit: true, // bot/head-events.ts:601, :613 ("agy resumes by its actual conversation ID")

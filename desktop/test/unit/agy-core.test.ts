@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bot} from '../../src/core/bot';
 import {botPrompts} from '../../src/core/prompts';
-import {AGY_CONVERSATION_GONE,AGY_SIGN_IN_FAILURE,agyUnsupportedFailure} from '../../src/core/agent/agy-acp-wire';
+import {AGY_CONVERSATION_GONE,AGY_SIGN_IN_FAILURE,agyUnnamedAction,agyUnsupportedFailure} from '../../src/core/agent/agy-acp-wire';
 import {ProcessLedger} from '../../src/core/process/ledger';
 import {mainProfile} from '../../src/core/store/workspace';
 import {tempDir,until} from '../helpers';
@@ -58,13 +58,13 @@ it('refuses engine selection and clears identity only on intentional new-session
  const h=harness(),b=h.make();await expect(b.setHeads(['agy'])).rejects.toThrow('pre-task policy barrier');
  (b as any).newSession();expect(h.saved().agyConversation).toBeUndefined();expect(h.saved().agyRecovery).toBeUndefined();
 });
-it('never imports persistent allow rules into ACP approval cards',async()=>{
+it('no allow rule, saved before or not, answers an ACP action without a tool name of its own',async()=>{
  const h=harness(),b=h.make(),answers:any[]=[];
- (b as any).alwaysAllowed=['Antigravity tool'];
+ (b as any).alwaysAllowed=['Antigravity tool','execute'];
  const head={running:true,answer:(...args:any[])=>answers.push(args)};
- (b as any).ask(head,{kind:'permission',requestId:'acp:7',tool:'Antigravity tool',summary:'write a file',input:{}},null);
+ (b as any).ask(head,{kind:'permission',requestId:'acp:7',tool:agyUnnamedAction('execute'),noAlways:true,summary:'write a file',input:{}},null);
  expect(answers).toEqual([]);
- const card=(b as any).records.findLast((r:any)=>r.permissionTool==='Antigravity tool');
+ const card=(b as any).records.findLast((r:any)=>r.permissionTool===agyUnnamedAction('execute'));
  expect(card.choices.map((c:any)=>c.action)).toEqual(['allowOnce','deny']);
  b.choose(card.id,1);expect(answers[0][1]).toBe(false);
 });

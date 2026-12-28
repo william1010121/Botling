@@ -79,8 +79,6 @@ export class BotContext {
     return owner.engine !== head ? owner.engine : owner.partner?.engine ?? otherHead(head, this.heads);
   }
 
-  get singleActionApprovals(): boolean { return this.engine === "agy"; }
-
   /** Execution policy, including on-demand and restored routes (not just selected heads). */
   allowsEngineRoute(head: Engine, from: Engine = this.engine): boolean {
     return head === from || this.owner.headsSettings.engines.includes(head) || (head !== "agy" && from !== "agy" && !this.owner.headsSettings.engines.includes("agy"));

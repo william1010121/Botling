@@ -86,7 +86,7 @@ describe("BotQuestions over a QuestionsHost", () => {
       send(text, opts) { sent.push({ text, replyTo: opts?.replyTo }); return { messageId: "m2", turnId: "t2" }; },
       ...over,
     };
-    const book = new BotQuestions(host, ctxWith({ options: { approvalTimeoutMs: 1000 }, peers: [], profile: { name: "Bot" }, engine: "claude", sharesChat: false, singleActionApprovals: false }));
+    const book = new BotQuestions(host, ctxWith({ options: { approvalTimeoutMs: 1000 }, peers: [], profile: { name: "Bot" }, engine: "claude", sharesChat: false }));
     return { book, sent, changed };
   }
 

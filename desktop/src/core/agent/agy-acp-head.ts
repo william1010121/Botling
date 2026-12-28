@@ -151,6 +151,7 @@ export class AgyAcpHead implements HeadAdapter {
         mcpServers,
         onAllow: (title, args) => this.bridge?.grant(title, args),
         chartPermission: (name, args) => this.bridge?.chartPermission(name, args),
+        ruleTool: (name, args) => this.bridge?.ruleTool(name, args),
         revoke: () => this.bridge?.revoke(),
         onPolicy: (state, message) => {
           if (state === "active") this.bridge?.beginTurn();
@@ -459,7 +460,8 @@ export class AgyAcpHead implements HeadAdapter {
     else if (id.startsWith("agy-mcp:")) this.bridge?.answer(id,allow);
     else this.protocol?.answer(id, allow);
   }
-  allow(_rules: string[]): never { throw new Error("ACP accepts single-action approval only; persistent allow rules are unavailable."); }
+  /** Nothing to hand on: ACP takes no rules, so each call is asked about and the app answers what a rule covers (`BotQuestions.ask`). */
+  allow(_rules: string[]) {}
   // Stop ends the coordinator's turn only: app-managed workers are their own processes and carry on (workers.ts).
   interrupt(): string {
     this.closeInserts();

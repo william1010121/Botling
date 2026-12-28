@@ -709,8 +709,7 @@ export class Bot {
     if (!this.alwaysAllowedEntries.includes(entry)) return this.alwaysAllowedEntries;
     for (const bot of this.members) bot.questions.forgetAlwaysAllowed(entry);
     for (const bot of this.members) {
-      // Antigravity takes no rules (its `allow` refuses): each of its calls is asked about here.
-      if (!bot.ctx.singleActionApprovals && bot.head?.running) bot.head.allow(bot.allowRules);
+      if (bot.head?.running) bot.head.allow(bot.allowRules);
       bot.claudeWorkerHost?.allow(bot.allowRules);
     }
     return this.alwaysAllowedEntries;
