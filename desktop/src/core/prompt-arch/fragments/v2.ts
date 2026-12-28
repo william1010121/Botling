@@ -225,8 +225,7 @@ const LOCAL_PAGE_SPEC = "a single HTML file with its styles inline (starting <!d
 
 function engineText(ctx: PromptContext): string {
   // Without the tool (engine-layer.ts) a page is a local file; an app worker can still be given it for a publish the user asked for.
-  const when = ctx.flags.publishing === "artifactAlways" ? "The user wants your pages on claude.ai too" : "Publish to claude.ai only when the user asks for that";
-  const publish = ctx.flags.appWorkers ? ` ${when}: give a haiku worker the job with app_handoff (artifact: true).` : "";
+  const publish = ctx.flags.appWorkers ? " Publish to claude.ai only when the user asks for that: give a haiku worker the job with app_handoff (artifact: true)." : "";
   const page = ctx.flags.publishing === "localOnly"
     ? `The user chose to keep results local: never publish a page with the Artifact tool; a page is ${LOCAL_PAGE_SPEC}.`
     : !ctx.flags.artifactTool

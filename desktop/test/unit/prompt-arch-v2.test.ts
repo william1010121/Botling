@@ -290,9 +290,6 @@ describe("what the sections say", () => {
     expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
     expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
     expect(section("engine", local("artifactAlways"))).not.toContain("sensitive");
-    const kept = composeSystem(makeContext(normalize({ profile: { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" }, results: "artifactAlways" }),
-      { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES })).text;
-    expect(section("engine", kept)).toContain("The user wants your pages on claude.ai too: give a haiku worker the job");
     // Without the tool (the engine layer, the default) a page is a local file and /design is not offered.
     const off = section("engine");
     expect(off).toContain("You have no Artifact tool: a page is a single HTML file");
