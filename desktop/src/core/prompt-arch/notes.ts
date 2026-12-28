@@ -304,7 +304,14 @@ export function savedMemoryNote(memoryFile: string, memory: string): string {
   const last = at.filter((section) => section.index >= 0).sort((a, b) => a.index - b.index).at(-1);
   const partway = last && !/^\n*## /.test(characters.slice(MEMORY_LIMIT, MEMORY_LIMIT + 8).join("")) ? `"${last.heading}"` : "";
   const missing = [absent.length ? `Not in the part shown: ${absent.join(", ")}.` : "", partway ? `${partway} is cut partway.` : ""].filter(Boolean).join(" ");
-  const over = `(App: CUT: the file is ${characters.length.toLocaleString("en-US")} characters and only the first ${MEMORY_LIMIT_TEXT} follow; the rest is still on disk. ${missing ? `${missing} ` : ""}Read what you need of the rest from the file before you rely on it. Answer the current message first. Then have a worker (app_handoff) back the file up into your artifacts folder and move details into topic files in ${memoryTopics(memoryFile)}, leaving one-line pointers, until it fits: all four headings kept, no fact lost. Without app workers, do this yourself after answering.)`;
+  const over = `(App: CUT: the file is ${characters.length.toLocaleString("en-US")} characters and only the first ${MEMORY_LIMIT_TEXT} follow; ` +
+    `the rest is still on disk. ${missing ? `${missing} ` : ""}` +
+    `Read what you need of the rest from the file before you rely on it. ` +
+    `Answer the current message first. Then have a worker (app_handoff) back the file up ` +
+    `into your artifacts folder under a new dated name (never over an earlier backup), re-read the file, ` +
+    `and move details into topic files in ${memoryTopics(memoryFile)} ` +
+    `(add to a topic file, never replace what it holds), leaving one-line pointers, until it fits: all four headings kept, no fact lost. ` +
+    `Without app workers, do this yourself after answering.)`;
   return `${lead}\n${over}\n${shown}`;
 }
 
@@ -666,7 +673,8 @@ export const NOTE_PAUSE = "(App: I stopped what you were doing to ask you this. 
 // ---- engine-resume ---------------------------------------------------------
 /** kind: engine-resume */
 export function claudeResume(memory: string, inProgressHeading: string): string {
-  return `(App: You just took over with a new model. Your saved memory from ${memory} is below; if "${inProgressHeading}" has work, carry on with it and say in one sentence what you are doing; otherwise reply only OK.)`;
+  return `(App: You just took over with a new model. Your saved memory from ${memory} is below; ` +
+    `if "${inProgressHeading}" has work, carry on with it and say in one sentence what you are doing; otherwise reply only OK.)`;
 }
 
 /** kind: engine-resume */
@@ -694,7 +702,8 @@ export function agyHandoff(memory: string): string {
 // ---- tidy ------------------------------------------------------------------
 /** kind: tidy */
 export function claudeTidy(memory: string): string {
-  return `${TIDY_LEAD} and are about to fall asleep. Update ${memory} with whatever in this conversation is worth remembering, keeping the four-section format and the file under ${MEMORY_LIMIT_TEXT} (details go in topic files in ${memoryTopics(memory)}). Reply only OK when done.)`;
+  return `${TIDY_LEAD} and are about to fall asleep. Update ${memory} with whatever in this conversation is worth remembering, ` +
+    `keeping the four-section format and the file under ${MEMORY_LIMIT_TEXT} (details go in topic files in ${memoryTopics(memory)}). Reply only OK when done.)`;
 }
 
 /** kind: tidy */

@@ -1,5 +1,6 @@
 // The memory file's size limit at a wake, and how short the recent chat is (2026-12-28).
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -23,6 +24,24 @@ describe("memory.md in a wake note", () => {
     mkdirSync(join(dir, "folder"));
     expect(readMemory(join(dir, "folder"))).toBe("");
   });
+  it("answers at once for a FIFO in its place instead of waiting for a writer", () => {
+    const fifo = join(dir, "fifo"), released = join(dir, "released");
+    execFileSync("mkfifo", [fifo]);
+    // A read that waited would only be let go by this writer, which says first that it came.
+    const writer = spawn("sh", ["-c", 'sleep 5; : > "$2"; : > "$1"', "sh", fifo, released], { detached: true, stdio: "ignore" });
+    try {
+      expect(readMemory(fifo)).toBe("");
+      expect(existsSync(released)).toBe(false);
+    } finally { process.kill(-writer.pid!, "SIGKILL"); }
+    // Bytes waiting in it (held open by a reader, the writer gone) are not the memory either.
+    const held = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const gone = openSync(fifo, constants.O_WRONLY);
+      writeSync(gone, "not memory");
+      closeSync(gone);
+      expect(readMemory(fifo)).toBe("");
+    } finally { closeSync(held); }
+  });
   it("past the limit says it was cut, how long the file is and where details go, and leaves the file alone", () => {
     const long = "a".repeat(MEMORY_LIMIT) + "TAIL";
     const path = file("long", long);
@@ -30,6 +49,8 @@ describe("memory.md in a wake note", () => {
     expect(note).toContain("CUT: the file is 8,004 characters and only the first 8,000 characters follow");
     expect(note).toContain("Answer the current message first. Then have a worker (app_handoff)");
     expect(note).toContain("Without app workers, do this yourself after answering.");
+    expect(note).toContain("under a new dated name (never over an earlier backup), re-read the file");
+    expect(note).toContain("add to a topic file, never replace what it holds");
     expect(note).toContain("topic files in /p/.bot/memory/");
     expect(note).not.toContain("TAIL");
     expect(note.endsWith("a".repeat(MEMORY_LIMIT))).toBe(true);

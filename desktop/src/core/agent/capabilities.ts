@@ -77,7 +77,8 @@ export interface EngineCapabilities {
   /** Approvals are asked one action at a time, with no "always allow" for a kind of call (`bot/context.ts:78` `singleActionApprovals`). */
   singleActionApprovals: boolean;
   /**
-   * The session reads `memory.md` and the recent chat itself, so a wake carries neither; the others are handed both
+   * The session keeps its own conversation; the others are handed the recent chat as history. Every engine is handed
+   * `memory.md` at a wake
    * (`bot/decisions.ts:41` `withSavedMemory`, `bot/delivery.ts:287`, `:328`, `:340` `wakeLine`).
    */
   readsOwnMemory: boolean;

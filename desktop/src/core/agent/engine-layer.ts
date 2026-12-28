@@ -68,6 +68,8 @@ export const APP_WORKERS_OFF_TOOLS = ["SendMessage"] as const;
  * costs ~1.2k tokens): terminal keys and interface mods, the engine's own scheduling and loops (the app's routines),
  * its Workflow tool (off), its cloud review set-up, the one that writes permission files (a bot never does), and the
  * Artifact tool's three (off).
+ * `workflow-authoring` is safe to hide only while Workflow is off: with the tool on, claude 2.1.358 writes the whole
+ * reference into its description instead.
  */
 export const ENGINE_OFF_SKILLS = [
   "keybindings-help", "plugin-authoring", "schedule", "loop", "workflow-authoring", "eval-builder", "claude-approvals", "fewer-permission-prompts",
