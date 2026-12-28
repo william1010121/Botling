@@ -54,7 +54,7 @@ import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
-import { pictureTools, prepareModelPictures } from "./model-picture";
+import { oldServicePictureWarning, picturePreparer, pictureTools } from "./model-picture";
 import { modelPictureFolder } from "../core/model-picture";
 import { createPostHandler } from "./commands/post";
 import { createStartupMarkHandler } from "./commands/startup-report";
@@ -130,8 +130,11 @@ function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
   if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
+/** The app's language, for the words main says itself. */
+let appLanguage: "en" | "zh-Hant" = "en";
 function applyShellSettings(settings: ResultOf<"settings.get">) {
   applyMenu(settings.shortcuts);
+  appLanguage = settings.effectiveLanguage;
   reportTheme = settings.reportTheme ?? "dark";
   applyAppTheme(settings.appTheme);
 }
@@ -448,7 +451,11 @@ async function droppedFile(botId: string, path: string, clipboard?: true): Promi
 
 /** A large picture's copy for the model is made before the core hears of it (model-picture.ts). */
 const shrinker = pictureTools(join(root, "out/model-picture/page.js"));
-const preparePictures = (paths: readonly string[]) => prepareModelPictures(paths, modelPictureFolder(core.paths.serverDir), shrinker, note);
+const preparePictures = picturePreparer(modelPictureFolder(core.paths.serverDir), shrinker, note,
+  oldServicePictureWarning(() => core.views, () => appLanguage, (words) => {
+    const owner = BrowserWindow.getFocusedWindow(), box = { type: "warning" as const, buttons: ["OK"], ...words };
+    return owner ? dialog.showMessageBox(owner, box) : dialog.showMessageBox(box);
+  }));
 
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
 const commands = createMainCommandTable({

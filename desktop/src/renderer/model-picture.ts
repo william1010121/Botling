@@ -3,7 +3,10 @@
 import { shrink } from "../../web-remote/src/shrink";
 
 async function shrinkPicture(base64: string, type: string): Promise<{ mime: string; base64: string }> {
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  // Filled in a loop: `Uint8Array.from(text, fn)` takes gigabytes for a picture of some ten megabytes.
+  const text = atob(base64);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   const blob = await shrink(new Blob([bytes], { type }));
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

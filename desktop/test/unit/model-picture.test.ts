@@ -1,15 +1,28 @@
 // A picture too large for the model (or in a type it cannot view) is never left out in silence: the engine is handed
 // the small copy the window made, or the chat says the bot could not view it. The original stays attached as it is.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
-import { modelPicture } from "../../src/core/model-picture";
-import { prepareModelPictures } from "../../src/main/model-picture";
+import { PICTURE_SOURCE_BYTES } from "../../src/contract/clipboard-image";
+import { MODEL_PICTURE_BYTES, modelPicture, modelPictureCopy, readPicture, writeModelPicture } from "../../src/core/model-picture";
+import { OLD_SERVICE_PICTURE, oldServicePictureWarning, picturePreparer, pictureTools, prepareModelPictures } from "../../src/main/model-picture";
 
-vi.mock("electron", () => ({ BrowserWindow: class {}, nativeImage: {} }));
+/** A hidden page that never loads. */
+const electron = vi.hoisted(() => ({ windows: [] as { destroyed: boolean }[] }));
+vi.mock("electron", () => ({
+  BrowserWindow: class {
+    destroyed = false;
+    constructor() { electron.windows.push(this); }
+    loadURL() { return new Promise(() => {}); }
+    destroy() { this.destroyed = true; }
+  },
+  nativeImage: {},
+}));
+vi.mock("../../web-remote/src/shrink", () => ({ shrink: async (blob: Blob) => blob }));
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC", "base64");
 /** Over the model's limit (the engines here are fakes: only the size and the name matter). */
@@ -59,11 +72,12 @@ describe("the picture the model is handed", () => {
     const dir = tempDir("model-picture-none");
     const outside = tempDir("model-picture-outside");
     writeFileSync(join(outside, "big.png"), large());
-    writeFileSync(join(outside, "photo.heic"), "heic");
-    const messages = await send(core(dir), [join(outside, "big.png"), join(outside, "photo.heic")]);
+    // A control character in a name never reaches the chat's line as one.
+    writeFileSync(join(outside, "pho\u0001to.heic"), "heic");
+    const messages = await send(core(dir), [join(outside, "big.png"), join(outside, "pho\u0001to.heic")]);
     expect(logged(join(dir, "claude-input.log")).at(-1).images).toBeUndefined();
     expect(notices(messages)).toHaveLength(1);
-    expect(notices(messages)[0]).toContain("big.png, photo.heic");
+    expect(notices(messages)[0]).toContain("big.png, pho to.heic");
   });
 
   it("codex takes any picture by its path, and the copy when there is one", async () => {
@@ -110,5 +124,126 @@ describe("the copy the window makes as a picture is added", () => {
     made.shrink.mockClear();
     await prepareModelPictures([path("big"), path("tall")], folder, made, () => {});
     expect(made.shrink).not.toHaveBeenCalled();
+  });
+});
+
+const file = (dir: string, name: string, data: Buffer | string) => { const path = join(dir, name); writeFileSync(path, data); return path; };
+const fakeTools = (shrink = async (_data: Buffer, _type: string) => ({ mime: "image/jpeg" as const, data: Buffer.from("small") })) =>
+  ({ shrink: vi.fn(shrink), side: () => 100 });
+
+describe("the limits of what is read", () => {
+  it("3,750,000 bytes go as they are; one more needs a copy", async () => {
+    const dir = tempDir("model-edge");
+    const at = file(dir, "at.png", Buffer.alloc(MODEL_PICTURE_BYTES, 1));
+    const over = file(dir, "over.png", Buffer.alloc(MODEL_PICTURE_BYTES + 1, 1));
+    expect(modelPicture(at, undefined, false)).toBe(at);
+    expect(modelPicture(over, undefined, false)).toBeNull();
+    const tools = fakeTools();
+    await prepareModelPictures([at, over], join(dir, "model-pictures"), tools, () => {});
+    expect(tools.shrink.mock.calls.map(([data]) => data.length)).toEqual([MODEL_PICTURE_BYTES + 1]);
+  });
+
+  it("a source over 200 MB is not read, when added or when sent", () => {
+    const dir = tempDir("model-huge");
+    const huge = file(dir, "huge.png", "");
+    truncateSync(huge, PICTURE_SOURCE_BYTES + 1); // sparse: no disk
+    expect(readPicture(huge)).toBeNull();
+    // Even a copy of those very bytes is not looked for.
+    const folder = join(dir, "model-pictures");
+    writeModelPicture(folder, Buffer.alloc(PICTURE_SOURCE_BYTES + 1), { mime: "image/jpeg", data: Buffer.from("small") });
+    expect(modelPicture(huge, folder, false)).toBeNull();
+  });
+
+  it("a folder or a FIFO is no picture", () => {
+    const dir = tempDir("model-odd");
+    const folder = join(dir, "folder.png"), fifo = join(dir, "fifo.png");
+    mkdirSync(folder);
+    execFileSync("mkfifo", [fifo]);
+    for (const path of [folder, fifo]) {
+      expect(readPicture(path), path).toBeNull();
+      expect(modelPicture(path, undefined, true), path).toBeNull();
+    }
+  });
+
+  it("a copy is the user's alone to read", () => {
+    const folder = join(tempDir("model-mode"), "model-pictures");
+    const copy = writeModelPicture(folder, Buffer.from("original"), { mime: "image/png", data: Buffer.from("small") });
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+  });
+
+  it("copies nobody asked for in 30 days go; one added or sent again stays", async () => {
+    const dir = tempDir("model-old");
+    const folder = join(dir, "model-pictures");
+    const originals = { unused: Buffer.alloc(MODEL_PICTURE_BYTES + 1, 2), added: Buffer.alloc(MODEL_PICTURE_BYTES + 1, 3), sent: Buffer.from("sent"), recent: Buffer.from("recent") };
+    const copies = Object.fromEntries(Object.entries(originals).map(([name, data]) => [name, writeModelPicture(folder, data, { mime: "image/jpeg", data: Buffer.from("small") })]));
+    const daysAgo = (path: string, days: number) => { const then = new Date(Date.now() - days * 86_400_000); utimesSync(path, then, then); };
+    for (const [name, copy] of Object.entries(copies)) daysAgo(copy, name === "recent" ? 29 : 31);
+    expect(modelPictureCopy(originals.sent, folder)).toBe(copies.sent); // as delivery asks for it
+    await prepareModelPictures([file(dir, "added.png", originals.added)], folder, fakeTools(), () => {});
+    expect(Object.entries(copies).filter(([, copy]) => existsSync(copy)).map(([name]) => name)).toEqual(["added", "sent", "recent"]);
+  });
+});
+
+describe("the window's preparing", () => {
+  it("one picture after another, in the order they were asked", async () => {
+    const dir = tempDir("model-order");
+    let open = 0, most = 0;
+    const tools = fakeTools(async (data) => {
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, data[0] === 4 ? 40 : 1)); // the first takes longest
+      open--;
+      return { mime: "image/jpeg" as const, data: Buffer.from("small") };
+    });
+    const needed = vi.fn();
+    const prepare = picturePreparer(join(dir, "model-pictures"), tools, () => {}, needed);
+    const done: string[] = [];
+    const paths = [file(dir, "first.png", Buffer.alloc(MODEL_PICTURE_BYTES + 1, 4)), file(dir, "second.png", Buffer.alloc(MODEL_PICTURE_BYTES + 1, 5)), file(dir, "small.png", PNG)];
+    await Promise.all(paths.map((path, index) => prepare([path]).then(() => done.push(["first", "second", "small"][index]!))));
+    expect(done).toEqual(["first", "second", "small"]);
+    expect(most).toBe(1);
+    // The small one needs no copy, so nobody is told.
+    expect(needed).toHaveBeenCalledTimes(2);
+  });
+
+  it("on an older botlingd it says so in the app's language, one box at a time", async () => {
+    let views: Record<string, unknown> | null = null, language: "en" | "zh-Hant" = "en", close = () => {};
+    const show = vi.fn((_words: { message: string; detail: string }) => new Promise<void>((resolve) => { close = resolve; }));
+    const warn = oldServicePictureWarning(() => views, () => language, show);
+    warn(); // no server attached: not known to be old
+    views = { modelPictures: 1 };
+    warn();
+    expect(show).not.toHaveBeenCalled();
+    views = { clipboardFiles: 1 };
+    warn();
+    warn();
+    expect(show.mock.calls).toEqual([[OLD_SERVICE_PICTURE.en]]);
+    close();
+    await new Promise((resolve) => setImmediate(resolve));
+    language = "zh-Hant";
+    warn();
+    expect(show).toHaveBeenLastCalledWith(OLD_SERVICE_PICTURE["zh-Hant"]);
+  });
+
+  it("a picture that takes over 20 s is given up, and its page closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const failed = expect(pictureTools("unused").shrink(PNG, "image/png")).rejects.toThrow("timed out");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await failed;
+      expect(electron.windows.at(-1)!.destroyed).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("the hidden page hands on the very bytes it was given", async () => {
+    vi.stubGlobal("FileReader", class {
+      result = ""; onload = () => {};
+      readAsDataURL(blob: Blob) { void blob.arrayBuffer().then((data) => { this.result = `data:${blob.type};base64,${Buffer.from(data).toString("base64")}`; this.onload(); }); }
+    });
+    try {
+      await import("../../src/renderer/model-picture");
+      const page = globalThis as unknown as { __botlingShrinkPicture(base64: string, type: string): Promise<{ mime: string; base64: string }> };
+      const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
+      expect(await page.__botlingShrinkPicture(bytes.toString("base64"), "image/png")).toEqual({ mime: "image/png", base64: bytes.toString("base64") });
+    } finally { vi.unstubAllGlobals(); }
   });
 });

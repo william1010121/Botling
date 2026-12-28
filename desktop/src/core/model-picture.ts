@@ -2,13 +2,15 @@
 // window makes it as the picture is added (main/model-picture.ts: Chromium does the decoding); botlingd finds it by the
 // original's bytes when the message is delivered. The original is never changed.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PICTURE_SOURCE_BYTES } from "../contract/clipboard-image";
 import { imageMediaType } from "./attachments";
 
 /** The most a picture may weigh and go as it is: 5 MB as base64, the model API's own limit. */
 export const MODEL_PICTURE_BYTES = 3_750_000;
+/** A copy nobody has asked for this long is deleted. */
+const COPY_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type ModelCopy = { mime: "image/jpeg" | "image/png"; data: Buffer };
 
@@ -25,8 +27,20 @@ export function readPicture(path: string): Buffer | null {
   } finally { closeSync(file); }
 }
 
+/** The copy made of these bytes, or null. One that is asked for is as new again (`pruneModelPictures`). */
 export function modelPictureCopy(original: Buffer, folder: string): string | null {
-  return [".jpg", ".png"].map((extension) => stem(folder, original) + extension).find((path) => existsSync(path)) ?? null;
+  const copy = [".jpg", ".png"].map((extension) => stem(folder, original) + extension).find((path) => existsSync(path)) ?? null;
+  if (copy) try { const now = new Date(); utimesSync(copy, now, now); } catch { /* it only ages */ }
+  return copy;
+}
+
+export function pruneModelPictures(folder: string, now = Date.now()): void {
+  let names: string[];
+  try { names = readdirSync(folder); } catch { return; }
+  for (const name of names) {
+    const path = join(folder, name);
+    try { if (now - lstatSync(path).mtimeMs > COPY_KEPT_MS) rmSync(path); } catch { /* left for another time */ }
+  }
 }
 
 export function writeModelPicture(folder: string, original: Buffer, copy: ModelCopy): string {

@@ -43,6 +43,9 @@ export class BotDelivery {
   /** The note that waited for the next message is dropped. */
   forgetQueuedNote() { this.queuedNote = null; }
 
+  /** Your lines whose unseen pictures were named: the owner's set, for every head. */
+  private readonly missedSaid = new Set<string>();
+
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared context (ctx) and host Bot members (one line each) ----
@@ -217,7 +220,7 @@ export class BotDelivery {
       receipt?.beforeSend();
       try {
         head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, images, chart ? { chart } : undefined);
-        this.sayMissed(missed);
+        this.sayMissed(turn, missed);
       } catch (error) {
         try { receipt?.sendRejected(); }
         catch { this.log("Could not save the ticket's rejected delivery."); }
@@ -253,9 +256,12 @@ export class BotDelivery {
     return out;
   }
 
-  /** Says in the chat which pictures the bot could not view: one is never left out in silence. */
-  sayMissed(missed: string[]) {
-    if (!missed.length) return;
+  /** Says in the chat which pictures of your line the bot could not view: one is never left out in silence. Once a line,
+   * however often it is sent (a failed resume) or to however many heads. */
+  sayMissed(turn: Turn, missed: string[]) {
+    const said = this.owner.delivery.missedSaid;
+    if (!missed.length || !turn.userId || said.has(turn.userId)) return;
+    said.add(turn.userId);
     const names = missed.join(", ");
     this.owner.appNotice(this.options.language?.() === "zh-Hant"
       ? `bot 看不到這些圖片：${names}（檔案太大，或是它讀不了的格式）。它只拿到檔案路徑。`

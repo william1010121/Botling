@@ -234,6 +234,11 @@ export class ServerClient {
     return this.link?.attachedServerId() ?? null;
   }
 
+  /** `welcome.views` of the server attached now; null without one. */
+  get views(): Readonly<Record<string, unknown>> | null {
+    return this.link?.views ?? null;
+  }
+
   get script(): string { return this.options.script; }
   private get clock(): Clock { return this.deps.clock ?? systemClock; }
 

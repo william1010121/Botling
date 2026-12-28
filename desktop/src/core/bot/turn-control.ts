@@ -443,7 +443,7 @@ export class TurnControl {
       this.steerStarted(id.toLowerCase(), next);
       const { images, missed } = this.turnPictures(next);
       head.send(this.compose(next, false), id, images, { now: true });
-      this.host.delivery.sayMissed(missed);
+      this.host.delivery.sayMissed(next, missed);
       current.steeredNow = true;
     }
     this.joinTurn(current, next);

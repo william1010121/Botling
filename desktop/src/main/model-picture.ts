@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { BrowserWindow, nativeImage } from "electron";
 import { attachmentKind, imageMediaType } from "../core/attachments";
-import { MODEL_PICTURE_BYTES, modelPictureCopy, readPicture, writeModelPicture, type ModelCopy } from "../core/model-picture";
+import { MODEL_PICTURE_BYTES, modelPictureCopy, pruneModelPictures, readPicture, writeModelPicture, type ModelCopy } from "../core/model-picture";
 import { errorText } from "../core/error-text";
+import { WELCOME_MODEL_PICTURES } from "../protocol/messages";
 
 /** The API refuses a picture with a side over this, however small its file. */
 export const MODEL_PICTURE_SIDE = 8_000;
@@ -18,9 +19,10 @@ export interface PictureTools {
   side(data: Buffer): number;
 }
 
-/** Makes the copies the pictures among `paths` need. Never throws: a picture without its copy is named in the chat when
- * the message is sent (`Delivery.sayMissed`). */
-export async function prepareModelPictures(paths: readonly string[], folder: string, tools: PictureTools, note: (line: string) => void): Promise<void> {
+/** Makes the copies the pictures among `paths` need, and deletes old ones. True when a picture needs one. Never throws: a
+ * picture without its copy is named in the chat when the message is sent (`Delivery.sayMissed`). */
+export async function prepareModelPictures(paths: readonly string[], folder: string, tools: PictureTools, note: (line: string) => void): Promise<boolean> {
+  let needed = false;
   for (const path of paths) {
     if (attachmentKind(path) !== "image") continue;
     try {
@@ -28,6 +30,7 @@ export async function prepareModelPictures(paths: readonly string[], folder: str
       if (!data) continue;
       const type = imageMediaType(path);
       if (type && data.length <= MODEL_PICTURE_BYTES && tools.side(data) <= MODEL_PICTURE_SIDE) continue;
+      needed = true;
       if (modelPictureCopy(data, folder)) continue;
       writeModelPicture(folder, data, await tools.shrink(data, type ?? (extname(path).toLowerCase() === ".bmp" ? "image/bmp" : "")));
     } catch (error) {
@@ -35,6 +38,39 @@ export async function prepareModelPictures(paths: readonly string[], folder: str
       note(`could not make a smaller copy of a picture: ${errorText(error).replace(/\p{Cc}/gu, " ")}`);
     }
   }
+  pruneModelPictures(folder);
+  return needed;
+}
+
+/**
+ * The window's `preparePictures`: one call after another, in the order asked, so one hidden page is open at a time and
+ * files dropped together are attached in their order. `copyNeeded` hears of a call whose pictures need a copy.
+ */
+export function picturePreparer(folder: string, tools: PictureTools, note: (line: string) => void, copyNeeded: () => void) {
+  let last: Promise<unknown> = Promise.resolve();
+  return (paths: readonly string[]): Promise<void> => {
+    const next = last.then(async () => { if (await prepareModelPictures(paths, folder, tools, note)) copyNeeded(); });
+    last = next.catch(() => {});
+    return next;
+  };
+}
+
+/** A botlingd from before these copies hands the model nothing for such a picture, and cannot say so itself. It is
+ * replaced when the computer restarts: it outlives the window. */
+export const OLD_SERVICE_PICTURE = {
+  en: { message: "The bot may not see this picture", detail: "Botling's background service is still an older version. Restart the computer, then add the picture again." },
+  "zh-Hant": { message: "bot 可能看不到這張圖片", detail: "Botling 的背景服務還是舊版。請重新開機，再把圖片加一次。" },
+};
+
+/** Says so in the app's language, once however many pictures there are. `views`: the attached server's `welcome.views`. */
+export function oldServicePictureWarning(views: () => Readonly<Record<string, unknown>> | null, language: () => "en" | "zh-Hant", show: (words: { message: string; detail: string }) => Promise<unknown>) {
+  let showing = false;
+  return () => {
+    const attached = views();
+    if (showing || !attached || attached[WELCOME_MODEL_PICTURES] === 1) return;
+    showing = true;
+    void show(OLD_SERVICE_PICTURE[language()]).catch(() => {}).finally(() => { showing = false; });
+  };
 }
 
 /** `script`: the built src/renderer/model-picture.ts. */
