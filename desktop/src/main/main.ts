@@ -54,7 +54,7 @@ import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
-import { oldServicePictureWarning, picturePreparer, pictureTools } from "./model-picture";
+import { oldServicePictureWarning, PICTURE_SCHEME, picturePreparer, pictureTools } from "./model-picture";
 import { modelPictureFolder } from "../core/model-picture";
 import { createPostHandler } from "./commands/post";
 import { createStartupMarkHandler } from "./commands/startup-report";
@@ -180,6 +180,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "botling-card", privileges: { standard: true, secure: true } },
   // Fetch: the chat page reads a chart card's data files from its own origin (CHAT_CSP allows that path only).
   { scheme: "botling-chat", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  PICTURE_SCHEME,
 ]);
 
 if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {

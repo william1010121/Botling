@@ -1,13 +1,12 @@
-// The script of the hidden page main makes a picture's copy for the model in (src/main/model-picture.ts): base64 in and
-// out, drawn small by the phone page's own shrink (longest side 2000 px; PNG only where transparency needs it).
+// The script of the hidden page main makes a picture's copy for the model in (src/main/model-picture.ts): the picture is
+// fetched from that page's own address, drawn small by the phone page's own shrink (longest side 2000 px; PNG only where
+// transparency needs it) and handed back as base64.
 import { shrink } from "../../web-remote/src/shrink";
 
-async function shrinkPicture(base64: string, type: string): Promise<{ mime: string; base64: string }> {
-  // Filled in a loop: `Uint8Array.from(text, fn)` takes gigabytes for a picture of some ten megabytes.
-  const text = atob(base64);
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  const blob = await shrink(new Blob([bytes], { type }));
+async function shrinkPicture(type: string): Promise<{ mime: string; base64: string }> {
+  const response = await fetch("picture");
+  if (!response.ok) throw new Error("unreadable");
+  const blob = await shrink(new Blob([await response.arrayBuffer()], { type }));
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

@@ -11,14 +11,26 @@ import { PICTURE_SOURCE_BYTES } from "../../src/contract/clipboard-image";
 import { MODEL_PICTURE_BYTES, modelPicture, modelPictureCopy, readPicture, writeModelPicture } from "../../src/core/model-picture";
 import { OLD_SERVICE_PICTURE, oldServicePictureWarning, picturePreparer, pictureTools, prepareModelPictures } from "../../src/main/model-picture";
 
-/** A hidden page that never loads. */
-const electron = vi.hoisted(() => ({ windows: [] as { destroyed: boolean }[] }));
+/** The hidden page and its partition's protocol. A page loads only when a test says so (`run`, what its script does). */
+const electron = vi.hoisted(() => ({
+  windows: [] as { destroyed: boolean; partition: string; loaded: string; scripts: string[] }[],
+  run: null as null | ((call: string) => Promise<unknown>),
+  handlers: new Map<string, (request: { url: string }) => Response>(),
+  handled: 0,
+}));
 vi.mock("electron", () => ({
   BrowserWindow: class {
-    destroyed = false;
-    constructor() { electron.windows.push(this); }
-    loadURL() { return new Promise(() => {}); }
+    destroyed = false; partition: string; loaded = ""; scripts: string[] = [];
+    constructor(options: { webPreferences: { partition: string } }) { this.partition = options.webPreferences.partition; electron.windows.push(this); }
+    loadURL(url: string) { this.loaded = url; return electron.run ? Promise.resolve() : new Promise(() => {}); }
+    webContents = { executeJavaScript: (code: string) => { this.scripts.push(code); return this.scripts.length === 1 ? Promise.resolve() : electron.run!(code); } };
     destroy() { this.destroyed = true; }
+  },
+  session: {
+    fromPartition: (partition: string) => ({ protocol: {
+      isProtocolHandled: () => electron.handlers.has(partition),
+      handle: (_scheme: string, handler: (request: { url: string }) => Response) => { electron.handled++; electron.handlers.set(partition, handler); },
+    } }),
   },
   nativeImage: {},
 }));
@@ -231,19 +243,48 @@ describe("the window's preparing", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       await failed;
       expect(electron.windows.at(-1)!.destroyed).toBe(true);
+      expect(electron.handlers.get("model-picture")!({ url: "botling-picture://shrink/picture" }).status).toBe(404);
     } finally { vi.useRealTimers(); }
   });
 
-  it("the hidden page hands on the very bytes it was given", async () => {
+  it("the hidden page fetches the picture under way from its own partition; the bytes are in no script", async () => {
+    const script = file(tempDir("model-page"), "page.js", "/* page */");
+    const tools = pictureTools(script);
+    const ask = (path: string) => electron.handlers.get("model-picture")!({ url: `botling-picture://shrink/${path}` });
+    const picture = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
+    let fetched: Buffer | undefined, other = 0;
+    electron.run = async () => {
+      fetched = Buffer.from(await ask("picture").arrayBuffer());
+      other = ask("else").status;
+      return { mime: "image/jpeg", base64: Buffer.from("small").toString("base64") };
+    };
+    try {
+      expect(await tools.shrink(picture, "image/png")).toEqual({ mime: "image/jpeg", data: Buffer.from("small") });
+      expect(await tools.shrink(picture, "image/png")).toBeTruthy(); // the handler is set once
+    } finally { electron.run = null; }
+    expect(electron.handled).toBe(1);
+    expect(fetched?.equals(picture)).toBe(true);
+    expect(other).toBe(404);
+    const window = electron.windows.at(-1)!;
+    expect([window.partition, window.loaded, window.scripts]).toEqual(["model-picture", "botling-picture://shrink/", ["/* page */", '__botlingShrinkPicture("image/png")']]);
+    expect(ask("").headers.get("Content-Type")).toBe("text/html");
+    // Nothing is left to fetch once the shrink is over.
+    expect(ask("picture").status).toBe(404);
+  });
+
+  it("the page's script hands on the very bytes it fetched", async () => {
+    const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
+    const fetched = vi.fn(async (_url: string) => new Response(new Uint8Array(bytes)));
+    vi.stubGlobal("fetch", fetched);
     vi.stubGlobal("FileReader", class {
       result = ""; onload = () => {};
       readAsDataURL(blob: Blob) { void blob.arrayBuffer().then((data) => { this.result = `data:${blob.type};base64,${Buffer.from(data).toString("base64")}`; this.onload(); }); }
     });
     try {
       await import("../../src/renderer/model-picture");
-      const page = globalThis as unknown as { __botlingShrinkPicture(base64: string, type: string): Promise<{ mime: string; base64: string }> };
-      const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
-      expect(await page.__botlingShrinkPicture(bytes.toString("base64"), "image/png")).toEqual({ mime: "image/png", base64: bytes.toString("base64") });
+      const page = globalThis as unknown as { __botlingShrinkPicture(type: string): Promise<{ mime: string; base64: string }> };
+      expect(await page.__botlingShrinkPicture("image/png")).toEqual({ mime: "image/png", base64: bytes.toString("base64") });
+      expect(fetched).toHaveBeenCalledWith("picture");
     } finally { vi.unstubAllGlobals(); }
   });
 });

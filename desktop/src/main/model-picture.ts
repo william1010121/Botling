@@ -3,7 +3,7 @@
 // its own that is never shown (src/renderer/model-picture.ts).
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
-import { BrowserWindow, nativeImage } from "electron";
+import { BrowserWindow, nativeImage, session } from "electron";
 import { attachmentKind, imageMediaType } from "../core/attachments";
 import { MODEL_PICTURE_BYTES, modelPictureCopy, pruneModelPictures, readPicture, writeModelPicture, type ModelCopy } from "../core/model-picture";
 import { errorText } from "../core/error-text";
@@ -12,6 +12,11 @@ import { WELCOME_MODEL_PICTURES } from "../protocol/messages";
 /** The API refuses a picture with a side over this, however small its file. */
 export const MODEL_PICTURE_SIDE = 8_000;
 const SHRINK_TIMEOUT_MS = 20_000;
+/** The hidden page's own scheme (main.ts registers it): its page, and the picture it is to shrink, which it fetches.
+ * The bytes are never put in a script's source: for a large picture that took most of the time. */
+export const PICTURE_SCHEME = { scheme: "botling-picture", privileges: { standard: true, secure: true, supportFetchAPI: true } };
+const PARTITION = "model-picture";
+const PAGE = `${PICTURE_SCHEME.scheme}://shrink/`;
 
 export interface PictureTools {
   shrink(data: Buffer, type: string): Promise<ModelCopy>;
@@ -75,26 +80,41 @@ export function oldServicePictureWarning(views: () => Readonly<Record<string, un
 
 /** `script`: the built src/renderer/model-picture.ts. */
 export function pictureTools(script: string): PictureTools {
+  /** The picture of the shrink under way (one at a time: `picturePreparer`). */
+  let current: Buffer | null = null;
+  /** Served on the hidden page's partition only, never to another page of the app. */
+  const serve = () => {
+    const { protocol } = session.fromPartition(PARTITION);
+    if (protocol.isProtocolHandled(PICTURE_SCHEME.scheme)) return;
+    protocol.handle(PICTURE_SCHEME.scheme, (request) => {
+      if (request.url === PAGE) return new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } });
+      if (request.url === `${PAGE}picture` && current) return new Response(current as Uint8Array<ArrayBuffer>);
+      return new Response("Not found", { status: 404 });
+    });
+  };
   return {
     side(data) {
       const { width, height } = nativeImage.createFromBuffer(data).getSize();
       return Math.max(width, height);
     },
     async shrink(data, type) {
-      const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: "model-picture" } });
+      serve();
+      current = data;
+      const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: PARTITION } });
       let timer: NodeJS.Timeout | undefined;
       try {
         const made = await Promise.race([
           (async () => {
-            await window.loadURL("about:blank");
+            await window.loadURL(PAGE);
             await window.webContents.executeJavaScript(readFileSync(script, "utf8"));
-            return window.webContents.executeJavaScript(`__botlingShrinkPicture(${JSON.stringify(data.toString("base64"))}, ${JSON.stringify(type)})`) as Promise<{ mime: ModelCopy["mime"]; base64: string }>;
+            return window.webContents.executeJavaScript(`__botlingShrinkPicture(${JSON.stringify(type)})`) as Promise<{ mime: ModelCopy["mime"]; base64: string }>;
           })(),
           new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timed out")), SHRINK_TIMEOUT_MS); }),
         ]);
         return { mime: made.mime, data: Buffer.from(made.base64, "base64") };
       } finally {
         clearTimeout(timer);
+        current = null;
         window.destroy();
       }
     },
