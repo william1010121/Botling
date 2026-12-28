@@ -26,7 +26,8 @@ interface Inside {
 }
 interface AgyScript { inside: Inside; prompts: string[]; end: ((done: boolean) => void) | null }
 interface OtherScript { sent: string[]; handlers: HeadHandlers; running: boolean }
-const fixture = vi.hoisted(() => ({ agy: [] as AgyScript[], claude: [] as OtherScript[], workers: [] as { handlers: HeadHandlers }[] }));
+interface CodexScript { sent: string[]; handlers: HeadHandlers; config: { workerSink?(item: HeadItem): void } }
+const fixture = vi.hoisted(() => ({ agy: [] as AgyScript[], claude: [] as OtherScript[], codex: [] as CodexScript[], workers: [] as { handlers: HeadHandlers }[] }));
 
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
 vi.mock("../../src/core/agent/agy-worker-router", () => ({
@@ -83,7 +84,22 @@ vi.mock("../../src/core/agent/head", async (original) => {
   }
   return { ...await original<object>(), ClaudeHead };
 });
+vi.mock("../../src/core/agent/codex", async (original) => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  class CodexHead {
+    readonly engine = "codex"; readonly capabilities = HEAD_CAPABILITIES.codex;
+    running = false; pid = 0; exited = Promise.resolve(); completionDependencies = []; sent: string[] = [];
+    constructor(readonly config: { sessionId: string; workerSink?(item: HeadItem): void }, readonly handlers: HeadHandlers) { fixture.codex.push(this); }
+    start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
+    send(text: string) { this.sent.push(text); }
+    steer() { return false; } offerInsert() { return false; } withdrawInsert() { return true; } interrupt() {} answer() {}
+    finish() { if (!this.running) return; this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
+    async terminate() { this.finish(); return { killed: [], forced: false }; }
+  }
+  return { ...await original<object>(), CodexHead };
+});
 import { Bot } from "../../src/core/bot";
+import { CodexThreads } from "../../src/core/agent/codex";
 import { botPrompts } from "../../src/core/prompts";
 import { mainProfile } from "../../src/core/store/workspace";
 import { fake, foreign } from "../helpers/typed-fakes";
@@ -104,17 +120,19 @@ const workerDone = (text = "memory.md is updated.") => fixture.workers.at(-1)!.h
 const bots: Bot[] = [];
 afterEach(async () => {
   for (const bot of bots.splice(0)) await bot.shutdown({ tidy: false }).catch(() => {});
-  fixture.agy.length = fixture.claude.length = fixture.workers.length = 0;
+  fixture.agy.length = fixture.claude.length = fixture.codex.length = fixture.workers.length = 0;
   vi.restoreAllMocks();
 });
 
-function rig(engine: "agy" | "claude" = "agy", options: { quitTidyMs?: number; tidyTimeoutMs?: number } = {}) {
+function rig(engine: "agy" | "claude" | "codex" = "agy", options: { quitTidyMs?: number; tidyTimeoutMs?: number } = {}) {
   const folder = tempDir("agy-sleep-wait"), profile = mainProfile(folder);
   mkdirSync(profile.storeDir, { recursive: true }); mkdirSync(profile.folder, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", agyModel: "m", heads: { engines: [engine], answerWith: engine } }));
   const bot = new Bot({ profile, deferStartup: true, ledger: fake<never>({ record() {}, forget() {} } as never),
     headConfig: (_p, c) => ({ ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }),
     agyConfig: (_p, c) => ({ ...c, command: "/never-spawned", transport: "acp", acpHome: join(folder, "acp") }),
+    codexConfig: (_p, c) => ({ command: "/never-spawn", cwd: folder, threads: new CodexThreads(join(folder, "threads")), sessionId: c.sessionId, resume: c.resume, model: c.codexModel, effort: c.effort,
+      instructions: c.systemPrompt }),
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }), emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1_000, interruptGraceMs: 10, ...options });
   bots.push(bot);
   const wake = () => foreign<{ ensureHead(): AgentHead }>(bot).ensureHead();
@@ -202,6 +220,153 @@ describe("the idle sleep of an Antigravity bot", () => {
     expect(status(id)).toBe("running"); expect(head.running).toBe(true); expect(fixture.agy).toHaveLength(1);
     endTurn(script!, "Yes.");
     await until(() => bot.records.some((record) => record.role === "bot" && record.text === "Yes."), { what: "the reply" });
+  });
+});
+
+/** You ask for something; the coordinator hands it to an ordinary worker and ends its turn. */
+async function ordinary(bot: Bot): Promise<{ id: string; done(text: string): void }> {
+  bot.send("Build the sales report");
+  await until(() => fixture.agy[0]?.end, { what: "your turn" });
+  const { inside } = fixture.agy[0]!, args = { name: "Sales report", instructions: "Build the sales report." };
+  inside.bridge.grant("botling_app_handoff", args);
+  const { task_id } = await inside.bridge.invoke("app_handoff", args);
+  endTurn(fixture.agy[0]!, "A worker is on it.");
+  await settled();
+  const worker = fixture.workers.at(-1)!;
+  return { id: task_id, done: (text) => worker.handlers.onItem(result(text)) };
+}
+/** The coordinator's turn `turn` shows run `run` of worker `id`; it checks the report off and says `words`. */
+async function answers(id: string, turn: number, run: number, words: string) {
+  const [script] = fixture.agy;
+  await until(() => script!.prompts.length >= turn && script!.end, { what: `the report turn (${turn})` });
+  expect(script!.prompts[turn - 1]).toContain(`task_id="${id}" run="${run}"`);
+  const args = { task_id: id, run, outcome: "complete", evidence: "done" };
+  script!.inside.bridge.grant("botling_app_task_checkpoint", args);
+  await script!.inside.bridge.invoke("app_task_checkpoint", args);
+  endTurn(script!, words);
+  await settled();
+}
+const reportOf = (bot: Bot, id: string) => bot.workers.workerViews.get(id)?.report.state;
+const shown = (bot: Bot) => bot.records.filter((record) => record.role === "bot").map((record) => record.text);
+
+// 2026-12-29 (review of 9c7d8b69c): an ordinary worker's report went out too as the tidy's hidden turn: "The sales report is ready: 42." was
+// acknowledged and never shown.
+describe("a worker the tidy did not start", () => {
+  /** A quit with that worker at work, its tidy turn under way. */
+  async function quitting(quitTidyMs: number) {
+    const { bot, status } = rig("agy", { quitTidyMs }), worker = await ordinary(bot), quit = bot.shutdown(), script = fixture.agy[0]!;
+    await until(() => script.prompts.length === 2 && script.end, { what: "the tidy" });
+    return { bot, status, worker, quit, script };
+  }
+
+  it("does not hold up a quit", async () => {
+    const { status, worker, quit, script } = await quitting(2_500), from = Date.now();
+    endTurn(script, "OK");
+    await quit;
+    expect(Date.now() - from).toBeLessThan(1_500);
+    expect(status(worker.id)).toBe("interrupted");
+  });
+
+  it("that ends right after a quit's tidy turn is not reported to nobody", async () => {
+    const { bot, worker, quit, script } = await quitting(1_500);
+    endTurn(script, "OK");
+    await settled();
+    worker.done("SALES RESULT: 42");
+    await quit;
+    expect(script.prompts).toHaveLength(2);
+    expect(["none", "pending"]).toContain(reportOf(bot, worker.id));
+  });
+
+  it("that ends during a quit's tidy turn keeps its report for the next start", async () => {
+    const { bot, worker, quit, script } = await quitting(1_500);
+    worker.done("SALES RESULT: 42");
+    await settled();
+    endTurn(script, "OK");
+    await quit;
+    expect(script.prompts).toHaveLength(2);
+    expect(reportOf(bot, worker.id)).toBe("pending");
+  });
+
+  it("does not come along with the memory worker's report, nor keep it back", async () => {
+    const { bot, worker, quit, script } = await quitting(1_500);
+    worker.done("SALES RESULT: 42");
+    const id = await handsOff(script, 2);
+    await settled();
+    expect(script.prompts).toHaveLength(2);
+    workerDone();
+    await until(() => script.prompts.length === 3, { what: "the memory worker's report" });
+    expect(script.prompts[2]).not.toContain("SALES RESULT");
+    await readsReport(script, id, 3);
+    await quit;
+    expect(reportOf(bot, id)).toBe("acknowledged");
+    expect(reportOf(bot, worker.id)).toBe("pending");
+  });
+
+  it.each(["while the tidy waits", "during the tidy turn"])("answers your follow-up %s: the sleep is put off and the answer shows", async (when) => {
+    const { bot } = rig("agy", { tidyTimeoutMs: 3_000 }), worker = await ordinary(bot), script = fixture.agy[0]!;
+    worker.done("SALES RESULT: 42");
+    await answers(worker.id, 2, 1, "Ready: 42.");
+    const slept = bot.sleep();
+    await until(() => script.prompts.length === 3 && script.end, { what: "the tidy" });
+    const ask = () => bot.workers.commandWorker(worker.id, { kind: "message", text: "Add the March numbers" });
+    if (when === "during the tidy turn") {
+      expect(await ask()).toMatchObject({ ok: true });
+      endTurn(script, "OK");
+    } else {
+      await handsOff(script, 3);
+      await settled();
+      expect(await ask()).toMatchObject({ ok: true });
+    }
+    const followUp = fixture.workers.at(-1)!;
+    await slept;
+    expect(script.inside.running).toBe(true); expect(bot.tidying).toBe(false);
+    followUp.handlers.onItem(result("MARCH RESULT: 7"));
+    await answers(worker.id, 4, 2, "March added: 7.");
+    expect(shown(bot)).toContain("March added: 7.");
+    expect(reportOf(bot, worker.id)).toBe("acknowledged");
+  });
+
+  it("shows on a Codex bot too, whose head starts the report turn itself", async () => {
+    const { bot, wake } = rig("codex", { quitTidyMs: 1_500 });
+    wake();
+    const [head] = fixture.codex, tell = (item: HeadItem) => head!.handlers.onItem(item);
+    bot.send("Build the sales report");
+    await until(() => head!.sent.length === 1, { what: "your turn" });
+    const id = "13571234-1234-4234-8234-123456789012";
+    head!.config.workerSink!({ kind: "subagentStarted", id, description: "Sales report", type: "codex-worker", prompt: "Build it", background: true });
+    tell({ kind: "managedPending", pending: true });
+    tell({ kind: "assistantText", text: "A worker is on it." } as HeadItem);
+    tell(result("A worker is on it."));
+    const quit = bot.shutdown();
+    await until(() => head!.sent.length === 2, { what: "the tidy" });
+    tell(result("OK"));
+    tell({ kind: "backgroundTurn", taskId: id, run: 1 });
+    tell({ kind: "assistantText", text: "The sales report is ready: 42." } as HeadItem);
+    tell(result("The sales report is ready: 42."));
+    tell({ kind: "managedPending", pending: false });
+    await quit;
+    expect(shown(bot)).toContain("The sales report is ready: 42.");
+  });
+});
+
+describe("the memory worker's own report", () => {
+  it("stays hidden when it comes after your messages put the sleep off", async () => {
+    const { bot, wake } = rig(), script = () => fixture.agy[0]!;
+    wake();
+    const slept = bot.sleep(), id = await handsOff(script());
+    await settled();
+    bot.send("Are you there?");
+    await slept;
+    await until(() => script().prompts.length === 2 && script().end, { what: "your message" });
+    endTurn(script(), "Yes.");
+    await settled();
+    const before = bot.records.length;
+    workerDone();
+    await readsReport(script(), id, 3);
+    await until(() => bot.headRun.idleTimer, { what: "the idle clock" });
+    expect(reportOf(bot, id)).toBe("acknowledged");
+    expect(bot.records).toHaveLength(before);
+    expect(shown(bot)).toEqual(["Yes."]);
   });
 });
 
