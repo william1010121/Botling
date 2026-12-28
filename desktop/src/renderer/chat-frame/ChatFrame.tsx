@@ -21,7 +21,7 @@ import { nativeEditor, postToChat as postToPrimaryChat, observeEditorLayout } fr
 import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
-import { bindingsFor, commandBindings, tabShortcutFor } from "../../contract/shortcuts";
+import { tabShortcutFor } from "../../contract/shortcuts";
 import { Command, type ApprovalAskView, type BotView, type MessageView, type SubagentView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
@@ -29,7 +29,7 @@ import { WorkspaceStore } from "../store";
 import { chatState, chatStyleSetting, stamp, subagentState } from "../payload";
 import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
-import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
+import { chatLinkOffered, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
 import { PASSIVE_CHAT_QUERY } from "../../editor-host-wire";
 import { CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
@@ -41,7 +41,7 @@ import { FloatingChat, floatChatMessage, resendFloatChrome } from "../FloatingCh
 import { focusComposer, runPluginCommand } from "../rail-parts";
 import { runIfDiscuss } from "../discuss";
 import { leaveMarks } from "../app-shared";
-import { setComponentTokens } from "../../../../Web/src/component-tokens";
+import { useChatPagePushes } from "./page-pushes";
 
 // What the chat page says, checked a field at a time. Numbers as `typeof` had them (any number).
 const isText = guard(z.string());
@@ -181,38 +181,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     return () => { live = false; chartRef.current = undefined; };
   }, [client, store, channel, excerptTicket, excerptBot]);
 
-  // Plugins' web parts, asked for again whenever the library changes (only what changed reloads in the page).
-  const plugins = useSyncExternalStore(store.subscribe, () => store.getView().plugins);
-  const lastSpecs = useRef("");
-  const pluginsFailed = useRef(false);
-  const pluginsAsk = useRef(0);
-  const pushPlugins = useCallback(() => {
-    const seq = ++pluginsAsk.current;
-    void client.request({ type: "plugins.web" }).then((result) => {
-      if (seq === pluginsAsk.current) pluginsFailed.current = false;
-      const text = JSON.stringify(result.specs);
-      const target = frame.current?.contentWindow;
-      if ((!editor() && !target) || !ready.current || text === lastSpecs.current) return;
-      lastSpecs.current = text;
-      const message: ShellMessage = { botling: "plugins", specs: result.specs };
-      postToChat(message);
-    }, () => { if (seq === pluginsAsk.current) pluginsFailed.current = true; });
-  }, [client, editor, postToChat]);
-  useEffect(() => { if (ready.current) pushPlugins(); }, [pushPlugins, plugins]);
-  // Retry a failed plugins.web on chat switch without re-asking when the last ask succeeded.
-  const shownBotId = view.chat?.botId;
-  useEffect(() => { if (ready.current && pluginsFailed.current) pushPlugins(); }, [pushPlugins, shownBotId]);
-  // The component tokens plugins set: this page's own pages (the Note tab's cards) are built with them from now on, and the chat page, which
-  // draws the chat's, Board's and pins' frames, is told the whole set (again when it reloads), so frames on screen change at once.
-  const tokenText = JSON.stringify(plugins?.componentTokens ?? {});
-  const pushTokens = useCallback(() => postToChat({ botling: "componentTokens", tokens: store.getView().plugins?.componentTokens ?? {} }), [store, postToChat]);
-  useEffect(() => { setComponentTokens(JSON.parse(tokenText)); if (ready.current) pushTokens(); }, [pushTokens, tokenText]);
-  // The chat page relays the app's keys too, so it is told which they are (again when it reloads).
-  const savedShortcuts = useSyncExternalStore(store.subscribe, () => store.getView().settings?.shortcuts);
-  const shortcutBindings = useMemo(() => bindingsFor(savedShortcuts), [savedShortcuts]);
-  const pluginKeys = useMemo(() => commandBindings(keybindingsOf(plugins), savedShortcuts), [plugins, savedShortcuts]);
-  const pushShortcuts = useCallback(() => postToChat({ botling: "shortcuts", bindings: shortcutBindings, commands: pluginKeys }), [shortcutBindings, pluginKeys, postToChat]);
-  useEffect(() => { if (ready.current) pushShortcuts(); }, [pushShortcuts]);
+  const { lastSpecs, pushPlugins, pushTokens, pushShortcuts } = useChatPagePushes({ client, store, editor, postToChat, frame, ready, view });
 
   useShellFocusRecovery(frame, editor, passive);
 
