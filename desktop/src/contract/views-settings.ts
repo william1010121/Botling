@@ -229,7 +229,7 @@ export const SettingsView = z.strictObject({
   agyPermissionSessions: z.array(z.object({sessionId:z.string(), mode:z.enum(["default","yolo"]), state:z.enum(["negotiating","ready","active","stopped","error"]), message:z.string()})).default([]),
   /** How many Claude workers of one bot may be at work at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
   claudeWorkerLimit: z.number().int().min(1).max(CLAUDE_WORKER_LIMIT_MAX).default(4),
-  /** Per model ("<engine>/<model id>"), how long an idle worker may wait for a follow-up (seconds, or "none"); left out: its measured default (contract/worker-cache-window.ts). */
+  /** Per model ("<engine>/<model id>"), how long an idle worker may wait for a follow-up (seconds, or "none"); left out: its default, measured or 50 minutes (contract/worker-cache-window.ts). */
   workerCacheWindow: WorkerCacheWindow.optional(),
   codexWorkersFollow: z.boolean(),
   codexWorkers: z.strictObject({ model: z.string().max(200).nullable(), effort: Effort.nullable(), fast: z.boolean().nullable() }),

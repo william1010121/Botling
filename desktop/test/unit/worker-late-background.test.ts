@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { workerCacheWindowMs } from "../../src/contract/worker-cache-window";
 import { BACKGROUND_WAIT_CAP_MS, backgroundCapDecision } from "../../src/core/agent/background-cap";
-import { CLAUDE_WORKER_KEEP_ALIVE_MS, claudeLateWindowMs } from "../../src/core/agent/claude-workers";
+import { CLAUDE_WORKER_KEEP_ALIVE_MS } from "../../src/core/agent/claude-workers";
 import { ClaudeHead, type HeadConfig } from "../../src/core/agent/head";
 import { endNotices, HELD_WAKE_REASON, LATE_RETRY_MS, outputTail } from "../../src/core/agent/late-background";
 import { WAIT_WAKE_LEAD, WORKER_COLD_SENTENCE } from "../../src/core/prompt-arch/notes";
@@ -609,7 +609,7 @@ describe("a held report behind a command that says nothing more", () => {
 
 /** The options the bot builds from the user's saved `workerCacheWindow`. */
 const saved = (config: Record<string, number | "none">): Parameters<typeof claudeHarness>[1] => ({
-  keepAliveFor: (model) => workerCacheWindowMs(config, "claude", model), lateWindowFor: (model) => claudeLateWindowMs(config, model),
+  keepAliveFor: (model) => workerCacheWindowMs(config, "claude", model),
 });
 const LONG = { command: "soak", run_in_background: true, timeout: 7_200_000 };
 /** The head's cap hook for a background Bash, as the CLI would ask it. */
@@ -628,7 +628,7 @@ describe("which Claude workers have the late path, and so no cap", () => {
     await wait();
     expect(h.reports.at(-1)!.text).toContain(WORKER_COLD_SENTENCE);
     expect(head.sent).toHaveLength(1);
-    // Nothing set stays "no limit" for a follow-up: it is not refused.
+    // The app's own sendToWorker has no window check (app_send_message has: worker-cache-window.test.ts).
     await wait(2 * 3600_000);
     await h.workers.sendToWorker(task_id, "one more thing");
     expect(h.workers.core.get(task_id)!.status).toBe("running");

@@ -99,8 +99,8 @@ export interface WorkerCoreOptions {
   waits?: WorkerWaits;
   /** False: no still-running notes (a satellite's own core: the origin's record of the run keeps that clock). Default: on. */
   watchRuns?: boolean;
-  /** Per model, ms an idle worker keeps a warm cache (settings.json `workerCacheWindow`); app_send_message past it is refused. Null/absent: no limit. */
-  cacheWindowMs?(engine: Engine, model: string): number | null;
+  /** Per model (null: not known), ms an idle worker keeps a warm cache (settings.json `workerCacheWindow`); app_send_message past it is refused. Null: no limit; absent: no check. */
+  cacheWindowMs?(engine: Engine, model: string | null): number | null;
 }
 
 /**
@@ -111,7 +111,7 @@ export interface WorkerCoreOptions {
 export type ChoiceReceipt = WorkerChoice & {
   engine?: Engine; usesDefault: boolean; default?: WorkerChoice & { engine?: Engine }; engineDefault?: WorkerChoice; defaultNote?: string;
 };
-// host: R13 receiptHost; continued: the report writer used within the hour took the job as its next run (same task_id).
+// host: R13 receiptHost; continued: the recent report writer (REPORT_WRITER_KEEP_MS and its cache window) took the job as its next run (same task_id).
 export interface HandoffResult extends Partial<ChoiceReceipt> { accepted: true; task_id: string; run: number; host?: string; continued?: true }
 export interface MessageArgs { task_id?: unknown; run?: unknown; message?: unknown }
 export interface MessageResult { task_id: string; run: number; status: "steered" | "accepted"; /** The last run's report, not given before this one started. */ unread_report?: string }

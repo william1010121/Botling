@@ -228,8 +228,9 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       return steered ? { ok: true, how: "steered", run: r.run } : { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
     }, () => WorkerCore.BUSY);
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
-    // The app's wake after a wait obeys the cache window as the coordinator's messages do: cold, its owner starts a fresh worker.
-    if (words.startsWith(WAIT_WAKE_LEAD)) {
+    // Codex's app_send_message (`supersedes`; it does not come through `message()`) and the app's wake after a wait obey the
+    // cache window as `message()` does: cold, a fresh worker is to be started. The user's own words always go on.
+    if (supersedes || words.startsWith(WAIT_WAKE_LEAD)) {
       try { refuseColdCache(r, this.now(), this.options.cacheWindowMs, this.ranModelSources(r)); }
       catch (error) { return { ok: false, cold: true, reason: (error as Error).message }; }
     }
@@ -337,8 +338,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     if (!r || r.status !== "running" || !live || live.done) throw new Error("This worker's run is not under way. Nothing is waiting.");
     if (!waits || r.startedBy) throw new Error("app_wait is not available to this worker: wait for the job inside your run.");
     const request = parseWaitArgs(args, this.now());
-    const model = ranModel(r, this.ranModelSources(r));
-    const window = model ? this.options.cacheWindowMs?.(r.engine, model) : null;
+    const window = this.options.cacheWindowMs?.(r.engine, ranModel(r, this.ranModelSources(r)));
     if (window && window > 0 && !request.handover && request.until - this.now() > window)
       throw new Error(`handover is required: max_minutes goes past your ${Math.round(window / 60_000)}-minute cache window, so a fresh worker may be the one to collect the result. Give a file path or one line saying what to collect and where. Nothing is waiting.`);
     const run = r.run;
@@ -689,7 +689,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     return receipt(sent.run, sent.how);
   }
 
-  private ranModelSources(r: WorkerLedgerRecord): RanModelSources {
+  protected ranModelSources(r: WorkerLedgerRecord): RanModelSources {
     return { receipt: () => this.receipts.get(r)?.model, resolve: model => this.modelId(r.engine, model), fallback: () => this.workerDefault(r.engine)?.model };
   }
 

@@ -1,12 +1,12 @@
 // Settings → Models & workers → (an engine) → Worker cache window: per model, how long an idle worker may wait for a
 // follow-up before its prompt cache is likely cold (settings.json `workerCacheWindow`, contract/worker-cache-window.ts).
 // One folded line under the engine's table; opened, one row per model of that engine with a compact dropdown: its
-// default (the measured window, or no limit), No limit, a preset, or a custom number of seconds.
+// default (the measured window, else 50 min), No limit, a preset, or a custom number of seconds.
 import React, { useState } from "react";
 import type { SettingsChange, SettingsView } from "../contract";
 import type { ModelDiscovery } from "../contract/model-discovery";
 import {
-  WORKER_CACHE_WINDOW_DEFAULTS, WORKER_CACHE_WINDOW_MAX_SECONDS, WORKER_CACHE_WINDOW_MIN_SECONDS, workerCacheDefaultSeconds, workerCacheKeys,
+  WORKER_CACHE_WINDOW_DEFAULT_SECONDS, WORKER_CACHE_WINDOW_DEFAULTS, WORKER_CACHE_WINDOW_MAX_SECONDS, WORKER_CACHE_WINDOW_MIN_SECONDS, workerCacheDefaultSeconds, workerCacheKeys,
   type CacheEngine, type WorkerCacheValue,
 } from "../contract/worker-cache-window";
 
@@ -34,16 +34,17 @@ export function cacheWindowModels(engine: CacheEngine, saved: Readonly<Record<st
   return [...rows].map(([id, label]) => ({ id, label }));
 }
 
-/** What `model` has when its own entry is left out: a saved family choice, else the measured default, else no limit. */
+/** What `model` has when its own entry is left out: a saved family choice, else its default (measured, else 50 min). Null: no limit. */
 function inherited(engine: CacheEngine, model: string, saved: Readonly<Record<string, unknown>>): { seconds: number | null; from: "family" | "measured" | null } {
-  const [, family] = workerCacheKeys(engine, model);
+  const keys = workerCacheKeys(engine, model);
+  const [, family] = keys;
   if (family && Object.hasOwn(saved, family)) {
     const value = saved[family];
     if (value === "none") return { seconds: null, from: "family" };
     if (typeof value === "number") return { seconds: value, from: "family" };
   }
-  const measured = workerCacheDefaultSeconds(engine, model);
-  return { seconds: measured, from: measured === null ? null : "measured" };
+  const measured = keys.some((key) => Object.hasOwn(WORKER_CACHE_WINDOW_DEFAULTS, key));
+  return { seconds: workerCacheDefaultSeconds(engine, model), from: measured ? "measured" : null };
 }
 
 function ModelRow({ engine, model, label, saved, change }: { engine: CacheEngine; model: string; label: string; saved: Readonly<Record<string, unknown>>; change: Change }) {
@@ -93,7 +94,8 @@ export function WorkerCacheWindowRows({ engine, settings, change, discovery, kno
   const custom = Object.keys(saved).filter((key) => key.startsWith(`${engine}/`)).length;
   const measured = Object.keys(WORKER_CACHE_WINDOW_DEFAULTS).some((key) => key.startsWith(`${engine}/`));
   const models = open ? cacheWindowModels(engine, saved, discovery, known) : [];
-  const summary = [measured ? "measured defaults" : "no limit by default", ...(custom ? [`${custom} custom`] : [])].join(" · ");
+  const fallback = windowLabel(WORKER_CACHE_WINDOW_DEFAULT_SECONDS);
+  const summary = [measured ? `measured defaults, else ${fallback}` : `${fallback} by default`, ...(custom ? [`${custom} custom`] : [])].join(" · ");
   return (
     <section className="mw-card mw-cache" aria-label="Worker cache window">
       <div className="mw-rows">
@@ -101,7 +103,7 @@ export function WorkerCacheWindowRows({ engine, settings, change, discovery, kno
           <button type="button" className="mw-cache-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
             <span>Worker cache window <span className="settings-hint mw-own-diff">· {summary}</span>
               <span className="settings-hint">How long an idle worker may wait for a follow-up before its prompt cache is likely cold.
-                Past it the bot hands off a fresh worker instead of resuming.{engine === "claude" ? " A Claude worker’s process also ends then (otherwise after 50 min)." : ""}</span></span>
+                Past it the bot hands off a fresh worker instead of resuming.{engine === "claude" ? ` A Claude worker’s process also ends then (with No limit, after ${fallback}).` : ""}</span></span>
             <span className="settings-hint">{open ? "Hide ▴" : "Show ▾"}</span>
           </button>
           {open && <div className="mw-own-list mw-cache-list">

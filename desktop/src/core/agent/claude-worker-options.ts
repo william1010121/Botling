@@ -57,12 +57,11 @@ export interface ClaudeWorkersOptions {
   /** How long a worker's process stays after a result for a quick follow-up (default CLAUDE_WORKER_KEEP_ALIVE_MS, 50 minutes). */
   keepAliveMs?: number;
   /**
-   * The worker cache window for a worker's Claude model (settings.json `workerCacheWindow`), in ms: when set, its process
-   * stays that long after a result instead of `keepAliveMs`; null (no limit set for the model): `keepAliveMs`.
+   * The worker cache window for a worker's Claude model (settings.json `workerCacheWindow`), in ms: its process stays that
+   * long after a result instead of `keepAliveMs`, and a background command's end past it goes to the owner (the late
+   * path). Null (no limit): `keepAliveMs`, and the late path is off.
    */
   keepAliveFor?(model: string | null): number | null;
-  /** The window of the late path (a background command's end past it goes to the owner); null: off. Left out: `keepAliveFor`. */
-  lateWindowFor?(model: string | null): number | null;
   /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
   settleMs?: number;
   /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */

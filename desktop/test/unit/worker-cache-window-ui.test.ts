@@ -48,14 +48,14 @@ it("shows each model's default, saves one model's choice, and Default takes it o
     // Folded: one line that says what is set.
     expect(host.querySelector("select")).toBeNull();
     expect(host.textContent).toContain("Worker cache window");
-    expect(host.textContent).toContain("measured defaults · 1 custom");
+    expect(host.textContent).toContain("measured defaults, else 50 min · 1 custom");
     await click(host.querySelector(".mw-cache-toggle")!);
-    // The family's own saved choice; its efforts inherit it; Hydrogen shows its measured default; Neon has no limit.
+    // The family's own saved choice; its efforts inherit it; Hydrogen shows its measured default; Neon has the 50 minutes.
     expect(select("gemini-helium").value).toBe("300");
     expect(select("gemini-helium-high").value).toBe("");
     expect(select("gemini-helium-high").options[0]!.textContent).toBe("Default · 5 min (family)");
     expect(select("gemini-4-hydrogen").options[0]!.textContent).toBe("Default · 2 min (measured)");
-    expect(select("gemini-4-neon-low").options[0]!.textContent).toBe("Default · no limit");
+    expect(select("gemini-4-neon-low").options[0]!.textContent).toBe("Default · 50 min");
     // A preset, then No limit, then back to the default: each saves that one model's entry.
     await pick(select("gemini-4-neon-low"), "2700");
     await pick(select("gemini-helium-high"), "none");
@@ -79,6 +79,20 @@ it("shows each model's default, saves one model's choice, and Default takes it o
   } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });
 
+it("says Codex's 50 minutes, and a family's saved No limit as what an effort inherits", async () => {
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  setReactActEnvironment(true);
+  const settings = settingsView({ workerCacheWindow: { "codex/gpt-x": "none" } }) as SettingsView;
+  try {
+    await act(async () => root.render(createElement(WorkerCacheWindowRows, { engine: "codex", settings, discovery: null, change: async () => true, known: [{ id: "gpt-y", label: "Y" }, { id: "gpt-x-high", label: "X" }] })));
+    expect(host.textContent).toContain("· 50 min by default · 1 custom");
+    await click(host.querySelector(".mw-cache-toggle")!);
+    const blank = (model: string) => (host.querySelector(`select[aria-label="Cache window for ${model}"]`) as HTMLSelectElement).options[0]!.textContent;
+    expect(blank("gpt-y")).toBe("Default · 50 min");
+    expect(blank("gpt-x-high")).toBe("Default · no limit (family)");
+  } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
+});
+
 it("sits under the chosen engine's table on the Models & workers page, folded", async () => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   setReactActEnvironment(true);
@@ -87,10 +101,11 @@ it("sits under the chosen engine's table on the Models & workers page, folded", 
     await act(async () => root.render(createElement(SettingsSheet, { client, settings: settingsView({}), bot: null, bots: [], plugins: null, initialSection: "models", onClose() {} })));
     const section = host.querySelector('section[aria-label="Worker cache window"]')!;
     expect(section).not.toBeNull();
-    // Claude: no measured default, so no limit unless the user sets one; its process note is shown.
-    expect(section.textContent).toContain("no limit by default");
-    expect(section.textContent).toContain("50 min");
+    // Claude: no measured default, so 50 minutes unless the user sets another; its process note is shown.
+    expect(section.textContent).toContain("· 50 min by default");
+    expect(section.textContent).not.toContain("no limit by default");
+    expect(section.textContent).toContain("with No limit, after 50 min");
     await click(section.querySelector(".mw-cache-toggle")!);
-    expect(section.querySelector('select[aria-label="Cache window for opus"]')).not.toBeNull();
+    expect((section.querySelector('select[aria-label="Cache window for opus"]') as HTMLSelectElement).options[0]!.textContent).toBe("Default · 50 min");
   } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });

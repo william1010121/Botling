@@ -47,7 +47,7 @@ export interface AgyConfig {
   effort?: string | null;
   /**
    * The worker cache window for a worker's model (settings.json `workerCacheWindow`, contract/worker-cache-window.ts), in ms,
-   * read as each worker starts; null: no limit. Absent: none. Its workers inherit it.
+   * read as each worker starts; null: no limit (the user's "none"). Absent: no window. Its workers inherit it.
    */
   cacheWindowMs?: (engine: "agy" | "codex", model: string | null) => number | null;
   /** A worker's run_command soft wait (agy-mcp.ts `agyCommandWaitMs`), set as it starts; absent: the plain 120 s. */
