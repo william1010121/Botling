@@ -408,11 +408,14 @@ describe("Codex workers on the shared core", () => {
 });
 
 describe("a Codex coordinator's follow-up and the worker cache window", () => {
-  /** A core that checks the window as the bot wires it, on a clock the test moves; one worker that has reported, not shown yet. */
+  /**
+   * A core wired as the bot wires it (the worker preset names the model a worker ran on; the window is looked up by it),
+   * on a clock the test moves; one worker that has reported, not shown yet.
+   */
   function reported(saved: Record<string, unknown> = {}) {
     let time = 1_000_000;
     const h = session({ workerModel: "gpt-x", workerCore: (options) => new WorkerCore({ ...options, now: () => time,
-      cacheWindowMs: (engine, model) => workerCacheWindowMs(saved, engine, model) }) });
+      workerPreset: () => ({ model: "gpt-x", effort: null }), cacheWindowMs: (engine, model) => workerCacheWindowMs(saved, engine, model) }) });
     h.coordinatorTurn();
     const task = h.worker();
     h.finish("w1", "wt1", "First answer.");
