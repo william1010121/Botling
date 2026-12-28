@@ -1,6 +1,6 @@
 // M4a: the engine layer of Claude's heads and workers (src/core/agent/engine-layer.ts): the user's own Claude layer is not read,
-// only the app's MCP server (and the plugins') is, the engine tools Botling never uses and the Artifact tool are off, and only a
-// haiku worker a handoff designates keeps Artifact. A trial for the folders of settings `promptLayout.v2`; M8 flips the default.
+// only the app's MCP server (and the plugins') is, and the engine tools Botling never uses (Artifact among them) are off.
+// A session with Bash has no Grep or Glob. A trial for the folders of settings `promptLayout.v2`; M8 flips the default.
 // Claude only (L-023): Codex and Antigravity have their own isolation and get none of these flags.
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { ClaudeHead, headArguments, type HeadConfig } from "../../src/core/agent/head";
-import { APP_WORKERS_OFF_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLayerCarry, engineLayerFor, isHaikuModel, pluginMcpServers, splitCarry, ARTIFACT_SKILLS, ENGINE_OFF_SKILLS, engineSkillOverrides } from "../../src/core/agent/engine-layer";
+import { APP_WORKERS_OFF_TOOLS, BASH_SEARCH_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLayerCarry, engineLayerFor, pluginMcpServers, splitCarry, ENGINE_OFF_SKILLS, engineSkillOverrides, HEAD_USER_ONLY_SKILLS, WORKER_NAME_ONLY_SKILLS, WORKER_OFF_SKILLS, workerPluginDirs } from "../../src/core/agent/engine-layer";
 import { CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { appTools } from "../../src/core/app-tools/registry";
 import { COMMON_SKILLS_PLUGIN, claudeSkillFolders, commonSkillsRoot } from "../../src/core/plugins/engine-skills";
@@ -23,7 +23,7 @@ const roots: string[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "botling-engine-layer-")); roots.push(dir); return dir; };
 afterAll(() => { for (const dir of roots) rmSync(dir, { recursive: true, force: true }); });
 
-const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash", "Artifact"] };
+const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
 const app = { appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_APP_TOOLS } };
 const flag = (args: string[], name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const list = (args: string[], name: string) => flag(args, name)?.split(",") ?? [];
@@ -73,25 +73,25 @@ describe("which folders get the engine layer (settings promptLayout.v2)", () => 
 });
 
 describe("a head's arguments", () => {
-  it("without the layer: none of its flags, nothing disallowed beyond what it had (a non-trial folder is as before)", () => {
+  it("without the layer: none of its flags, nothing disallowed beyond what it had and the two search tools (it has Bash)", () => {
     const plain = headArguments({ ...base, ...app, pluginDirs: ["/plug"], agentGuard: "no" });
     for (const gone of LAYER_FLAGS) expect(plain).not.toContain(gone);
-    expect(list(plain, "--disallowedTools")).toEqual(["AskUserQuestion", "Agent", "Task"]);
-    expect(list(plain, "--allowedTools")).toContain("Artifact");
+    expect(list(plain, "--disallowedTools")).toEqual(["AskUserQuestion", "Agent", "Task", "Grep", "Glob"]);
     expect(plain).not.toContain("--settings");
     expect(headArguments({ ...base, ...app, pluginDirs: ["/plug"], agentGuard: "no", engineLayer: false })).toEqual(plain);
     // Even its carried settings and plugin servers are inert without it.
     expect(headArguments({ ...base, ...app, pluginDirs: ["/plug"], agentGuard: "no", userSettings: { autoCompactWindow: 1 }, pluginMcp: { x: {} } })).toEqual(plain);
   });
-  it("with the layer: only the project's and local settings, only the named MCP servers, the engine tools and Artifact off, the common plugin dirs kept", () => {
+  it("with the layer: only the project's and local settings, only the named MCP servers, the engine tools off, the common plugin dirs kept", () => {
     const args = headArguments({ ...base, ...app, pluginDirs: ["/plug/a", "/plug/b"], agentGuard: "no", engineLayer: true });
     expect(flag(args, "--setting-sources")).toBe("project,local");
     expect(args.filter((arg) => arg === "--strict-mcp-config")).toHaveLength(1);
-    expect(ENGINE_OFF_TOOLS).toHaveLength(13);
+    expect(ENGINE_OFF_TOOLS).toHaveLength(14);
+    expect(ENGINE_OFF_TOOLS).toContain("Artifact");
     // The head keeps TaskStop; SendMessage is off with the Agent guard (the app runs the subagents).
     expect(ENGINE_OFF_TOOLS).not.toContain("TaskStop");
     expect(APP_WORKERS_OFF_TOOLS).toEqual(["SendMessage"]);
-    expect(list(args, "--disallowedTools")).toEqual(["AskUserQuestion", "Agent", "Task", ...ENGINE_OFF_TOOLS, "SendMessage", "Artifact"]);
+    expect(list(args, "--disallowedTools")).toEqual(["AskUserQuestion", "Agent", "Task", ...ENGINE_OFF_TOOLS, "SendMessage", ...BASH_SEARCH_TOOLS]);
     expect(list(args, "--disallowedTools")).not.toContain("TaskStop");
     expect(args.flatMap((arg, i) => arg === "--plugin-dir" ? [args[i + 1]] : [])).toEqual(["/plug/a", "/plug/b"]);
     // Botling's own MCP server is the one in --mcp-config, so strict mode still serves the app's tools, and they stay allowed.
@@ -100,16 +100,21 @@ describe("a head's arguments", () => {
     // No hooks, plugins or skills come from the user's file: the only settings given are the app's own skill switches.
     expect(Object.keys(JSON.parse(flag(args, "--settings")!))).toEqual(["skillOverrides"]);
   });
-  it("keeps the Artifact tool only when told (a designated haiku worker); the engine tools stay off", () => {
-    const args = headArguments({ ...base, ...app, engineLayer: true, keepArtifact: true });
-    expect(list(args, "--disallowedTools")).toEqual(["AskUserQuestion", ...ENGINE_OFF_TOOLS]);
-    expect(list(args, "--disallowedTools")).not.toContain("Artifact");
+  it("a session with Bash has no Grep or Glob (searches go through rg); one without Bash keeps them", () => {
+    expect(BASH_SEARCH_TOOLS).toEqual(["Grep", "Glob"]);
+    const off = (config: Partial<HeadConfig>) => list(headArguments({ ...base, ...app, ...config }), "--disallowedTools").filter((tool) => (BASH_SEARCH_TOOLS as readonly string[]).includes(tool));
+    expect(off({})).toEqual(["Grep", "Glob"]);
+    expect(off({ engineLayer: true })).toEqual(["Grep", "Glob"]);
+    expect(off({ tools: ["Read", "Bash"] })).toEqual(["Grep", "Glob"]);
+    expect(off({ tools: ["Read", "Grep", "Glob"] })).toEqual([]);
+    expect(off({ disallowedTools: ["Bash"] })).toEqual([]);
+    expect(off({ harmless: true })).toEqual([]);
   });
   it("SendMessage stays on in the hidden native-subagent mode (no Agent guard), and a worker (guarded) never has it", () => {
     const native = list(headArguments({ ...base, ...app, engineLayer: true }), "--disallowedTools");
     expect(native).not.toContain("SendMessage");
     expect(native).not.toContain("TaskStop");
-    expect(native).toEqual(expect.arrayContaining([...ENGINE_OFF_TOOLS, "Artifact"]));
+    expect(native).toEqual(expect.arrayContaining([...ENGINE_OFF_TOOLS]));
     expect(list(headArguments({ ...base, ...app, engineLayer: true, agentGuard: "no" }), "--disallowedTools")).toContain("SendMessage");
   });
   it("hands the plugins' own MCP servers over beside the app's (strict mode drops them), and nothing but the app's without any", () => {
@@ -166,10 +171,24 @@ describe("a head's arguments", () => {
 
 describe("the built-in skills hidden with the layer", () => {
   const skills = (config: Partial<HeadConfig>) => JSON.parse(flag(headArguments({ ...base, ...app, ...config }), "--settings") ?? "{}").skillOverrides as Record<string, string> | undefined;
-  it("turns off only the listed ones, keeps the Artifact ones for a worker that has the tool, and nothing without the layer", () => {
-    expect(skills({ engineLayer: true })).toEqual(Object.fromEntries([...ENGINE_OFF_SKILLS, ...ARTIFACT_SKILLS].map((name) => [name, "off"])));
-    expect(Object.keys(skills({ engineLayer: true, keepArtifact: true })!)).toEqual([...ENGINE_OFF_SKILLS]);
+  it("a head: the unused ones off (the Artifact ones among them), the doubled ones left to the user's /name; nothing without the layer", () => {
+    expect(ENGINE_OFF_SKILLS).toEqual(expect.arrayContaining(["artifact-design", "artifact-diagramming", "artifact-capabilities"]));
+    expect(skills({ engineLayer: true })).toEqual(Object.fromEntries([
+      ...ENGINE_OFF_SKILLS.map((name) => [name, "off"]), ...HEAD_USER_ONLY_SKILLS.map((name) => [name, "user-invocable-only"]),
+    ]));
     expect(skills({})).toBeUndefined();
+  });
+  it("a worker: further built-ins off and claude-api by name alone", () => {
+    expect(skills({ engineLayer: true, workerSkills: true })).toEqual(Object.fromEntries([
+      ...[...ENGINE_OFF_SKILLS, ...WORKER_OFF_SKILLS].map((name) => [name, "off"]), ...WORKER_NAME_ONLY_SKILLS.map((name) => [name, "name-only"]),
+    ]));
+  });
+  it("autoMemory: false turns Claude Code's auto-memory off through --settings, with the layer or without; a head says nothing", () => {
+    const setting = (config: Partial<HeadConfig>) => JSON.parse(flag(headArguments({ ...base, ...app, ...config }), "--settings") ?? "{}").autoMemoryEnabled;
+    expect(setting({ autoMemory: false })).toBe(false);
+    expect(setting({ autoMemory: false, engineLayer: true })).toBe(false);
+    expect(setting({ engineLayer: true })).toBeUndefined();
+    expect(setting({})).toBeUndefined();
   });
   it("leaves a project's own skill or command of the same name, in the folder or above it", () => {
     const project = temp();
@@ -190,7 +209,7 @@ describe("the head config from settings (core-process.ts), per folder", () => {
     const dataDir = temp();
     if (settings) writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
     const options = coreProcessOptions({ env: { BOTLING_AGENT: "claude", BOTLING_HARMLESS: "0", BOTLING_CORE_PROBE: "1", ...(claudeConfig ? { CLAUDE_CONFIG_DIR: claudeConfig } : {}) }, dataDir, outDir: dataDir, emit() {}, log() {}, node: null, sealer: null, app: undefined as never });
-    const profile = { folder, tools: ["Read", "Artifact", "Bash"], disallowedTools: [] } as never;
+    const profile = { folder, tools: ["Read", "Bash"], disallowedTools: [] } as never;
     return options.headConfig!(profile, { sessionId: "s", resume: false, systemPrompt: "", pluginDirs: ["/plug"], pluginMcp: { plugin_a_b: { command: "x" } }, ...session } as never) as HeadConfig;
   };
   it("a folder in promptLayout.v2 gets the layer; another folder, or none listed, does not", () => {
@@ -198,17 +217,17 @@ describe("the head config from settings (core-process.ts), per folder", () => {
     const eeg = join(dir, "eeg"), botling = join(dir, "botling"), other = join(dir, "other");
     for (const folder of [eeg, botling, other]) mkdirSync(folder);
     const claudeConfig = temp();
-    writeFileSync(join(claudeConfig, "settings.json"), JSON.stringify({ autoCompactWindow: 123456, apiKeyHelper: "/bin/key", env: { HTTPS_PROXY: "http://proxy:1", CLAUDE_CODE_ARTIFACT: "0" }, hooks: { Stop: [] }, enabledPlugins: { x: true }, mcpServers: { y: {} }, language: "中文" }));
+    writeFileSync(join(claudeConfig, "settings.json"), JSON.stringify({ autoCompactWindow: 123456, apiKeyHelper: "/bin/key", env: { HTTPS_PROXY: "http://proxy:1" }, hooks: { Stop: [] }, enabledPlugins: { x: true }, mcpServers: { y: {} }, language: "中文" }));
     const settings = { promptLayout: { v2: [eeg, botling] } };
     for (const folder of [eeg, botling]) {
       const config = configFor(settings, folder, {}, claudeConfig);
       expect(config).toMatchObject({ engineLayer: true, userSettings: { autoCompactWindow: 123456, apiKeyHelper: "/bin/key" }, pluginMcp: { plugin_a_b: { command: "x" } }, pluginDirs: ["/plug"] });
       // Only what is wanted is carried (no hooks, plugins, MCP servers or language of the user's file), and the head has no Artifact tool.
+      expect(config.env).not.toHaveProperty("CLAUDE_CODE_ARTIFACT");
       expect(Object.keys(config.userSettings!).sort()).toEqual(["apiKeyHelper", "autoCompactWindow"]);
       // Its env is the process's environment (not an argument), under the app's own variables.
-      expect(config.env).toMatchObject({ HTTPS_PROXY: "http://proxy:1", CLAUDE_CODE_ARTIFACT: "1" });
+      expect(config.env).toMatchObject({ HTTPS_PROXY: "http://proxy:1" });
       expect(JSON.stringify(headArguments({ ...config, ...app }))).not.toContain("proxy:1");
-      expect(config.allowedTools).not.toContain("Artifact");
       expect(config.allowedTools).toContain("Read");
       const args = headArguments({ ...config, ...app });
       expect(flag(args, "--setting-sources")).toBe("project,local");
@@ -218,7 +237,6 @@ describe("the head config from settings (core-process.ts), per folder", () => {
       expect(config.engineLayer).toBeUndefined();
       expect(config.userSettings).toBeUndefined();
       expect(config.env).not.toHaveProperty("HTTPS_PROXY");
-      expect(config.allowedTools).toContain("Artifact");
       for (const gone of LAYER_FLAGS) expect(headArguments({ ...config, ...app })).not.toContain(gone);
     }
   });
@@ -228,119 +246,65 @@ describe("a worker's arguments (claude-workers.ts)", () => {
   const layered: HeadConfig = { command: "claude", cwd: "/elsewhere", sessionId: "coordinator", resume: true, allowedTools: ["Read", "Bash"], disallowedTools: ["WebSearch"], model: "opus", effort: "high", engineLayer: true, userSettings: { autoCompactWindow: 1 }, pluginMcp: { p: {} } };
   const argv = (head: { config: HeadConfig }) => headArguments(head.config);
 
-  it("has no Artifact tool, the engine tools off and the layer's flags, whatever it is asked", async () => {
+  it("has no Artifact, Grep or Glob, the engine tools off, no auto-memory and the worker's skill list", async () => {
     const h = claudeHarness(undefined, { base: layered });
     await h.workers.tool("app_handoff", { instructions: "Do it" });
     const config = h.heads[0]!.config;
-    expect(config).toMatchObject({ engineLayer: true, keepArtifact: false });
+    expect(config).toMatchObject({ engineLayer: true, workerSkills: true, autoMemory: false });
     expect(config.allowedTools).toEqual(["Read", "Bash"]);
     const args = argv(h.heads[0]!);
     expect(flag(args, "--setting-sources")).toBe("project,local");
     expect(args).toContain("--strict-mcp-config");
-    expect(list(args, "--disallowedTools")).toEqual(expect.arrayContaining(["WebSearch", "SendMessage", "TaskStop", "Monitor", "Artifact", "Workflow", "NotebookEdit"])); // (TaskStop and Monitor: a worker's own list, claude-workers.ts)
-    expect(list(args, "--allowedTools")).not.toContain("Artifact");
+    expect(list(args, "--disallowedTools")).toEqual(expect.arrayContaining(["WebSearch", "SendMessage", "TaskStop", "Monitor", "Artifact", "Workflow", "NotebookEdit", "Grep", "Glob"])); // (TaskStop and Monitor: a worker's own list, claude-workers.ts)
+    const settings = JSON.parse(flag(args, "--settings")!);
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(settings.skillOverrides).toEqual(engineSkillOverrides("/elsewhere", true));
   });
-  it("a designated haiku worker (artifact: true, model haiku) keeps Artifact; the other workers of the same bot do not", async () => {
-    const h = claudeHarness(undefined, { base: layered });
-    await h.workers.tool("app_handoff", { instructions: "Publish the page", model: "haiku", artifact: true });
-    await h.workers.tool("app_handoff", { instructions: "Research", model: "haiku" });
-    await h.workers.tool("app_handoff", { instructions: "Implement", model: "sonnet" });
-    const [pages, plain, sonnet] = h.heads;
-    expect(pages!.config).toMatchObject({ keepArtifact: true, model: "haiku" });
-    expect(pages!.config.allowedTools).toContain("Artifact");
-    expect(list(argv(pages!), "--disallowedTools")).not.toContain("Artifact");
-    // Allowed without asking too (the layered head's own list has none: core-process removed it), once.
-    expect(list(argv(pages!), "--allowedTools").filter((tool) => tool === "Artifact")).toEqual(["Artifact"]);
-    expect(list(argv(pages!), "--disallowedTools")).toEqual(expect.arrayContaining(["Workflow", "SendMessage"]));
-    for (const head of [plain!, sonnet!]) {
-      expect(head.config.allowedTools).not.toContain("Artifact");
-      expect(list(argv(head), "--allowedTools")).not.toContain("Artifact");
-      expect(list(argv(head), "--disallowedTools")).toContain("Artifact");
-    }
+  it("without the layer a worker has none of its flags, and still no auto-memory", async () => {
+    const h = claudeHarness(undefined, { base: { ...layered, engineLayer: undefined, userSettings: undefined, pluginMcp: undefined } });
+    await h.workers.tool("app_handoff", { instructions: "x" });
+    const config = h.heads[0]!.config;
+    expect(config).toMatchObject({ autoMemory: false });
+    expect(config).not.toHaveProperty("workerSkills");
+    for (const gone of LAYER_FLAGS) expect(argv(h.heads[0]!)).not.toContain(gone);
+    expect(JSON.parse(flag(argv(h.heads[0]!), "--settings")!)).toMatchObject({ autoMemoryEnabled: false });
   });
-  it("a full Claude model id of haiku is haiku too; the bot's subagent model counts when the handoff names none", async () => {
-    expect(["haiku", "haiku[1m]", "claude-haiku-5-5"].map(isHaikuModel)).toEqual([true, true, true]);
-    expect(["sonnet", "claude-sonnet-5-5", "claude-opus-5-5", "my-haiku", "", null, undefined].map(isHaikuModel)).toEqual([false, false, false, false, false, false, false]);
-    const h = claudeHarness(undefined, { base: layered, subagentModel: () => "claude-haiku-5-5" });
-    await h.workers.tool("app_handoff", { instructions: "Page", artifact: true });
-    expect(h.heads[0]!.config.keepArtifact).toBe(true);
+  it("is not mounted a plugin folder that holds only skills it has no use for; the chart, common, special and Maintainer ones and any folder with more stay", () => {
+    const root = temp();
+    const plugin = (name: string, ...more: string[]) => {
+      const dir = join(root, name);
+      for (const part of [".claude-plugin", "skills", ...more]) mkdirSync(join(dir, part), { recursive: true });
+      writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
+      return dir;
+    };
+    const kept = [plugin("botling-bundled"), plugin("botling-common"), plugin("botling-special"), plugin("botling-maintainer"), plugin("with-hooks", "hooks"), plugin("with-agents", "agents"), join(root, "not-there")];
+    const dropped = [plugin("botling-cards"), plugin("botling-note")];
+    expect(workerPluginDirs([...dropped, ...kept])).toEqual(kept);
   });
-  it("a designated worker keeps Artifact in its next process while its model stays haiku, and loses it when the model is no longer haiku (checked again at the spawn)", async () => {
-    let model = "claude-haiku-5-5";
-    const h = claudeHarness(undefined, { base: layered, subagentModel: () => model });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Page", artifact: true }) as { task_id: string };
-    const first = h.heads[0]!;
-    expect(first.config.keepArtifact).toBe(true);
-    h.say(first, { kind: "init", sessionId: first.config.sessionId });
-    h.result(first, "One.");
-    first.finish();
-    expect(h.workers.sendToWorker(task_id, "Again")).toMatchObject({ ok: true });
-    const second = h.heads[1]!;
-    expect(second.config).toMatchObject({ keepArtifact: true, resume: true });
-    expect(list(argv(second), "--allowedTools")).toContain("Artifact");
-    h.say(second, { kind: "init", sessionId: second.config.sessionId });
-    h.result(second, "Two.");
-    second.finish();
-    // The bot's subagent model changed (Settings) since the handoff: the designation no longer holds.
-    model = "sonnet";
-    expect(h.workers.sendToWorker(task_id, "Third")).toMatchObject({ ok: true });
-    const third = h.heads[2]!;
-    expect(third.config.keepArtifact).toBe(false);
-    expect(third.config.allowedTools).not.toContain("Artifact");
-    expect(list(argv(third), "--disallowedTools")).toContain("Artifact");
-  });
-  it("artifact: true on any other model is refused and nothing is started (no model, sonnet, opus, an agent definition's)", async () => {
-    const h = claudeHarness(undefined, { base: layered });
-    for (const args of [{ instructions: "x", artifact: true }, { instructions: "x", artifact: true, model: "sonnet" }, { instructions: "x", artifact: true, model: "opus" }, { instructions: "x", artifact: true, model: "claude-sonnet-5-5" }]) {
-      await expect(h.workers.tool("app_handoff", args)).rejects.toThrow(/haiku/);
-    }
-    expect(h.heads).toHaveLength(0);
-    expect(h.workers.listWorkers()).toHaveLength(0);
-  });
-  it("only a true boolean designates (a string or a number from a model is not)", async () => {
-    const h = claudeHarness(undefined, { base: layered });
-    for (const artifact of ["true", 1, "yes", {}]) await h.workers.tool("app_handoff", { instructions: "x", model: "haiku", artifact });
-    expect(h.heads.map((head) => head.config.keepArtifact)).toEqual([false, false, false, false]);
-  });
-  it("without the layer a worker is as before: Artifact stays, none of the flags, and artifact: true changes nothing", async () => {
-    const h = claudeHarness(undefined, { base: { ...layered, allowedTools: ["Read", "Bash", "Artifact"], engineLayer: undefined, userSettings: undefined, pluginMcp: undefined } });
-    await h.workers.tool("app_handoff", { instructions: "x", model: "haiku", artifact: true });
-    await h.workers.tool("app_handoff", { instructions: "y", model: "haiku" });
-    for (const head of h.heads) {
-      expect(head.config.allowedTools).toEqual(["Read", "Bash", "Artifact"]);
-      for (const gone of LAYER_FLAGS) expect(argv(head)).not.toContain(gone);
-      expect(list(argv(head), "--disallowedTools")).not.toContain("Artifact");
-    }
-  });
-  it("the designation outlives a restart of the app: it is in the saved record and read back (a follow-up run keeps the tool), and an undesignated worker has no such key", async () => {
-    const h = claudeHarness(undefined, { base: layered });
-    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Page", model: "haiku", artifact: true }) as { task_id: string };
-    const other = await h.workers.tool("app_handoff", { instructions: "Plain", model: "haiku" }) as { task_id: string };
-    const saved = JSON.parse(readFileSync(join(h.dir, "claude-workers.json"), "utf8")).workers as { id: string }[];
-    expect(saved.find((w) => w.id === task_id)).toMatchObject({ artifact: true });
-    expect(saved.find((w) => w.id === other.task_id)).not.toHaveProperty("artifact");
-    expect(fromLegacyClaude(saved.find((w) => w.id === task_id))!.engineData.artifact).toBe(true);
-    expect(fromLegacyClaude(saved.find((w) => w.id === other.task_id))!.engineData).not.toHaveProperty("artifact");
-    expect(toLegacyClaude(fromLegacyClaude(saved.find((w) => w.id === task_id))!)).toMatchObject({ artifact: true });
+  it("a saved record of before 2026-12-28 with `artifact` still loads, and the field is not carried on (CS-25)", () => {
+    const id = "00000000-0000-4000-8000-000000000001", sessionId = "00000000-0000-4000-8000-000000000002";
+    const old = { id, sessionId, run: 1, instructions: "Page", status: "completed", sessionStarted: true, model: "haiku", artifact: true };
+    const read = fromLegacyClaude(old)!;
+    expect(read).toMatchObject({ id, status: "completed" });
+    expect(read.engineData).not.toHaveProperty("artifact");
+    expect(toLegacyClaude(read)).toMatchObject({ id });
+    expect(toLegacyClaude(read)).not.toHaveProperty("artifact");
   });
 });
 
 describe("what the other engines get (L-023: one probe per engine profile)", () => {
-  it("app_handoff's artifact parameter is Claude's only: Codex and Antigravity coordinators are never told about it", () => {
-    const props = (provider: "claude" | "codex" | "agy") => Object.keys((appTools(provider).find((tool) => tool.name === "app_handoff")!.inputSchema as { properties: object }).properties);
-    expect(props("claude")).toContain("artifact");
-    expect(props("codex")).not.toContain("artifact");
-    expect(props("agy")).not.toContain("artifact");
-    const schema = (appTools("claude").find((tool) => tool.name === "app_handoff")!.inputSchema as any).properties.artifact;
-    expect(schema.type).toBe("boolean");
-    expect(schema.description).toMatch(/haiku/);
+  it("no engine's app_handoff has an artifact parameter", () => {
+    for (const provider of ["claude", "codex", "agy"] as const) {
+      const schema = appTools(provider).find((tool) => tool.name === "app_handoff")!.inputSchema as { properties: object };
+      expect(Object.keys(schema.properties), provider).not.toContain("artifact");
+    }
   });
   it("the Claude flags are built only by headArguments: no other engine's config type or launcher mentions them", async () => {
     const { readdirSync } = await import("node:fs");
     const dir = join(__dirname, "../../src/core/agent");
     for (const file of readdirSync(dir).filter((name) => /^(codex|agy)[\w-]*\.ts$/.test(name))) {
       const text = readFileSync(join(dir, file), "utf8");
-      expect(text, file).not.toMatch(/setting-sources|strict-mcp-config|engineLayer|keepArtifact/);
+      expect(text, file).not.toMatch(/setting-sources|strict-mcp-config|engineLayer|workerSkills|autoMemory/);
     }
   });
 });

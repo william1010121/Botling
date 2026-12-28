@@ -22,7 +22,6 @@ export const LANGUAGES = ["en", "zh-Hant"] as const;
 /** The component editor's model when none (or a value that is not a Claude model) is saved. */
 export const DEFAULT_COMPONENT_EDITOR_MODEL = "sonnet";
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export const RESULT_PUBLISHING = ["artifactUnlessSensitive", "localOnly", "artifactAlways"] as const;
 export const STALL_CHOICES = [5, 10, 15, 30, 60, 0];
 
 export type RawSettings = Record<string, unknown>;
@@ -102,7 +101,6 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     componentEditorModel: claudeModelOrNull(raw.componentEditorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL,
     reportWriter: reportWriter(raw),
     engineDefaults: engineDefaultsFor(raw),
-    resultPublishing: oneOf(RESULT_PUBLISHING, raw.resultPublishingChoice) ?? "artifactUnlessSensitive",
     stallReminderMinutes: stall !== null && stall >= 0 ? stall : 15,
     rightPanelCollapsed: bool(raw.rightPanelCollapsed, false),
     railCollapsed: bool(raw.railCollapsed, false),
@@ -240,7 +238,6 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     case "agyWorkerEffort": if (change.value === null || (EFFORTS_BY_ENGINE.agy as readonly string[]).includes(change.value)) set("agyWorkerEffortDefault", change.value); break;
     case "componentEditorModel": set("componentEditorModel", change.value); break;
     case "reportWriter": set("reportWriter", change.value); break;
-    case "resultPublishing": set("resultPublishingChoice", change.value); break;
     case "stallReminderMinutes": set("stallReminderMinutes", change.value); break;
     case "rightPanelCollapsed": set("rightPanelCollapsed", change.value); break;
     case "railCollapsed": set("railCollapsed", change.value); break;

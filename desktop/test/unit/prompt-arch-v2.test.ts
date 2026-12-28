@@ -37,7 +37,7 @@ const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
   siteToolsFolder: "/data/browser-tools",
 };
 
-interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null; artifactTool?: boolean }
+interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
   const engine = options.engine ?? "claude";
@@ -50,7 +50,6 @@ function context(name: string, options: Options = {}) {
       : options.heads || undefined;
   const input: NormalInput = normalize({
     profile, engine, parentName: k.parent ? "botling" : null,
-    ...(options.artifactTool ? { artifactTool: true } : {}),
     ...(options.rules ? { rules: options.rules } : {}),
     ...(heads ? { heads } : {}),
     ...(options.tree ? { workingFolder: options.tree } : {}),
@@ -64,8 +63,6 @@ function context(name: string, options: Options = {}) {
 }
 const v2 = (name: string, options: Options = {}) => context(name, options);
 const textOf = (name: string, options: Options = {}) => composeSystem(v2(name, options)).text;
-/** A head whose session has the Artifact tool (the engine layer is off for its folder). */
-const withTool = (name: string) => textOf(name, { artifactTool: true });
 const HEADS = ["manager", "own", "sub", "sub-job", "plugin-sub"] as const;
 const ALL_V2_ROLES = [...HEADS, "main", "maintainer"] as const;
 
@@ -275,29 +272,15 @@ describe("what the sections say", () => {
     expect(section("reply", composeClaudeWorker({ coordinatorName: "BotA" }).text)).toContain("Findings to relay go in your final message, not a .md file.");
   });
 
-  it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {
-    const engine = section("engine", withTool("manager"));
+  it("B20: <engine> says the reply rules win over Claude Code's own defaults, and a page is a local HTML file", () => {
+    const engine = section("engine");
     expect(engine).toContain("Where Claude Code's own guidance differs from this text, this text applies");
     expect(engine).toContain("never to publish finished work unasked");
     expect(engine).toContain("The Agent tool is off");
-    expect(engine).toContain("Artifact tool (private by default)");
-    expect(engine).toContain("when the content is sensitive");
-    const local = (publishing: "localOnly" | "artifactAlways") => {
-      const profile = { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" };
-      const input = normalize({ profile, results: publishing, artifactTool: true });
-      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES })).text;
-    };
-    expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
-    expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
-    expect(section("engine", local("artifactAlways"))).not.toContain("sensitive");
-    // Without the tool (the engine layer, the default) a page is a local file and /design is not offered.
-    const off = section("engine");
-    expect(off).toContain("You have no Artifact tool: a page is a single HTML file");
-    expect(off).toContain("app_handoff (artifact: true)");
-    expect(off).not.toContain("published with the Artifact tool");
+    expect(engine).toContain("A page is a single HTML file");
     for (const name of ["manager", "main", "maintainer"] as const) {
+      expect(textOf(name), name).not.toMatch(/Artifact tool|claude\.ai/);
       expect(section("actions", textOf(name)), name).not.toContain("/design");
-      expect(section("actions", withTool(name)), name).toContain('"/design": make a Claude Design');
     }
   });
 
@@ -308,7 +291,6 @@ describe("what the sections say", () => {
     expect(actions).not.toMatch(/<sub-bot|<remove-sub-bot|sub bot/);
     expect(actions).not.toContain("<component name=");
     expect(actions).not.toContain("<suggest-component name=");
-    // Four lines without the Artifact tool: /design is the fifth.
     expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(4);
     // The syntax of the moved parts is not here.
     expect(text).not.toContain('subagents="task_id');
@@ -410,8 +392,8 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
 
   it("<state>: the archive's files start with \"[date time] Who:\"", () => {
     expect(section("state")).toContain('each message starting "[date time] Who:"');
-    // User decision 2026-12-18: a Claude head Greps its archive itself; app_archive_search is the Codex and Antigravity heads'.
-    expect(section("state")).toContain("Grep it when you need something older than memory, and Read only the lines around a match");
+    // User decision 2026-12-18: a Claude head searches its archive itself (rg since 2026-12-28); app_archive_search is the Codex and Antigravity heads'.
+    expect(section("state")).toContain("search it with `rg --no-ignore` (a plain rg skips everything under .bot/) when you need something older than memory, and Read only the lines around a match");
     expect(section("state")).not.toContain("app_archive_search");
   });
 
@@ -991,7 +973,6 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
 
   it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + <remove-bot>; never <card>, <show>, <component>, <plugin>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
     const text = textOf("manager", { engine: "agy", slots: withPluginSlots([REPORT]) });
-    expect(v2("manager", { engine: "agy" }).flags.publishing).toBe("localOnly");
     for (const expected of [
       "app_handoff", "app_send_message", "task_id and run", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",

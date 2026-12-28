@@ -299,7 +299,7 @@ describe("review R12 after R11: a cancel names the whole worker, keys are per ru
   });
 });
 
-describe("host: head only, never with isolated_git / role / subagent_type / artifact (no chaining)", () => {
+describe("host: head only, never with isolated_git / role / subagent_type (no chaining)", () => {
   it("refuses host from any caller that is not a head, with nothing recorded or sent", async () => {
     const { core, host, store } = setup();
     // A worker's or a model's JSON cannot carry the head's mark.
@@ -312,7 +312,7 @@ describe("host: head only, never with isolated_git / role / subagent_type / arti
     expect(host.sent).toEqual([]);
   });
 
-  it.each(["isolated_git", "role", "subagent_type", "artifact"])("refuses host together with %s", async (param) => {
+  it.each(["isolated_git", "role", "subagent_type"])("refuses host together with %s", async (param) => {
     const { core, host, store } = setup();
     await expect(headHandoff(core, { instructions: "x", host: PLACE, [param]: param === "isolated_git" ? true : "something" })).rejects.toThrow(new RegExp(`host does not go with ${param}`));
     expect(store.records).toEqual([]);

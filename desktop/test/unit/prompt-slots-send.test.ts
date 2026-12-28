@@ -39,7 +39,6 @@ function send(run: (command: unknown) => string | null, known: unknown[] = comma
   return new Stub(host as never);
 }
 const lines = (text: string) => text.split("\n");
-const resultsRule = (text: string) => lines(text).find((line) => line.includes("Results meant for the user")) ?? "";
 
 describe("CoreSend.promptSlots(): what an entry's engines and abilities do on the way to the text", () => {
   it("forwards engines and requires: the picture line the plugin gives is told to Claude and Codex heads, never to Antigravity's", () => {

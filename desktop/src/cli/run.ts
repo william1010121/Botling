@@ -74,11 +74,11 @@ export function parseArgs(argv: string[], readText: (file: string) => string = (
   };
 }
 
-/** settings.json for a run with nobody present: no update checks, results kept local, permissions as asked. */
+/** settings.json for a run with nobody present: no update checks, permissions as asked. */
 export function runSettings(args: Pick<RunArgs, "bypass" | "worktrees">): Record<string, unknown> {
   return {
     claudeBypassPermissions: args.bypass, codexBypassPermissions: args.bypass,
-    resultPublishingChoice: "localOnly", updateCheckEnabled: false,
+    updateCheckEnabled: false,
     ...(args.worktrees ? {} : { worktreesEnabled: false }),
   };
 }

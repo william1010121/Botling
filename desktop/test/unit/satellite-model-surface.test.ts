@@ -93,7 +93,7 @@ describe("CS-18: host and places reach only a head that may name a host", () => 
   });
 
   it("review R13: each form's host description names only parameters that form has (CS-18)", () => {
-    const refused = ["isolated_git", "role", "subagent_type", "artifact"]; // R12 NOT_WITH_HOST
+    const refused = ["isolated_git", "role", "subagent_type"]; // R12 NOT_WITH_HOST
     for (const provider of PROVIDERS) {
       const properties = handoff(appTools(provider, { satellites: true }))!.inputSchema.properties as Record<string, unknown>;
       const description = hostDescription(provider);
@@ -340,7 +340,7 @@ describe("CS-20: every sentence of the host description is a guard", () => {
       /runs in that folder on that machine and cannot see this machine's files/, // where it runs, what it cannot see
       /This chat stays here: its report comes back to you here/, // the chat stays here
       /cannot start workers of its own/, // no further handoff
-      /^Not with (subagent_type or artifact|isolated_git or role)\.$/, // what it never goes with (R12 NOT_WITH_HOST, this form's own)
+      /^Not with (subagent_type|isolated_git or role)\.$/, // what it never goes with (R12 NOT_WITH_HOST, this form's own)
       /Omit host to run the worker here/, // the default
     ];
     for (const sentence of sentences) expect(guards.some((g) => g.test(sentence)), sentence).toBe(true);

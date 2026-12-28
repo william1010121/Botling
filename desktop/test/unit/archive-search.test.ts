@@ -206,14 +206,14 @@ describe("app_archive_search reaches the Codex and Antigravity heads; a Claude h
     expect(isBotTool(ARCHIVE_SEARCH_TOOL)).toBe(true);
   });
 
-  it("the wake note names the tool for Codex and Antigravity, and Grep on the month files for Claude", () => {
+  it("the wake note names the tool for Codex and Antigravity, and rg on the month files for Claude", () => {
     const wake = recentChatNote("/p/.bot/archive", "[12/15, 08:00] User: hi");
     expect(wake).toContain("app_archive_search");
     expect(wake).toContain("/p/.bot/archive");
     expect(wake).not.toContain("Grep");
     expect(wake).toContain("You were asleep since");
     const claude = recentChatNote("/p/.bot/archive", "[12/15, 08:00] User: hi", true);
-    expect(claude).toContain("Grep your chat archive's month files (/p/.bot/archive/YYYY-MM.md)");
+    expect(claude).toContain("search your chat archive's month files (/p/.bot/archive/YYYY-MM.md) with `rg --no-ignore`");
     expect(claude).not.toContain("app_archive_search");
   });
 
@@ -221,7 +221,7 @@ describe("app_archive_search reaches the Codex and Antigravity heads; a Claude h
     const records: ChatRecord[] = Array.from({ length: 20 }, (_, n) => ({ id: `r${n}`, role: "user", text: `${n} ${"words ".repeat(100)}`, date: toSwiftDate(Date.UTC(2026, 11, 15, 8, n)) }));
     for (const head of ["claude", "codex", "agy", null] as const) {
       expect(recentChat(records, { archive: "/p/archive", head })).toContain("app_archive_search");
-      expect(recentChat(records, { archive: "/p/archive", head, grep: true })).toContain("Grep your chat archive");
+      expect(recentChat(records, { archive: "/p/archive", head, grep: true })).toContain("search your chat archive's month files");
     }
     const cut = recentChat(records, { archive: "/p/archive", tail: 6_000 });
     expect(cut.startsWith("(App: The last messages in this chat")).toBe(true);

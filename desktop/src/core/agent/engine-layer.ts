@@ -8,8 +8,9 @@
 //                                      skills, plugins, hooks, agents) is not read
 //   `--strict-mcp-config`               only the MCP servers named by `--mcp-config`: Botling's own (`botling`, an sdk
 //                                      server) and the ones Claude plugins of enabled Botling plugins declare
-//   `--disallowedTools <13 + Artifact>` the engine's tools Botling's bots never use, and the Artifact tool
-//   `--plugin-dir …` (as before)        the one common, app-managed skill set: the enabled plugins' skills
+//   `--disallowedTools <14>`            the engine's tools Botling's bots never use
+//   `--plugin-dir …` (as before)        the one common, app-managed skill set: the enabled plugins' skills (a worker mounts
+//                                      fewer of the skill-only ones: `workerPluginDirs`)
 // What the user's file said and Botling still wants goes into `--settings` (`userSettings`, read below).
 //
 // A trial first, like `inlineBlockGuidance`: settings.json `promptLayout.v2` names the folders that get it (the same list
@@ -19,7 +20,7 @@
 //   "all"           every bot
 //   "off"           no bot
 //   ["/path", …]    the bots whose project folder is one of these paths
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { realFolder } from "../real-folder";
@@ -44,12 +45,18 @@ export function engineLayerFor(raw: Record<string, unknown> | undefined, folder:
 /**
  * The engine's own tools a Botling bot never uses (engine-skills.md §4.1 h2: −5.4k tokens): scheduling is the app's routines,
  * notifications and worktrees are the app's and git's, and the rest are cloud, notebook and design-sync features the engine adds
- * to every session. TaskStop stays on (2026-11-20, the user: a head may stop a background task of its own).
+ * to every session, and Artifact publishes to claude.ai (a page here is always a local HTML file). TaskStop stays on (2026-11-20,
+ * the user: a head may stop a background task of its own).
  */
 export const ENGINE_OFF_TOOLS = [
   "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "CronCreate", "CronDelete", "CronList", "EnterWorktree", "ExitWorktree",
-  "RemoteTrigger", "PushNotification", "DesignSync", "NotebookEdit",
+  "RemoteTrigger", "PushNotification", "DesignSync", "NotebookEdit", "Artifact",
 ] as const;
+/**
+ * Off in any session that has Bash (head.ts, with the layer or without): searches go through `rg` there (user decision
+ * 2026-12-28), and two more schemas would say the same thing. A session without Bash keeps them.
+ */
+export const BASH_SEARCH_TOOLS = ["Grep", "Glob"] as const;
 /**
  * Off too wherever the app runs the subagents (head.ts `agentGuard`: every app-managed head and worker): SendMessage talks to native
  * subagents, which are off. In the hidden `claudeWorkers: "native"` mode (no guard) it stays.
@@ -59,35 +66,62 @@ export const APP_WORKERS_OFF_TOOLS = ["SendMessage"] as const;
 /**
  * Claude Code's built-in skills with no use inside Botling, hidden through `--settings` `skillOverrides` (their listing
  * costs ~1.2k tokens): terminal keys and interface mods, the engine's own scheduling and loops (the app's routines),
- * its Workflow tool (off), its cloud review set-up, and the one that writes permission files (a bot never does).
+ * its Workflow tool (off), its cloud review set-up, the one that writes permission files (a bot never does), and the
+ * Artifact tool's three (off).
  */
 export const ENGINE_OFF_SKILLS = [
   "keybindings-help", "plugin-authoring", "schedule", "loop", "workflow-authoring", "eval-builder", "claude-approvals", "fewer-permission-prompts",
+  "artifact-design", "artifact-diagramming", "artifact-capabilities",
 ] as const;
-/** Hidden while the Artifact tool is off. */
-export const ARTIFACT_SKILLS = ["artifact-design", "artifact-diagramming", "artifact-capabilities"] as const;
+/**
+ * A head's built-ins that double something of Botling's own (the chart skill; reviews go to workers): out of the model's
+ * list, still run by the user's `/name` ("user-invocable-only").
+ */
+export const HEAD_USER_ONLY_SKILLS = ["dataviz", "code-review", "simplify", "security-review"] as const;
+/** Further built-ins an app worker is not listed (charts, the browser, flowcharts and the project's own skills are what it uses). */
+export const WORKER_OFF_SKILLS = [...HEAD_USER_ONLY_SKILLS, "update-config", "run", "init"] as const;
+/** Listed to a worker by name alone, without the long description: the model ids and API facts it may still need. */
+export const WORKER_NAME_ONLY_SKILLS = ["claude-api"] as const;
+
+export type SkillOverride = "off" | "name-only" | "user-invocable-only";
 
 /** `skillOverrides` for a session in `cwd`. A project's own skill or command of the same name (there or above) is left alone. */
-export function engineSkillOverrides(cwd: string, keepArtifact: boolean): Record<string, "off"> {
+export function engineSkillOverrides(cwd: string, worker = false): Record<string, SkillOverride> {
   const own = (name: string): boolean => {
     for (let dir = cwd; ; dir = dirname(dir)) {
       if (existsSync(join(dir, ".claude", "skills", name)) || existsSync(join(dir, ".claude", "commands", `${name}.md`))) return true;
       if (dirname(dir) === dir) return false;
     }
   };
-  return Object.fromEntries([...ENGINE_OFF_SKILLS, ...(keepArtifact ? [] : ARTIFACT_SKILLS)].filter((name) => !own(name)).map((name) => [name, "off" as const]));
+  const all: [string, SkillOverride][] = [
+    ...ENGINE_OFF_SKILLS.map((name): [string, SkillOverride] => [name, "off"]),
+    ...(worker ? WORKER_OFF_SKILLS.map((name): [string, SkillOverride] => [name, "off"]) : HEAD_USER_ONLY_SKILLS.map((name): [string, SkillOverride] => [name, "user-invocable-only"])),
+    ...(worker ? WORKER_NAME_ONLY_SKILLS.map((name): [string, SkillOverride] => [name, "name-only"]) : []),
+  ];
+  return Object.fromEntries(all.filter(([name]) => !own(name)));
+}
+
+/** The Claude plugin folders of skills a worker uses: the chart skill, the app's common set, the bot's special skills and Maintainer's procedures. */
+const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "botling-common", "botling-special", "botling-maintainer"]);
+
+/**
+ * The `--plugin-dir` folders of an app worker. `skillOverrides` does not reach a plugin's skills (claude 2.1.358), so a
+ * folder that holds nothing but skills, of a plugin outside `WORKER_SKILL_PLUGINS`, is not mounted: reply cards, app tags,
+ * the Note's format, tickets and the other plugins' skills are the coordinator's. A folder with anything more (agents,
+ * hooks, MCP servers, commands), or one that cannot be read, is mounted as before.
+ */
+export function workerPluginDirs(dirs: readonly string[]): string[] {
+  return dirs.filter((dir) => {
+    try {
+      const holds = readdirSync(dir).filter((entry) => entry !== ".claude-plugin" && entry !== ".DS_Store");
+      if (holds.length !== 1 || holds[0] !== "skills") return true;
+      return WORKER_SKILL_PLUGINS.has(JSON.parse(readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8"))?.name);
+    } catch { return true; }
+  });
 }
 
 /** Settings keys that decide how the engine signs in or reaches its API (Claude Code's settings schema): carried as they are when they are text. */
 const AUTH_STRING_KEYS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "forceLoginMethod", "forceLoginOrgUUID"] as const;
-
-/** The Artifact tool: off for every bot and worker with the layer, except a haiku worker a handoff designates (`app_handoff`'s `artifact`). */
-export const ARTIFACT_TOOL = "Artifact";
-
-/** Whether `model` names a haiku (the alias or a full id): the only worker an `artifact` handoff may give the Artifact tool. */
-export function isHaikuModel(model: string | null | undefined): boolean {
-  return typeof model === "string" && /^(?:haiku|claude-haiku-)/.test(model);
-}
 
 /**
  * What of the user's own ~/.claude/settings.json is still wanted when its layer is not read, as `--settings` content:

@@ -4,6 +4,8 @@
 // right after Claude heads were told to Grep their chat archive themselves). A glob given to ripgrep overrides its
 // ignore rules, so the folder search works when the call names one.
 //
+// A session with Bash no longer has Grep (engine-layer.ts `BASH_SEARCH_TOOLS`; its prompt says `rg --no-ignore` for .bot/),
+// so this is for the sessions without Bash, which keep it.
 // Botling registers a PreToolUse hook (head.ts `BOT_FILES_GREP_HOOK`, matcher Grep) on every non-harmless claude
 // session, bot heads and app-managed workers alike. A Grep of a folder inside a `.bot` folder that names neither a glob
 // nor a type gets `glob: "*"` (`updatedInput`; checked on claude 2.1.340: the folder search then finds the file, and

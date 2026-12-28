@@ -158,7 +158,7 @@ describe("the / menu and keys with built-in plugins", () => {
   };
 
   it("has botling.design's /design, put in as words as before (no command runs)", () => {
-    expect(slashMenu(view())).toEqual([{ name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
+    expect(slashMenu(view())).toEqual([{ name: "design", about: "Design a screen or page as a local HTML file" }]);
   });
 
   it("keeps the built-in /design ahead of a library plugin's of the same name", () => {
@@ -166,7 +166,7 @@ describe("the / menu and keys with built-in plugins", () => {
     plugins.plugins.push({ ...plugins.plugins[0]!, name: "aaa", builtIn: false });
     plugins.slash!.push({ name: "design", about: "Another", command: "aaa.design", plugin: "aaa" });
     expect(slashMenu(plugins)).toEqual([
-      { name: "design", about: "Make a Claude Design and get its claude.ai link" },
+      { name: "design", about: "Design a screen or page as a local HTML file" },
       { name: "design (aaa)", about: "Another", command: "aaa.design" },
     ]);
   });

@@ -4,7 +4,7 @@
 //   - Section & total character budgets across all kinds × engines × flags.
 //   - Zero duplicate or near-duplicate sentences (word 5-gram Jaccard >= 0.8) across sections.
 //   - Zero dead fragments (every registered fragment in ALL_FRAGMENTS renders in >= 1 valid context).
-//   - L-023 capability probes (<card, <show, app_handoff, Artifact tool, where.mjs) across Claude/Codex/Agy/Maintainer/workers.
+//   - L-023 capability probes (<card, <show, app_handoff, where.mjs) across Claude/Codex/Agy/Maintainer/workers.
 //   - T0 static-prefix byte-identical before <bot> across distinct bots/paths.
 //   - Component catalog never enters system text; plugin slot rejection rejects unknown/disallowed slots.
 //   - Ratcheting absolutes cap outside <invariants> (protects held-out-validated <reply> prose while preventing drift).
@@ -89,7 +89,6 @@ function makeMatrixCtx(opts: {
   const input: NormalInput = normalize({
     profile: { ...prof, instructions: opts.instructions ?? null },
     language: "en",
-    results: "artifactUnlessSensitive",
     engine: opts.engine,
     heads: opts.withHeads ? { engines: ["claude", "codex"], handoffs: true } : null,
     workingFolder: opts.kind === "projectHead" && opts.withHeads ? `/tmp/wt-${opts.suffix ?? "1"}` : null,
@@ -309,9 +308,8 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                   expect(res.text, `${label}: no <card`).not.toContain("<card");
                   if (!hasComponents) expect(res.text, `${label}: no <show on agy`).not.toContain("<show");
                   if (!hasAppWorkers) expect(res.text, `${label}: no app_handoff without appWorkers`).not.toContain("app_handoff");
-                  if (engine !== "claude") {
-                    expect(res.text, `${label}: no positive Artifact publishing on non-Claude`).not.toContain("published with the Artifact tool");
-                  }
+                  // No engine has the Artifact tool since 2026-12-28: no text offers to publish with it.
+                  expect(res.text, `${label}: no Artifact publishing`).not.toContain("published with the Artifact tool");
                 }
               }
             }

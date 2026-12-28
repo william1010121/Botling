@@ -1,6 +1,6 @@
 ---
 name: cards
-description: "Show custom chat cards, interactive components, or live Board dashboards using app_component_usage, <show>, <component>, and <suggest-component>. Load when the user asks for a card, interactive component, or live Board dashboard, or before showing a listed component for a status or progress update."
+description: "Show custom chat cards, interactive components or live Board dashboards (app_component_usage, <show>, <component>, <suggest-component>). Load when the user asks for one, or before showing a listed component for a status or progress update."
 ---
 
 # Custom chat cards, interactive components & Board dashboards

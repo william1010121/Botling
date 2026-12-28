@@ -1,6 +1,6 @@
 ---
 name: research-tickets
-description: "Operate Botling research tickets: tickets asked in the 研究工單 tab (one report each, short answers citing its sections), tickets filed from chat in ticket mode, and writing full reports of either."
+description: "Operate Botling research tickets (the 研究工單 tab, ticket mode in chat) and write their full reports."
 ---
 
 # Research tickets

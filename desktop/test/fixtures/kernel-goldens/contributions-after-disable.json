@@ -192,7 +192,7 @@
     "kind": "slash",
     "plugin": "botling.design",
     "name": "design",
-    "about": "Make a Claude Design and get its claude.ai link"
+    "about": "Design a screen or page as a local HTML file"
   },
   {
     "kind": "replyTag",

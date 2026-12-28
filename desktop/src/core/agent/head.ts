@@ -9,7 +9,7 @@ const BACKGROUND_WAKE_HOOK = "botling-background-wake";
 import { BOT_FILES_GREP_HOOK, BOT_FILES_GREP_MATCHER, botFilesGrepDecision } from "./bot-files-grep";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { siteToolsGuardDecision } from "../site-tools-guard";
-import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS, engineSkillOverrides } from "./engine-layer";
+import { APP_WORKERS_OFF_TOOLS, BASH_SEARCH_TOOLS, ENGINE_OFF_TOOLS, engineSkillOverrides } from "./engine-layer";
 import { safeExternalMcpForLaunch } from "./external-mcp";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
@@ -60,12 +60,14 @@ export interface HeadConfig {
   /**
    * The engine layer (engine-layer.ts, M4a; a trial for the folders of settings `promptLayout.v2`): the user's own Claude layer
    * is not read (`--setting-sources project,local`), only the MCP servers this config names are (`--strict-mcp-config`: the app's
-   * and `pluginMcp`), the 13 engine tools Botling's bots never use and the Artifact tool are off (`--disallowedTools`), and the
+   * and `pluginMcp`), the engine tools Botling's bots never use are off (`--disallowedTools`), and the
    * common skill set is the `pluginDirs`. None in harmless mode (`--safe-mode`) and in lean mode (which is stricter).
    */
   engineLayer?: boolean;
-  /** With `engineLayer`: keep the Artifact tool (only a haiku worker an `app_handoff` with `artifact: true` designates). */
-  keepArtifact?: boolean;
+  /** With `engineLayer`: an app worker's skill list, shorter than a head's (engine-layer.ts `engineSkillOverrides`). */
+  workerSkills?: boolean;
+  /** false: Claude Code's auto-memory is off (`autoMemoryEnabled`): neither its instructions nor its index, and nothing is written. App workers. */
+  autoMemory?: boolean;
   /** With `engineLayer`: what of the user's settings file is still wanted, as `--settings` content (engine-layer.ts `engineLayerCarry`). */
   userSettings?: Record<string, unknown> | null;
   /** With `engineLayer`: MCP servers of the enabled plugins' Claude parts, by name, for `--mcp-config` (`strict` drops their own). */
@@ -165,7 +167,7 @@ export function headArguments(config: HeadConfig): string[] {
   const guard = !!config.agentGuard && !config.harmless;
   const layer = engineLayerOn(config);
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
-    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
+    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : [])] : []), ...(hasBash(config) ? BASH_SEARCH_TOOLS : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
   const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.filter((tool) => !ASKED_APP_TOOLS.has(tool.name)).map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
@@ -175,8 +177,8 @@ export function headArguments(config: HeadConfig): string[] {
   if (config.effort) args.push("--effort", config.effort);
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
   if (!config.harmless) {
-    const carried: Record<string, unknown> = layer ? { ...layerSettings(config), skillOverrides: engineSkillOverrides(config.cwd, !!config.keepArtifact) } : {};
-    const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
+    const carried: Record<string, unknown> = layer ? { ...layerSettings(config), skillOverrides: engineSkillOverrides(config.cwd, !!config.workerSkills) } : {};
+    const settings: Record<string, unknown> = { ...carried, ...(config.autoMemory === false ? { autoMemoryEnabled: false } : {}), ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
     if (layer && config.allowRules?.length) settings.permissions = layerPermissions(config, config.allowRules);
     if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
@@ -198,6 +200,11 @@ export function headArguments(config: HeadConfig): string[] {
     args.push("--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--tools", (config.harmlessTools ?? []).join(","));
   }
   return args;
+}
+
+/** Whether this process has Bash (not a harmless test session, not left out of its tool list, not disallowed). */
+function hasBash(config: HeadConfig): boolean {
+  return !config.harmless && (config.tools?.includes("Bash") ?? true) && !config.disallowedTools?.includes("Bash");
 }
 
 /** Whether the engine layer applies to this process (not in harmless mode, and a lean card process has its own, stricter flags). */
@@ -334,7 +341,7 @@ export class ClaudeHead implements HeadAdapter {
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
     const bgCap = !this.config.harmless; // background waits stay within 50 minutes, except where background-cap.ts says
-    // and Grep finds a bot's own files in its gitignored .bot folder (bot-files-grep.ts)
+    // and, in a session that still has Grep (no Bash), it finds a bot's own files in its gitignored .bot folder (bot-files-grep.ts)
     if (guard || app || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);

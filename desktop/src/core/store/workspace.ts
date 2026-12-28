@@ -25,10 +25,10 @@ export const Layout = {
 };
 
 /**
- * The tools every bot uses without asking (`BotProfile.toolbox`). Artifact publishes results to claude.ai
- * (`ResultPublishing.tool`); it is left out when results stay local (core/main.ts `headConfig`).
+ * The tools every bot uses without asking (`BotProfile.toolbox`). Glob and Grep are a session's without Bash only
+ * (agent/engine-layer.ts `BASH_SEARCH_TOOLS`).
  */
-export const TOOLBOX = ["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "Agent", "Task", "SendMessage", "Artifact"];
+export const TOOLBOX = ["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "Agent", "Task", "SendMessage"];
 
 /** Who a bot is and where it works (`BotProfile`). */
 export interface BotProfile {

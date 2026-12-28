@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { botPrompts, DEFAULT_HEADS, headsRule, isPlainOK, PAUSE_NOTE, RELAY_PREFIX, TIDY_LEAD, WAKE_LEAD, CORE_SLOT_ENTRIES, codexWorkerInstructions, desktopPrompts, type AppLanguage, type ResultPublishing } from "../../src/core/prompts";
+import { botPrompts, DEFAULT_HEADS, headsRule, isPlainOK, PAUSE_NOTE, RELAY_PREFIX, TIDY_LEAD, WAKE_LEAD, CORE_SLOT_ENTRIES, codexWorkerInstructions, desktopPrompts, type AppLanguage } from "../../src/core/prompts";
 import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_REPORT_BLOCK_RULE } from "../../src/core/prompts/delegation";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
 import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
@@ -18,14 +18,13 @@ import { desktop } from "../helpers";
 const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompts-golden.json"), "utf8"));
 
 type Role = "main" | "manager" | "bot";
-function promptsFor(role: Role, engine: "claude" | "codex", opts: { language?: AppLanguage; results?: ResultPublishing; dual?: boolean } = {}) {
+function promptsFor(role: Role, engine: "claude" | "codex", opts: { language?: AppLanguage; dual?: boolean } = {}) {
   return botPrompts({
     profile: {
       name: "Probe", role, folder: "/p/repo", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md",
       job: role === "bot" ? "Read the news at 08:00." : null, instructions: role === "manager" ? "Keep the billing API stable." : null,
     },
     language: opts.language ?? "en",
-    results: opts.results ?? "artifactUnlessSensitive",
     heads: opts.dual ? DEFAULT_HEADS : null,
     engine,
   });
@@ -70,10 +69,10 @@ describe("prompts: the memory notes (wake, tidy, handoff, resume)", () => {
     });
   }
 
-  it("the memory notes do not depend on the app language or the results setting, and a heads rule is a separate text", () => {
+  it("the memory notes do not depend on the app language, and a heads rule is a separate text", () => {
     for (const engine of ["claude", "codex"] as const) for (const role of roles) {
       const base = promptsFor(role, engine);
-      for (const other of [promptsFor(role, engine, { language: "zh-Hant" }), promptsFor(role, engine, { results: "localOnly" }), promptsFor(role, engine, { dual: true })]) {
+      for (const other of [promptsFor(role, engine, { language: "zh-Hant" }), promptsFor(role, engine, { dual: true })]) {
         for (const key of ["wake", "tidy", "handoff", "resume"] as const) expect(other[key], `${role}/${engine}/${key}`).toBe(base[key]);
       }
       expect(base.headsRule).toBe("");

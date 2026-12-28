@@ -32,7 +32,7 @@ export class StagingController {
    launch:()=>({autoMode:false,agyBypassPermissions:false,claudeBypassPermissions:false,codexBypassPermissions:false,subagentHourCache:false}),
    headConfig(){throw Error('Only ACP is available in this staging runner');},
    agyConfig:(_p,config)=>({...config,command,transport:'acp',acpHome:join(root,'acp-profile'),bypassPermissions:false}),
-   prompts:(engine,heads)=>botPrompts({profile,engine,heads,results:'localOnly'}),
+   prompts:(engine,heads)=>botPrompts({profile,engine,heads}),
    emit:event=>{this.evidence.push({at:new Date().toISOString(),event:event.type});notify();},
    log:()=>{},approvalTimeoutMs:120_000,idleMs:24*60*60_000,interruptGraceMs:1_000,
   });

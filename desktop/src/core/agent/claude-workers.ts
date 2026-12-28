@@ -26,7 +26,6 @@ import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, QUIET_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import { workerCacheUnlimited, workerCacheWindowMs } from "../../contract/worker-cache-window";
 import type { HeadItem } from "./codex";
-import { isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import { isHeldWake, LATE_RETRY_MS, type LateHost } from "./late-background";
@@ -178,11 +177,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const wanted = typeof request.args.effort === "string" && request.args.effort.trim() ? request.args.effort.trim() : null;
     const effort = claudeEffort(wanted) ?? (wanted ? null : definition?.effort ?? null);
     const ignored = [...(wanted && !claudeEffort(wanted) ? [wanted] : []), ...(!wanted && definition?.effortIgnored ? [definition.effortIgnored] : [])];
-    // `artifact: true` designates a worker that keeps the Artifact tool when workers have none (engine layer). Only a haiku one: the model is
-    // the handoff's, else its definition's, else the bot's subagent model (what `model()` would pick), and nothing else is substituted.
-    const artifact = request.args.artifact === true;
-    if (artifact && !isHaikuModel(request.model ?? definition?.model ?? this.options.subagentModel())) throw new Error('artifact: true is only for a haiku worker: also give model: "haiku". Nothing was started.');
-    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}) } };
+    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}) } };
   }
 
   /** A run into its kept-alive process takes no slot. */

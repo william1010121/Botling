@@ -4,7 +4,7 @@
 // rendered and hashed. test/fixtures/prompt-matrix.json holds the SHA-256 of each combination; a prompt change made on purpose
 // re-records the fixture (see prompt-matrix.test.ts) and says so in the commit.
 import { createHash } from "node:crypto";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type SlotEntry } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
 import { COMMAND_SLOT } from "../command-slot";
@@ -79,7 +79,6 @@ export interface MatrixCase {
   instructions: string | null;
   instructionsFile: string | null;
   tree: "none" | "tree" | "same-as-folder";
-  results: ResultPublishing;
   language: "en" | "zh-Hant";
   heads: number;
   claudeWorkers: boolean;
@@ -90,10 +89,9 @@ export interface MatrixCase {
   parentName: string | null;
 }
 
-const RESULTS: ResultPublishing[] = ["artifactUnlessSensitive", "localOnly", "artifactAlways"];
 const BASE: MatrixCase = {
   engine: "claude", desktopEngine: "claude", kind: 1, bareDesktopProfile: false, instructions: "Prefer small diffs.", instructionsFile: null, tree: "none",
-  results: "artifactUnlessSensitive", language: "en", heads: 0, claudeWorkers: true, delegation: null,
+  language: "en", heads: 0, claudeWorkers: true, delegation: null,
   sections: 2, otherRules: false, agyRuntime: true, parentName: "botling",
 };
 
@@ -112,8 +110,8 @@ export function* matrixCases(): Generator<MatrixCase> {
   // identity: who the bot is and what it is told about itself.
   for (const engine of ENGINES) for (let kind = 0; kind < KINDS.length; kind++) for (let heads = 0; heads < HEADS.length; heads++)
     for (const tree of ["none", "tree", "same-as-folder"] as const) for (const instructions of [null, "Prefer small diffs.\nSecond line."]) for (const instructionsFile of [null, "/p/instr.md"])
-      for (const results of RESULTS) for (const language of ["en", "zh-Hant"] as const)
-        yield { ...BASE, engine, desktopEngine: engine, kind, heads, tree, instructions, instructionsFile, results, language, sections: 3 };
+      for (const language of ["en", "zh-Hant"] as const)
+        yield { ...BASE, engine, desktopEngine: engine, kind, heads, tree, instructions, instructionsFile, language, sections: 3 };
   // random: everything at once.
   const rnd = seeded(SEED);
   const pick = <T,>(list: readonly T[]): T => pickFrom(rnd, list);
@@ -123,7 +121,7 @@ export function* matrixCases(): Generator<MatrixCase> {
     yield {
       engine, desktopEngine: same ? engine : pick(ENGINES), kind: Math.floor(rnd() * KINDS.length), bareDesktopProfile: rnd() < 0.2,
       instructions: pick([null, "Prefer small diffs.", "Line one.\nLine two."]), instructionsFile: pick([null, null, "/p/instr.md"]), tree: pick(["none", "none", "tree", "same-as-folder"] as const),
-      results: pick(RESULTS), language: pick(["en", "zh-Hant"] as const), heads: Math.floor(rnd() * HEADS.length),
+      language: pick(["en", "zh-Hant"] as const), heads: Math.floor(rnd() * HEADS.length),
       claudeWorkers: pick([true, true, false]), delegation: pick([null, null, "onRequest"] as const), sections: Math.floor(rnd() * SECTION_SETS.length), otherRules: rnd() < 0.15,
       agyRuntime: rnd() < 0.8, parentName: pick([null, "botling"]),
     };
@@ -149,7 +147,7 @@ export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPromp
   const attached = c.tree === "tree" ? TREE : c.tree === "same-as-folder" ? kind.folder : null;
   (globalThis as { __promptMatrixAgyRuntime?: boolean }).__promptMatrixAgyRuntime = c.agyRuntime;
   const base = botPrompts({
-    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, results: c.results, workingFolder: attached, rules,
+    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, workingFolder: attached, rules,
     parentName: kind.parent ? c.parentName : null,
   });
   const maintainer = kind.maintainer ? { checkCommand: "check-cmd", shotCommand: "shot-cmd", siteToolsFolder: "/data/browser-tools" } : null;

@@ -250,7 +250,7 @@ describe("settings (AppSettings.swift's keys)", () => {
       language: null, effectiveLanguage: "en", botLook: "cute", chatAvatarSize: null,
       subagentModel: null, subagentEffort: null, subagentHourCache: false,
       codexWorkersFollow: true, codexWorkers: { model: null, effort: null, fast: null }, componentEditorModel: "sonnet",
-      resultPublishing: "artifactUnlessSensitive", stallReminderMinutes: 15,
+      stallReminderMinutes: 15,
     });
     // A bad value falls back to its own default only.
     expect(settingsView({ languageChoice: "xx", botLookChoice: "original", codexWorkerChoice: { model: "m", effort: "turbo", fast: true } }, "en"))
