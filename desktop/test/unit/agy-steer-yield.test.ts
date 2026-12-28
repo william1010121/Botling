@@ -108,7 +108,7 @@ it('words run nothing that is not approved: an unapproved command is refused, a 
  agyCommandYield.graceMs=0;
  const h=await setup({full:false});
  h.head.offerInsert('m1','hurry');
- expect((await h.call('echo no > denied')).ran.output).toMatch(/No matching single-action user approval/);
+ expect((await h.call('echo no > denied')).ran.output).toMatch(/No matching user approval/);
  expect(existsSync(h.file('denied'))).toBe(false);
  const waiting=h.bridge.rpc('tools/call',{name:'app_wait',arguments:{command:'true'}});
  const request=await until(()=>h.items.find(i=>i.kind==='permission'),{what:'the approval card'});

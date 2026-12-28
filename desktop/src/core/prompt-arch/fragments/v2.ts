@@ -236,7 +236,7 @@ function agyEngineText(ctx: PromptContext): string {
     ? (ctx.input.heads?.handoffs
       ? "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents are unavailable, and peer handoffs use the <handoff> protocol in <work>."
       : "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents and peer handoff tags are unavailable.")
-    : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows, global plugins and component/plugin commands are unavailable. Do not substitute another engine silently.";
+    : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows and global plugins are unavailable. Do not substitute another engine silently.";
   return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}. External MCPs (~/.gemini, ~/.claude.json) are isolated; never advise \`claude mcp add\`—use a Claude head's settings or a plugin.`;
 }
 

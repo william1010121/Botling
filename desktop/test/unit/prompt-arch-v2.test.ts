@@ -1040,13 +1040,14 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       "read it with read_file", "routines.cron",
       "grep it with app_archive_search when looking further back than memory",
       "In-turn steering of this head is unsupported; messages arriving while you work are queued.",
+      "<plugin>",
     ]) expect(text, `agy direct must have ${expected}`).toContain(expected);
     for (const forbidden of [
       "app_handoff", "app_send_message", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "app_note_", "app_routines",
       "hand real work to workers", "moves workers you started", "delegate reads",
       "delegate archive searches and memory updates to a worker",
-      "<card", "<show", "Grep", "<whiteboard",
+      "<card", "<show", "Grep", "<whiteboard", "plugin commands",
     ]) expect(text, `agy direct must NOT have ${forbidden}`).not.toContain(forbidden);
     expect(text, "agy direct must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
     expect(text.slice(0, text.indexOf("\n<bot>\n")), "agy direct sections 1-7 must NOT mention Artifact").not.toContain("Artifact");

@@ -386,7 +386,7 @@ export class AgyMcpBridge {
       this.grant(`botling_${name}`,args);
       return this.invoke(name,args);
     }
-    if(!full && !grants.length)throw new Error('No matching single-action user approval. Nothing executed.');
+    if(!full && !grants.length)throw new Error('No matching user approval. Nothing executed.');
     grants.shift();this.grants.set(key,grants);
     const epoch=this.epoch;
     if(name==='run_command') {
