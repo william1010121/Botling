@@ -25,8 +25,9 @@
  */
 import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import { UPDATE_MINUTES, type DoctorCheck, type ProviderUpdate, type UpdateBlock } from "../contract/doctor";
+import { isAgy15Command } from "./agent/agy-worker-policy";
 import { childEnvironment } from "./agent/runner";
 import { cliVersion, compareVersions, DOCTOR_TIMEOUT_MS, locateExecutable, parseLatest, quoted, runCommand, type Run } from "./doctor";
 import { endTree, processTreeAdapter, type TreeHandle } from "./process/tree";
@@ -37,7 +38,9 @@ const CODEX_CHANNEL = "https://releases.openai.com/codex/channels/latest";
 const AGY_MANIFEST = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json";
 const OUTPUT_KEPT = 8_192;
 /** What `claude update` (2.1.354) says when its channel has nothing newer than the version that runs. */
-const NOTHING_NEWER = /Claude Code is up to date|which is newer than/;
+const NOTHING_NEWER: Partial<Record<Tool, RegExp>> = { claude: /Claude Code is up to date|which is newer than/ };
+/** Where an override of the program the bots start is read. */
+const PATH_ENV = { claude: "BOTLING_CLAUDE_PATH", codex: "BOTLING_CODEX_PATH" } as const;
 
 /** Where the newest version of one install is read: each way of installing has its own release channel. */
 export type LatestSource =
@@ -78,13 +81,13 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
   const own = `${quoted(path)} update`;
   let real: string, realHome: string;
   try { real = realpathSync.native(path); realHome = realpathSync.native(home); }
-  catch { return refused("other", tool === "claude" ? own : null); }
+  catch { return refused("other", null); }
 
   if (tool === "antigravity") {
     // The pinned ACP 1.4.3 runtime stays as it is; only the standalone agy of Google's installer updates itself.
-    if (basename(path) !== "agy") return refused("pinned", null, null);
+    if (!isAgy15Command(path)) return refused("pinned", null, null);
     const latest: LatestSource = { from: "agyManifest" };
-    if (real !== join(realHome, ".local/bin/agy")) return refused("other", own, latest);
+    if (real !== join(realHome, ".local/bin/agy")) return refused("other", null, latest);
     return runs({ file: path, args: ["update"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: undefined } }, { copy: own, lockKey: "native:antigravity", replaces: true, latest });
   }
 
@@ -99,31 +102,37 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
     return runs({ file: brew, args }, { copy, lockKey: `brew:${root}`, replaces: true, latest: { from: "brew", brew, name: formula, cask } });
   }
   const prefix = npmPrefix(slash, name);
+  // A prefix under PNPM_HOME is npm's own; otherwise these two are refused with their own command.
+  if (!prefix) {
+    if (slash.includes("/.bun/")) return refused("bun", `bun i -g ${name}@latest`);
+    if (/\/pnpm\//i.test(slash)) return refused("pnpm", `pnpm add -g ${name}@latest`);
+  }
 
-  if (tool === "claude") {
-    // `claude update` updates Anthropic's native installer (which keeps the running version's file) and npm installs.
+  // Each program's own installers (engine differences are a table, docs/engine-contract.md).
+  const claude = (): Install => {
+    // `claude update` updates Anthropic's native installer (which keeps the running version's file), its local install
+    // under ~/.claude/local, and npm's global packages. A package inside a project is that project's.
     const native = real.startsWith(join(realHome, ".local/share/claude/versions") + sep);
-    const npm = /[\\/]node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]/.test(real);
-    if (!native && !npm) return refused("other", own);
+    const local = real.startsWith(join(realHome, ".claude/local") + sep) && slash.includes(`/node_modules/${name}/`);
+    const npm = prefix !== null || local;
+    if (!native && !npm) return refused("other", null);
     return runs({ file: path, args: ["update"] }, { copy: own, lockKey: native ? "native:claude" : `npm:${prefix ?? real}`, replaces: npm, latest: channel });
-  }
-
-  // Codex's own installer keeps releases that are in use.
-  const standalone = /^(.*)\/packages\/standalone\//i.exec(slash)?.[1];
-  if (standalone !== undefined) {
-    const run = { file: path, args: ["update"], env: { CODEX_HOME: standalone || "/" } };
-    return runs(run, { copy: own, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
-  }
-  if (prefix) {
+  };
+  const codex = (): Install => {
+    // Codex's own installer keeps releases that are in use.
+    const standalone = /^(.*)\/packages\/standalone\//i.exec(slash)?.[1];
+    if (standalone !== undefined) {
+      const run = { file: path, args: ["update"], env: { CODEX_HOME: standalone || "/" } };
+      return runs(run, { copy: own, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
+    }
+    if (!prefix) return refused("other", null);
     const beside = join(prefix, "bin/npm");
     const npm = isExecutable(beside) ? beside : (options.npm ?? (() => locateExecutable("npm")))();
     const copy = `npm i -g --prefix ${quoted(prefix)} ${name}@latest`;
     if (!npm) return refused("noNpm", copy);
     return runs({ file: npm, args: ["install", "-g", "--prefix", prefix, `${name}@latest`] }, { copy, lockKey: `npm:${prefix}`, replaces: true, latest: channel });
-  }
-  if (slash.includes("/.bun/")) return refused("bun", `bun i -g ${name}@latest`);
-  if (/\/pnpm\//i.test(slash)) return refused("pnpm", `pnpm add -g ${name}@latest`);
-  return refused("other", `npm i -g ${name}@latest`);
+  };
+  return { claude, codex }[tool]();
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -182,16 +191,27 @@ export interface UpdaterOptions {
   validate?: (path: string) => void;
 }
 
+/** The line of a program that did not start that says why: Node ends with its own version, after the stack. */
+function startError(output: string): string | null {
+  const lines = outputLines(output);
+  return lines.find(line => /^(\w*Error\b|error:)/i.test(line)) ?? lines.findLast(line => !/^(at |Node\.js v|\^)/.test(line)) ?? null;
+}
+
+/** `command`: what installs it again, kept for an update that was stopped half way. */
+export type UpdateOutcome = ProviderUpdate & { command?: string };
+
 /** Asking agy anything but `update` must not let it update itself. */
 export const versionEnv = (tool: Tool) => tool === "antigravity" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "1" } : undefined;
 
-export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, confirmed?: boolean) => Promise<ProviderUpdate> {
+export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, confirmed?: boolean) => Promise<UpdateOutcome> {
   const locate = options.locate ?? ((tool: Tool) => tool === "antigravity" ? options.agy?.() ?? null
-    : locateExecutable(process.env[tool === "claude" ? "BOTLING_CLAUDE_PATH" : "BOTLING_CODEX_PATH"] ?? tool));
+    : locateExecutable(process.env[PATH_ENV[tool]] ?? tool));
   const versionOf = async (tool: Tool, path: string) => {
     const env = versionEnv(tool);
     const result = await (options.run ?? runCommand)(path, ["--version"], DOCTOR_TIMEOUT_MS, ...(env ? [env] as const : []));
-    return result && !result.timedOut ? cliVersion(result.output) : null;
+    // A program that fails has no version: the numbers in its error (Node's own version) are not it.
+    const started = !!result && !result.timedOut && result.exitCode === 0;
+    return { version: started ? cliVersion(result.output) : null, error: result && !started ? startError(result.output) : null };
   };
   const inspect = (tool: Tool, path: string) => inspectInstall(tool, path, { home: options.home });
   // The last update of each install: the next one of that install waits for it.
@@ -199,7 +219,7 @@ export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, conf
   // Updates that outlived their time limit: none of that install starts until the process group is confirmed gone.
   const stuck = new Map<string, TreeHandle>();
 
-  async function one(tool: Tool, confirmed: boolean, key: string): Promise<ProviderUpdate> {
+  async function one(tool: Tool, confirmed: boolean, key: string): Promise<UpdateOutcome> {
     let from: string | null = null;
     const failed = (reason: NonNullable<ProviderUpdate["reason"]>, detail: string | null = null): ProviderUpdate => ({ state: "failed", from, to: null, reason, detail });
     const done = (to: string): ProviderUpdate => ({ state: "done", from, to, reason: null, detail: null });
@@ -210,9 +230,12 @@ export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, conf
     if (!path) return failed("notFound");
     const install = inspect(tool, path);
     if (!install.run) return failed(install.block ?? "other");
-    from = await versionOf(tool, path);
-    if (!from) return failed("noVersion");
-    if (tool === "antigravity") {
+    const found = await versionOf(tool, path);
+    from = found.version;
+    // npm or brew puts the program there: running it again also repairs one that no longer starts.
+    const repairs = install.run.file !== path;
+    if (!from && !repairs) return failed("noVersion", found.error);
+    if (tool === "antigravity" && from) {
       // `agy update` takes whatever is newest, so Botling looks first: it starts only agy 1.x.
       const latest = await (options.latest ?? latestVersion)(install.latest!);
       if (!latest) return failed("noLatest");
@@ -248,21 +271,22 @@ export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, conf
     if (!ended) {
       const tree: TreeHandle = { terminate: graceMs => proc.terminate(graceMs === undefined ? {} : { graceMs }), gone: () => proc.gone?.() };
       if (!(await endTree(tree))) stuck.set(key, tree);
-      return failed("timeout", outputLines(output).at(-1) ?? null);
+      return { ...failed("timeout", outputLines(output).at(-1) ?? null), ...(install.copy ? { command: install.copy } : {}) };
     }
     if ("error" in ended) return failed("exit", clean(ended.error.message));
     if (ended.code !== 0) { const why = failure(output); return failed(why.reason, why.detail); }
     const last = outputLines(output).at(-1) ?? null;
     // Read back from the path Botling resolves now: an update that went to some other install leaves this one as it was.
     const after = locate(tool);
-    const to = after ? await versionOf(tool, after) : null;
-    if (!to) return failed("noVersion", last);
+    const now = after ? await versionOf(tool, after) : null;
+    const to = now?.version;
+    if (!to) return failed("noVersion", now?.error ?? last);
     if (tool === "antigravity") {
       try { options.validate?.(after!); }
       catch (error) { return failed("rejected", clean(String(error instanceof Error ? error.message : error))); }
     }
-    if (tool === "claude" && to === from && NOTHING_NEWER.test(output)) return done(to);
-    if (compareVersions(to, from) <= 0) return failed("unchanged", last);
+    if (to === from && NOTHING_NEWER[tool]?.test(output)) return done(to);
+    if (from && compareVersions(to, from) <= 0) return failed("unchanged", last);
     return done(to);
   }
 

@@ -11,8 +11,10 @@ const FRESH_MS = 10 * 60_000;
 /** Whether `latest` is a later version than `version` (dotted numbers, as the core compares them). */
 const newer = (latest: string | null, version: string | null) =>
   !!latest && !!version && latest.localeCompare(version, undefined, { numeric: true }) > 0;
-/** Older than the newest known, or than the oldest Botling takes. */
-const outdated = (check: DoctorCheck) => newer(check.latest, check.version) || newer(check.minimum, check.version);
+/** Installed by a package manager but not starting: the core keeps its command on the row, and running it repairs it. */
+const broken = (check: DoctorCheck) => !check.version && !!check.path && !!check.latest && !!check.updateCommand && check.fix === check.updateCommand;
+/** Older than the newest known or than the oldest Botling takes, or in need of repair. */
+const outdated = (check: DoctorCheck) => broken(check) || newer(check.latest, check.version) || newer(check.minimum, check.version);
 
 export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | null }) {
   const [result, setResult] = useState<DoctorView | null>(null);
@@ -43,12 +45,9 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
   };
   const busy = running || state?.isRunning;
   // `doctor.updated` carries the progress and the end; the answer only covers the moment before the first one.
-  // A confirmation the user said no to stays away until that update is asked for again.
-  const [declined, setDeclined] = useState<readonly DoctorCheck["tool"][]>([]);
-  const update = (tool: DoctorCheck["tool"], confirmed = false) => {
+  const update = (tool: DoctorCheck["tool"], confirmed?: boolean) => {
     setProblem(false);
-    setDeclined(list => list.filter(other => other !== tool));
-    void client.request({ type: "doctor.update", tool, ...(confirmed ? { confirmed } : {}) }).then(value => setResult(previous => {
+    void client.request({ type: "doctor.update", tool, ...(confirmed === undefined ? {} : { confirmed }) }).then(value => setResult(previous => {
       const known = previous?.updates?.[tool]?.state;
       return known && known !== "confirm" ? previous : value;
     }), () => setProblem(true));
@@ -59,11 +58,11 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     <div className="settings-card">
       {!state?.checks.length && !problem && <p role="status">Checking…</p>}
       {state?.checks.map(check => <DoctorRow key={check.tool} check={check} client={client} refresh={setResult} lang={lang}
-        run={state.updates?.[check.tool]} onUpdate={confirmed => update(check.tool, confirmed)}
-        declined={declined.includes(check.tool)} onDecline={() => setDeclined(list => [...list, check.tool])} />)}
+        run={state.updates?.[check.tool]} onUpdate={confirmed => update(check.tool, confirmed)} />)}
       <div className="settings-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <button type="button" disabled={busy} onClick={() => void rerun()}>Run again</button>
-        {updatable.length > 1 && <button type="button" onClick={() => { for (const check of updatable) update(check.tool); }}>{say(lang, "shell.providerUpdate.all")}</button>}
+        {updatable.length > 1 && <button type="button" className="doctor-update-all" onClick={() => { for (const check of updatable) update(check.tool); }}
+          aria-label={say(lang, "shell.providerUpdate.all")} title={say(lang, "shell.providerUpdate.all")}><Icon name="downloadAll" /></button>}
         {busy ? <span role="status">Checking…</span> : state?.checkedAt && <span className="settings-hint">Checked {new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
       </div>
       {problem && <p className="settings-note" role="alert">The check could not finish. Run again to retry.</p>}
@@ -71,10 +70,9 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     <p className="settings-note">Claude Code, Codex, and Antigravity checks spend no tokens. Antigravity checks only local integrity; Google sign-in is not tested.</p>
   </section>;
 }
-function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDecline }: {
+function DoctorRow({ check, client, refresh, lang, run, onUpdate }: {
   check: DoctorCheck; client: Client; refresh: (view: DoctorView) => void; lang?: Lang | null;
   run?: NonNullable<DoctorView["updates"]>[DoctorCheck["tool"]]; onUpdate: (confirmed?: boolean) => void;
-  declined: boolean; onDecline: () => void;
 }) {
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
@@ -85,7 +83,7 @@ function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDe
   const available = outdated(check);
   // How the last update ended, until the version it speaks of is no longer the one here.
   const ended = run && (run.state === "done" || run.state === "failed") && (!check.version || (run.to ?? run.from ?? check.version) === check.version) ? run : null;
-  const asking = run?.state === "confirm" && available && !declined ? run : null;
+  const asking = run?.state === "confirm" && available ? run : null;
   const canUpdate = available && !check.updateBlocked;
   // Where the button stands, the command it runs is a copy icon beside it instead of a line of its own.
   const replaced = canUpdate && !!check.fix && check.fix === check.updateCommand;
@@ -121,11 +119,12 @@ function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDe
           word("shell.providerUpdate.disturb")].filter(Boolean).join(lang === "zh-Hant" ? "" : " ")}</p>
         <div className="settings-actions" style={{ display: "flex", gap: 8 }}>
           <button type="button" onClick={() => onUpdate(true)}>{word("shell.providerUpdate.anyway")}</button>
-          <button type="button" onClick={onDecline}>{word("shell.providerUpdate.cancel")}</button>
+          <button type="button" onClick={() => onUpdate(false)}>{word("shell.providerUpdate.cancel")}</button>
         </div>
       </div>}
       {ended?.state === "done" && <p className="settings-hint" role="status">
-        {word(ended.to !== ended.from ? "shell.providerUpdate.done" : available ? "shell.providerUpdate.channel" : "shell.providerUpdate.current",
+        {word(!ended.from ? "shell.providerUpdate.repaired"
+          : ended.to !== ended.from ? "shell.providerUpdate.done" : available ? "shell.providerUpdate.channel" : "shell.providerUpdate.current",
           { from: ended.from ?? "", version: ended.to ?? "" })}</p>}
       {ended?.state === "failed" && <p className="settings-hint" role="alert" style={{ color: "var(--error)", overflowWrap: "anywhere", userSelect: "text" }}>
         {word("shell.providerUpdate.failed", { why: (ended.reason === "exit" && ended.detail) || word(`shell.providerUpdate.${ended.reason ?? "exit"}`) })}

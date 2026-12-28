@@ -13,15 +13,20 @@ const codex: DoctorCheck = { tool: "codex", name: "Codex", isRequired: false, mi
 const view = (extra: Partial<DoctorView> = {}, check: Partial<DoctorCheck> = {}, more: DoctorCheck[] = []): DoctorView => ({
   checks: [{ ...claude, ...check }, ...more], isRunning: false, checkedAt: Date.now(), includedLatest: true, needsAttention: false, ...extra,
 });
+type ProviderUpdateTool = DoctorCheck["tool"];
 const ending = (extra: Partial<ProviderUpdate>): ProviderUpdate => ({ state: "done", from: "2.1.304", to: "2.1.305", reason: null, detail: null, ...extra });
 
 async function page(first: DoctorView, lang: "en" | "zh-Hant" = "en") {
   setReactActEnvironment(true);
   const host = document.createElement("div"), root = createRoot(host);
   let listener!: (event: EventEnvelope) => void;
-  const request = vi.fn(async (cmd: { type: string; tool?: string }) => cmd.type === "doctor.update" ? { ...first, updates: { ...first.updates, [cmd.tool!]: { state: "running", from: null, to: null, reason: null, detail: null } } } : first);
+  const request = vi.fn(async (cmd: { type: string; tool?: string; confirmed?: boolean }) => {
+    if (cmd.type !== "doctor.update") return first;
+    const { [cmd.tool as ProviderUpdateTool]: _, ...rest } = first.updates ?? {};
+    return { ...first, updates: cmd.confirmed === false ? rest : { ...rest, [cmd.tool!]: { state: "running", from: null, to: null, reason: null, detail: null } } };
+  });
   await act(async () => root.render(createElement(DoctorSection, { client: fakeClient(request, { onEvent: (fn) => { listener = fn; return () => {}; } }), lang })));
-  const named = (text: string) => [...host.querySelectorAll("button")].find(button => button.textContent === text) ?? null;
+  const named = (text: string) => [...host.querySelectorAll("button")].find(button => (button.getAttribute("aria-label") ?? button.textContent) === text) ?? null;
   return {
     host, request, named,
     button: (name = "Claude Code") => host.querySelector<HTMLButtonElement>(`button.doctor-update[data-tool="${name === "Codex" ? "codex" : "claude"}"]`),
@@ -62,6 +67,10 @@ it("shows the installed and newest version, offers the update only when one is n
 
 it("updates every program that can be with one press of Update all", async () => {
   const ui = await page(view({}, {}, [codex]), "zh-Hant");
+  // An icon with a tooltip, like the row buttons.
+  expect(ui.named("全部更新")!.textContent).toBe("");
+  expect(ui.named("全部更新")!.title).toBe("全部更新");
+  expect(ui.named("全部更新")!.querySelector("svg")).not.toBeNull();
   await ui.press(ui.named("全部更新")!);
   expect(ui.request).toHaveBeenCalledWith({ type: "doctor.update", tool: "claude" });
   expect(ui.request).toHaveBeenCalledWith({ type: "doctor.update", tool: "codex" });
@@ -75,7 +84,8 @@ it("says how much is at work before an update that would replace its files, and 
   expect(ui.host.textContent).toContain("1 個 bot 正在回合中");
   await ui.press(ui.named("取消")!);
   expect(ui.named("仍要更新")).toBeNull();
-  expect(ui.request.mock.calls.some(call => call[0].type === "doctor.update")).toBe(false);
+  // The no is kept by the app, so leaving the page and coming back does not ask again.
+  expect(ui.request).toHaveBeenLastCalledWith({ type: "doctor.update", tool: "codex", confirmed: false });
   // Pressed again, the question comes back; yes sends it.
   await ui.press(ui.button("Codex")!);
   await ui.emit(asked);
@@ -102,6 +112,19 @@ it("says calmly that there was nothing newer, and drops an ending that speaks of
   expect(ui.host.querySelector('[role="alert"]')).toBeNull();
   await ui.emit(view({ updates: { claude: ending({ state: "failed", to: null, reason: "exit", detail: "Error: no permission" }) } }, { version: "2.1.305", fix: null }));
   expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+  await ui.close();
+});
+
+it("keeps the button for a program that no longer starts when installing it again can repair it", async () => {
+  const detail = "Error: Missing optional dependency @openai/codex-linux-x64.";
+  const failedRow = view({ updates: { codex: ending({ state: "failed", from: "0.177.3", to: null, reason: "noVersion", detail }) } }, {}, [{ ...codex, status: "warning", version: null }]);
+  const ui = await page(failedRow);
+  expect(ui.host.querySelector('[role="alert"]')!.textContent).toContain("Update failed");
+  expect(ui.button("Codex")).not.toBeNull();
+  await ui.press(ui.button("Codex")!);
+  expect(ui.request).toHaveBeenCalledWith({ type: "doctor.update", tool: "codex" });
+  await ui.emit(view({ updates: { codex: ending({ from: null, to: "0.180.0" }) } }, {}, [{ ...codex, version: "0.180.0", fix: null }]));
+  expect(ui.host.textContent).toContain("Installed 0.180.0. Bots already open use it after they restart.");
   await ui.close();
 });
 

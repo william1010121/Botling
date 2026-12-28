@@ -480,7 +480,7 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("doctor.run"), includeLatest: z.boolean() }),
   /**
    * Updates the program the bots start, asked by the user. Answers at once; `doctor.updated` follows. `confirmed`: go on
-   * although work is under way on that engine.
+   * although work is under way on that engine; false: do not, and forget the question.
    */
   z.strictObject({ type: z.literal("doctor.update"), tool: z.enum(["claude", "codex", "antigravity"]), confirmed: z.boolean().optional() }),
   /** Main: open the newer release's page in the browser (only a release page of the app's own repository). */

@@ -5,7 +5,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { DoctorCheck, DoctorView, ProviderUpdate } from "../contract/doctor";
 import { isAgy15Command } from "./agent/agy-worker-policy";
-import { inspectInstall, latestVersion, PACKAGES, providerUpdater, versionEnv, type LatestSource, type Tool as Provider } from "./provider-update";
+import { inspectInstall, latestVersion, PACKAGES, providerUpdater, versionEnv, type LatestSource, type Tool as Provider, type UpdateOutcome } from "./provider-update";
 import { childEnvironment } from "./agent/runner";
 import { resolveExecutable } from "./process/executable";
 
@@ -58,10 +58,11 @@ export function evaluate(tool: Tool, path: string | null, versionResult: Command
   const spec = tools[tool];
   const check: DoctorCheck = { tool, name: spec.name, isRequired: spec.required, minimum: spec.minimum, status: "ok", version: null, path, auth: null, latest, summary: "", fix: null };
   const install = `npm i -g ${spec.package}@latest`;
-  const update = updateCommand ?? (spec.update && path ? `${quoted(path)} ${spec.update}` : install);
+  // null: an install nothing is known to update, so no command is offered.
+  const update = updateCommand !== undefined ? updateCommand : spec.update && path ? `${quoted(path)} ${spec.update}` : install;
   if (!path) return { ...check, status: check.isRequired ? "failing" : "warning", summary: check.isRequired ? "Not found. Bots can't start without it." : "Not found. It is optional.", fix: install };
   if (auth.state === "signedIn") check.auth = auth.how;
-  const version = versionResult && !versionResult.timedOut ? cliVersion(versionResult.output) : null;
+  const version = versionResult && !versionResult.timedOut && versionResult.exitCode === 0 ? cliVersion(versionResult.output) : null;
   if (!version) return { ...check, status: "warning", summary: versionResult?.timedOut ? `Found, but \`${tool} --version\` did not answer in 10 s.` : "Found, but its version could not be read." };
   check.version = version;
   if (compareVersions(version, spec.minimum) < 0) return { ...check, status: "failing", summary: `Version ${version} is older than ${spec.minimum}, ${spec.reason}.`, fix: update };
@@ -109,7 +110,9 @@ export class Doctor {
         path ? run(path, ["--version"], DOCTOR_TIMEOUT_MS) : null, path ? run(path, spec.auth, DOCTOR_TIMEOUT_MS) : null,
         latestOf(install ? install.latest : { from: "npm", name: PACKAGES[tool] })]);
       const check = evaluate(tool, path, version, auth && !auth.timedOut ? parseAuth(tool, auth.output, auth.exitCode) : { state: "unknown" }, latest, install?.copy);
-      return { ...check, ...(install?.block ? { updateBlocked: install.block } : {}), ...(install?.copy ? { updateCommand: install.copy } : {}) };
+      // An npm or brew install that no longer starts keeps its command: running it again repairs it.
+      const repair = !check.version && install?.run && install.run.file !== path ? { fix: install.copy } : {};
+      return { ...check, ...repair, ...(install?.block ? { updateBlocked: install.block } : {}), ...(install?.copy ? { updateCommand: install.copy } : {}) };
     }));
     checks.push(await this.antigravity(run, latestOf));
     return checks;
@@ -126,10 +129,8 @@ export class Doctor {
     const install = inspectInstall("antigravity", agy.effective, { home: this.options.home });
     const [result, latest] = await Promise.all([run(agy.effective, ["--version"], DOCTOR_TIMEOUT_MS, versionEnv("antigravity")), latestOf(install.latest)]);
     const block = install.block ?? (latest && !latest.startsWith("1.") ? "unsupported" : null);
-    return { ...check, minimum: "1.5", version: result && !result.timedOut ? cliVersion(result.output) : null, latest,
-      ...(block ? { updateBlocked: block } : {}), ...(install.copy ? { updateCommand: install.copy } : {}),
-      // Copied only for an agy Botling does not update itself, and only when there is something to update to.
-      ...(block === "other" && install.copy && result && latest && compareVersions(cliVersion(result.output) ?? latest, latest) < 0 ? { fix: install.copy } : {}) };
+    const version = result && !result.timedOut && result.exitCode === 0 ? cliVersion(result.output) : null;
+    return { ...check, minimum: "1.5", version, latest, ...(block ? { updateBlocked: block } : {}), ...(install.copy ? { updateCommand: install.copy } : {}) };
   }
 }
 
@@ -137,8 +138,12 @@ export class DoctorModel {
   private state: DoctorView = { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false };
   private pending: Promise<DoctorView> | null = null;
   private readonly updating = new Set<Provider>();
+  /** The command of an update that was stopped half way. */
+  private readonly commands = new Map<Provider, string>();
   constructor(private doctor: Pick<Doctor, "check"> = new Doctor(), private changed: (view: DoctorView) => void = () => {},
-    private runUpdate: (tool: Provider, confirmed: boolean) => Promise<ProviderUpdate> = providerUpdater()) {}
+    private runUpdate: (tool: Provider, confirmed: boolean) => Promise<UpdateOutcome> = providerUpdater()) {}
+  /** How many updates run now: a restart of the app would cut them off. */
+  get updatesUnderWay(): number { return this.updating.size; }
   view(): DoctorView { return this.state; }
   async run(includeLatest: boolean): Promise<DoctorView> {
     if (this.pending) {
@@ -149,7 +154,11 @@ export class DoctorModel {
     this.state = { ...this.state, isRunning: true }; this.changed(this.state);
     this.pending = (async () => {
       try {
-        const checks = await this.doctor.check(includeLatest);
+        const checks = (await this.doctor.check(includeLatest)).map(check => {
+          // What was stopped half way may not be found any more: the command shown still names that very install.
+          const command = this.commands.get(check.tool);
+          return command && !check.version ? { ...check, fix: command } : check;
+        });
         this.state = { ...this.state, checks, isRunning: false, checkedAt: Date.now(), includedLatest: includeLatest,
           needsAttention: checks.some(check => check.isRequired && check.status === "failing") };
         return this.state;
@@ -163,19 +172,27 @@ export class DoctorModel {
   }
   /**
    * Starts an update and answers at once: it goes on whatever page is shown, and `changed` tells how it ended. A call
-   * while that program's update runs starts nothing. `confirmed`: the user has seen what is at work and said yes.
+   * while that program's update runs starts nothing. `confirmed`: the user has seen what is at work and said yes, or
+   * (false) no, and the question is forgotten.
    */
-  update(tool: Provider, confirmed = false): DoctorView {
+  update(tool: Provider, confirmed?: boolean): DoctorView {
     if (this.updating.has(tool)) return this.state;
+    if (confirmed === false) {
+      const { [tool]: asked, ...updates } = this.state.updates ?? {};
+      if (asked?.state === "confirm") { this.state = { ...this.state, updates }; this.changed(this.state); }
+      return this.state;
+    }
     this.updating.add(tool);
     const from = this.state.checks.find(check => check.tool === tool)?.version ?? null;
     const say = (update: ProviderUpdate) => { this.state = { ...this.state, updates: { ...this.state.updates, [tool]: update } }; this.changed(this.state); };
     say({ state: "running", from, to: null, reason: null, detail: null });
     void (async () => {
-      const outcome = await this.runUpdate(tool, confirmed).catch((error): ProviderUpdate => {
+      const { command, ...outcome } = await this.runUpdate(tool, confirmed === true).catch((error): UpdateOutcome => {
         const detail = String(error instanceof Error ? error.message : error).split("\n")[0]!.slice(0, 300);
         return { state: "failed", from, to: null, reason: "exit", detail };
       });
+      if (command) this.commands.set(tool, command);
+      else if (outcome.state === "done") this.commands.delete(tool);
       if (outcome.state !== "confirm") {
         // A check under way may have read the old version: wait for it, then read again before saying how it ended.
         await this.pending?.catch(() => {});

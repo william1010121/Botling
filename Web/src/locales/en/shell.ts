@@ -260,5 +260,6 @@ export const shell = {
   "shell.providerUpdate.unchanged": "the version Botling runs did not change.",
   "shell.providerUpdate.noVersion": "the version could not be read.",
   "shell.providerUpdate.noLatest": "the newest version could not be read.",
-  "shell.providerUpdate.rejected": "Botling can't start the new program.",
+  "shell.providerUpdate.rejected": "Botling can't start the new program, which has already replaced the previous version.",
+  "shell.providerUpdate.repaired": "Installed {version}. Bots already open use it after they restart.",
 } as const satisfies Record<string, Word>;

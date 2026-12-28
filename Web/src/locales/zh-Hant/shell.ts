@@ -250,5 +250,6 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.providerUpdate.unchanged": "Botling 使用的版本沒有改變。",
   "shell.providerUpdate.noVersion": "讀不到版本號。",
   "shell.providerUpdate.noLatest": "查不到最新版本。",
-  "shell.providerUpdate.rejected": "Botling 無法啟動新版程式。",
+  "shell.providerUpdate.rejected": "舊版已經被換掉，但 Botling 無法啟動新版程式。",
+  "shell.providerUpdate.repaired": "已裝好 {version}。已開著的機器人重開後才會用新版。",
 };
