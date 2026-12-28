@@ -297,7 +297,7 @@ const T = zh ? {
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`,
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…",
-  addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
+  addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`, noRoom: "這個瀏覽器的儲存空間已滿，沒有送出；內容還在",
   unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
   uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）", engineOff: "這個 bot 已經沒有開這個引擎，沒有送出", noEngineChoice: "電腦上的 Botling 現在不能指定引擎，先不送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該電腦的 ${drafts} 份草稿與 ${pending} 筆未確認動作。電腦那邊的配對要在電腦上撤銷。`,
@@ -324,7 +324,7 @@ const T = zh ? {
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`,
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…",
-  addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
+  addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`, noRoom: "This browser's storage is full: not sent, everything is still here",
   unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
   uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)", engineOff: "That engine is no longer on for this bot; nothing was sent", noEngineChoice: "The computer cannot choose the engine right now; not sent",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the computer itself.`,
@@ -825,7 +825,8 @@ export class RemoteApp {
    * field with words, Alt+Up/Down stays the system's (a paragraph up or down); under a file preview no bot changes.
    */
   private shortcut(event: KeyboardEvent): void {
-    if (event.defaultPrevented || !this.el.app.isConnected || !this.desktop()) return;
+    // Under the paste window nothing opens: its entry in the history stays the top one.
+    if (event.defaultPrevented || this.pasteSheet.open || !this.el.app.isConnected || !this.desktop()) return;
     if (event.isComposing || event.keyCode === 229 || this.composer?.composing || this.searchComposing || this.composingAnswer) return;
     const command = event.metaKey || event.ctrlKey;
     if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
@@ -1347,7 +1348,7 @@ export class RemoteApp {
     if (!composer?.live || !words.trim()) return;
     if (composer.composing) { this.stillComposing(composer); return; }
     const next = quoteAppend(composer.el.value, quoteOf(words));
-    this.composerResize(() => { composer.el.value = next; this.fit(composer.el); });
+    this.composerResize(() => { composer.el.value = next; this.fit(composer.el); this.renderPaste(); });
     this.saveDraft(composer);
     composer.el.focus();
     composer.el.setSelectionRange(next.length, next.length);
@@ -2236,15 +2237,20 @@ export class RemoteApp {
     if (!text && !pictures.length) return;
     // Over what one message may be: said, and everything stays where it is.
     if (text.length > MAX_SEND_CHARS) { this.say(PASTE_WORDS.tooLong(text.length, MAX_SEND_CHARS), hostKey); this.renderNotice(); return; }
-    composer.el.value = "";
-    this.fit(composer.el);
-    this.deps.store.setDraft(host.pairing.hostId, botId, "");
-    this.setPaste(composer, null);
-    // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
-    const going = new Set(pictures.map((picture) => picture.id));
-    this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
-      && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : holds(text, echo.text))));
-    this.enqueue(host, botId, text, pictures, this.engines.value(hostKey, botId));
+    // The draft makes room for the message's record; a record this browser will not keep leaves everything as it was.
+    const box = composer.el.value, pasted = composer.paste;
+    this.deps.store.setDraft(hostKey, botId, "");
+    this.deps.store.setPaste(hostKey, botId, null);
+    const kept = this.enqueue(host, botId, text, pictures, this.engines.value(hostKey, botId), () => {
+      composer.el.value = "";
+      this.fit(composer.el);
+      this.setPaste(composer, null);
+      // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
+      const going = new Set(pictures.map((picture) => picture.id));
+      this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
+        && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : holds(text, echo.text))));
+    });
+    if (!kept) { this.deps.store.setDraft(hostKey, botId, box); this.deps.store.setPaste(hostKey, botId, pasted); return; }
     this.toLatest();
   }
 
@@ -2261,17 +2267,29 @@ export class RemoteApp {
     void this.sendMessage();
   }
 
-  /** A new message: shown and kept at once, then sent after the ones before it. */
-  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs = [], to?: RemoteEngine): void {
+  /**
+   * A new message: kept at once, then `taken` (its words leave where they were), shown and sent after the ones before
+   * it. False: this browser would not keep it, which is said, and nothing was done.
+   */
+  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs, to: RemoteEngine | undefined, taken: () => void): boolean {
     const key = actionKey();
     const hostId = host.pairing.hostId;
     const last = this.deps.store.unconfirmed().at(-1)?.at ?? 0;
     this.before.set(key, new Set((this.chats.get(`${hostId}/${botId}`)?.lines ?? []).filter((line) => line.role === "user").map((line) => line.id)));
-    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}), ...(to ? { to } : {}) });
+    try {
+      this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}), ...(to ? { to } : {}) });
+    } catch {
+      this.before.delete(key);
+      this.say(T.noRoom, hostId);
+      this.renderNotice();
+      return false;
+    }
+    taken();
     this.render();
     this.toLatest();
     void this.pump(host, botId);
     this.pictures.wake(hostId);
+    return true;
   }
 
   /** A chat's pictures no message holds yet (a refused or cancelled message's come back here). */
@@ -2445,29 +2463,33 @@ export class RemoteApp {
   private retryFailed(echo: Echo): void {
     const host = this.hosts.get(echo.hostId);
     if (!host) return;
-    this.echoes = this.echoes.filter((other) => other !== echo);
     const open = this.composer?.live && this.composer.hostId === echo.hostId && this.composer.botId === echo.botId ? this.composer : null;
     const draft = open ? open.el.value : this.deps.store.draft(echo.hostId, echo.botId);
+    const pasted = open ? open.paste : this.deps.store.paste(echo.hostId, echo.botId);
     const sent = splitPasted(echo.text);
     const rest = sent.text ? without(draft, sent.text) : draft;
-    const held = open?.restores.indexOf(echo.text) ?? -1;
-    if (held >= 0) open!.restores.splice(held, 1);
-    this.deps.store.setDraft(echo.hostId, echo.botId, rest);
-    if (open) { open.el.value = rest; this.fit(open.el); }
-    if (sent.pasted !== null) {
-      const pasted = open ? open.paste : this.deps.store.paste(echo.hostId, echo.botId);
-      const left = pasted === null ? null : without(pasted, sent.pasted) || null;
-      if (open) this.setPaste(open, left);
+    const left = sent.pasted === null || pasted === null ? pasted : without(pasted, sent.pasted) || null;
+    const takeOut = (): void => {
+      this.echoes = this.echoes.filter((other) => other !== echo);
+      const held = open?.restores.indexOf(echo.text) ?? -1;
+      if (held >= 0) open!.restores.splice(held, 1);
+      this.deps.store.setDraft(echo.hostId, echo.botId, rest);
+      if (open) { open.el.value = rest; this.fit(open.el); this.setPaste(open, left); }
       else this.deps.store.setPaste(echo.hostId, echo.botId, left);
-    }
+    };
     const free = new Set(this.trayOf(echo.hostId, echo.botId).map((record) => record.id));
     const pictures = (echo.pictures ?? []).filter((picture) => free.has(picture.id));
-    if (!echo.text && !pictures.length) { this.render(); return; }
+    if (!echo.text && !pictures.length) { takeOut(); this.render(); return; }
     this.pictures.retry(pictures.map((picture) => picture.id));
     // Refused because its engine is off: the one shown now, or none (the computer's pick) when that is still it.
     const shown = this.engines.value(echo.hostId, echo.botId);
     const to = echo.error !== T.engineOff ? echo.to : shown !== echo.to ? shown : undefined;
-    this.enqueue(host, echo.botId, echo.text, pictures, to);
+    // As a send: the draft makes room, and comes back when the message cannot be kept.
+    this.deps.store.setDraft(echo.hostId, echo.botId, rest);
+    this.deps.store.setPaste(echo.hostId, echo.botId, left);
+    if (this.enqueue(host, echo.botId, echo.text, pictures, to, takeOut)) return;
+    this.deps.store.setDraft(echo.hostId, echo.botId, draft);
+    this.deps.store.setPaste(echo.hostId, echo.botId, pasted);
   }
 
   /** A message not yet sent is taken back into the draft. */
@@ -3904,6 +3926,8 @@ const untagged = (excerpt: string): string => excerpt.replace(/<\/?pasted-text>/
 /** Whether what goes now has in it, as whole lines, the words and the paste of a message that was refused. */
 function holds(now: string, was: string): boolean {
   const next = splitPasted(now), old = splitPasted(was);
+  // Its chip expanded into the box: the paste goes as words, wherever the caret put it.
+  if (old.pasted !== null && next.text.includes(old.pasted.trim())) return next.text.includes(old.text);
   const has = (all: string, part: string) => `\n${all}\n`.includes(`\n${part}\n`);
   return (old.text === "" || has(next.text, old.text)) && (old.pasted === null || (next.pasted !== null && has(next.pasted, old.pasted)));
 }

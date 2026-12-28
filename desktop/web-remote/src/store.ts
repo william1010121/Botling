@@ -184,7 +184,9 @@ export class PageStore {
 
   /** How many chats of a host this browser keeps a draft for. */
   drafts(hostId: string): number {
-    return new Set([DRAFT, PASTE].flatMap((prefix) => this.keysWith(`${prefix}${hostId}/`).map((key) => key.slice(prefix.length)))).size;
+    const held = [...this.unkept.keys()];
+    return new Set([DRAFT, PASTE].flatMap((prefix) => [...this.keysWith(`${prefix}${hostId}/`), ...held.filter((key) => key.startsWith(`${prefix}${hostId}/`))]
+      .map((key) => key.slice(prefix.length)))).size;
   }
 
   unconfirmed(): Unconfirmed[] { return this.all<Unconfirmed>(UNCONFIRMED).sort((a, b) => a.at - b.at); }

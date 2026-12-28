@@ -836,6 +836,11 @@ button.work-text:disabled { color: inherit; }
 .paste-chip-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .paste-remove { width: 36px; height: 36px; border-radius: var(--control-radius); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .paste-remove .icon { width: 14px; height: 14px; }
+/* 44 px to a finger, at the size drawn. */
+.paste-chip, .paste-remove, .paste-head > .icon-btn { position: relative; }
+.paste-chip::after, .paste-remove::after, .paste-head > .icon-btn::after { content: ""; position: absolute; inset: -5px 0; }
+.paste-remove::after { inset: -4px; }
+.paste-head > .icon-btn::after { inset: -2px; }
 .paste-over { color: var(--orange-text); font-size: 12px; line-height: 16px; }
 .line .bubble .paste-chip { display: flex; width: fit-content; max-width: 100%; }
 .line .bubble .text:not(:empty) + .paste-chip, .line .bubble .shots + .paste-chip { margin-top: 6px; }

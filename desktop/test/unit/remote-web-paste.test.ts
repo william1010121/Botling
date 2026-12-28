@@ -3,6 +3,7 @@
 // opens in a window over the chat, is kept with the chat's draft, goes out in the computer's tag and never shows as one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { splitCutPasted, splitPasted, withPasted } from "../../builtin-plugins/botling.chat-extras/src/paste-text";
+import { OpArgs } from "../../src/remote/wire";
 import { RemoteApp, type RemoteChat, type RemoteLine } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { MemoryKeyValue, PageStore, type KeyValue } from "../../web-remote/src/store";
@@ -205,6 +206,16 @@ describe("a long paste on the phone page", () => {
     m.app.openChat("B2");
     m.app.openChat("B1");
     expect(m.chip()!.textContent).toContain("20 lines");
+    expect(m.store.drafts("H1")).toBe(1);
+    click(m.get(".paste-remove"));
+    expect(m.app.unsaved).toBe(false);
+    m.app.openChat("B2");
+    m.app.openChat("B1");
+    expect(m.chip()).toBeNull();
+    paste(m.box(), LONG);
+    expect(m.app.unsaved).toBe(true);
+    m.app.removeHost("H1");
+    expect(m.app.unsaved).toBe(false);
   });
 
   it("sends a paste alone, and words with it, in the computer's tag; the sent message shows a chip", async () => {
@@ -250,6 +261,10 @@ describe("a long paste on the phone page", () => {
     await m.app.sendMessage();
     await until(() => m.host.sends().length === 1);
     expect(m.host.sends()[0]).toHaveLength(8_000);
+    // The computer's end holds the same limit.
+    const args = (chars: number) => ({ botId: "B1", key: "k-paste-000001", text: "z".repeat(chars) });
+    expect(OpArgs["chat.send"].safeParse(args(8_000)).success).toBe(true);
+    expect(OpArgs["chat.send"].safeParse(args(8_001)).success).toBe(false);
   });
 
   it("gives words and chip back after a refused send, ahead of a paste made meanwhile, and sends them again once", async () => {
@@ -278,6 +293,66 @@ describe("a long paste on the phone page", () => {
     // What was pasted meanwhile stays for the next message.
     expect(m.box().value).toBe("");
     expect(m.store.paste("H1", "B1")).toBe(later);
+  });
+
+  it("loses nothing when this browser has no room for the message's record", async () => {
+    class Full extends MemoryKeyValue {
+      full = true;
+      override setItem(key: string, value: string): void { if (this.full && key.includes(".unconfirmed.")) throw new Error("QuotaExceededError"); super.setItem(key, value); }
+    }
+    const kv = new Full();
+    let refuse = true;
+    const m = mount(kv, (host) => { host.answer = (op) => op === "chat.send" && refuse ? { ok: false, error: { code: "bad_request", message: "no" } } : null; });
+    const whole = () => {
+      expect(m.box().value).toBe("look");
+      expect(m.chip()!.textContent).toContain("20 lines");
+      expect(new PageStore(kv).draft("H1", "B1")).toBe("look");
+      expect(new PageStore(kv).paste("H1", "B1")).toBe(LONG);
+    };
+    m.type("look");
+    paste(m.box(), LONG);
+    await m.app.sendMessage();
+    expect(m.host.sends()).toHaveLength(0);
+    expect(m.get(".notice")!.textContent).toBeTruthy();
+    whole();
+    // Room again: it goes, is refused, comes back; "Send again" with no room keeps the bubble, the words and the paste.
+    kv.full = false;
+    await m.app.sendMessage();
+    await until(() => m.get("[data-out].failed") !== null);
+    kv.full = true;
+    refuse = false;
+    click(m.get(`[data-out] .out-btn[title="Send again"]`));
+    expect(m.get("[data-out].failed")).not.toBeNull();
+    expect(m.host.sends()).toHaveLength(1);
+    whole();
+  });
+
+  it("drops the refused bubble when its chip is expanded and sent as words, so it cannot go twice", async () => {
+    let refuse = true;
+    const m = mount(undefined, (host) => { host.answer = (op) => op === "chat.send" && refuse ? { ok: false, error: { code: "bad_request", message: "no" } } : null; });
+    paste(m.box(), `${LONG}\n`);
+    await m.app.sendMessage();
+    await until(() => m.get("[data-out].failed") !== null);
+    refuse = false;
+    click(m.chip());
+    click(m.get(".paste-expand"));
+    await m.app.sendMessage();
+    await until(() => m.host.sends().length === 2);
+    expect(m.host.sends()[1]).toBe(LONG);
+    expect(m.get("[data-out].failed")).toBeNull();
+  });
+
+  it("takes no page-wide key of a second computer under the window", async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes("min-width"), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    const m = mount();
+    paste(m.box(), LONG);
+    click(m.chip());
+    const before = m.entries.count;
+    const key = new KeyboardEvent("keydown", { key: ",", metaKey: true, bubbles: true, cancelable: true });
+    m.get(".paste-window")!.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+    expect(m.entries.count).toBe(before);
+    Reflect.deleteProperty(window, "matchMedia");
   });
 
   it("queues offline, shows no tag in another chat's list of what waits, and comes back when the message is cancelled", async () => {
