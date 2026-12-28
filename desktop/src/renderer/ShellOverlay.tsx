@@ -32,7 +32,8 @@ export function subscribeShellOverlays(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 /** `hover`: the pointer alone brings this overlay up (no press, no key), so typing elsewhere goes on under it. */
-export function ShellOverlay({ children, active = true, revealImmediately = false, hover = false, area }: { children: ReactNode; active?: boolean; revealImmediately?: boolean; hover?: boolean; area?: () => OverlayBox | null }) {
+export function ShellOverlay({ children, active = true, revealImmediately = false, hover = false, area }: {
+  children: ReactNode; active?: boolean; revealImmediately?: boolean; hover?: boolean; area?: () => OverlayBox | null }) {
   // The latest area getter, read when a native view asks (the box can move while the overlay is open).
   const areaRef = useRef(area);
   areaRef.current = area;

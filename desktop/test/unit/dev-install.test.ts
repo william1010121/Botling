@@ -9,6 +9,7 @@ import { coreProcessOptions } from "../../src/core/core-process";
 import { Core } from "../../src/core/server";
 import { INSTALLING_LIMIT_MS } from "../../src/core/server/dev-install";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
+import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { fakeCli, tempDir } from "../helpers";
 
 const opened: Core[] = [];
@@ -29,7 +30,7 @@ function open() {
   const main = core.mainBot()!;
   const card = (picked: (index: number) => void, version: string) => {
     const id = main.appNotice("Install?", [{ label: "Install and restart" }, { label: "Not now" }], picked);
-    core.devInstall.offer(id, { version, warnings: ["bots"] });
+    core.corePluginWorld.devInstall.offer(id, { version, warnings: ["bots"] });
     return id;
   };
   const handle = (cmd: unknown) => (core as any).handle(cmd, new AbortController().signal) as Promise<any>;
@@ -91,18 +92,18 @@ describe("a developer build waiting for the user", () => {
     const { core, card, handle } = open();
     const installing = async () => (await handle({ type: "devInstall.view" })).installing;
     const meta = { version: "4.0.0", warnings: [] };
-    core.devInstall.answered(meta, 1);
+    core.corePluginWorld.devInstall.answered(meta, 1);
     expect(await installing()).toBeNull();
-    core.devInstall.answered(meta, 0);
+    core.corePluginWorld.devInstall.answered(meta, 0);
     expect(await installing()).toEqual({ version: "4.0.0", until: expect.any(Number) });
-    core.devInstall.stopped();
+    core.corePluginWorld.devInstall.stopped();
     expect(await installing()).toBeNull();
-    core.devInstall.answered(meta, 0);
+    core.corePluginWorld.devInstall.answered(meta, 0);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + INSTALLING_LIMIT_MS + 1);
     expect(await installing()).toBeNull();
     vi.restoreAllMocks();
     card(vi.fn(), "b"); // a newer card does not end an install under way
-    core.devInstall.answered(meta, 0);
+    core.corePluginWorld.devInstall.answered(meta, 0);
     card(vi.fn(), "c");
     expect(await installing()).not.toBeNull();
   });
@@ -132,5 +133,6 @@ describe("a developer build waiting for the user", () => {
       expect(CommandTypeEnum.safeParse(type).success).toBe(false);
       expect(COMMAND_SCOPES[type]).toBe("machine");
     }
+    expect(COMMAND_ROUTES["devInstall.install"]).toMatchObject({ kind: "legacy", replay: "reserveSlot" });
   });
 });

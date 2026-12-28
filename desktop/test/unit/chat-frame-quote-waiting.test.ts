@@ -10,6 +10,7 @@ import { CHAT_ORIGIN, type FrameMessage } from "../../src/renderer/chat-frame/pr
 import { Client } from "../../src/renderer/client";
 import { focusComposer } from "../../src/renderer/rail-parts";
 import { WorkspaceStore } from "../../src/renderer/store";
+import { foreign } from "../helpers/typed-fakes";
 
 vi.mock("../../src/renderer/rail-parts", async (original) => ({
   ...await original<typeof import("../../src/renderer/rail-parts")>(), focusComposer: vi.fn(),
@@ -73,7 +74,7 @@ async function frameOf(passive = false, more: Partial<MessageView> = {}) {
   const settle = () => act(async () => { await new Promise(done => setTimeout(done, 0)); });
   const say = async (action: object) => {
     await act(async () => {
-      window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: { botling: "action", action } as unknown as FrameMessage }));
+      window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: foreign<FrameMessage>({ botling: "action", action }) }));
       for (let i = 0; i < 5; i += 1) await Promise.resolve();
     });
     await settle();
