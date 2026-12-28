@@ -22,7 +22,7 @@ export class CoreSkills {
     this.service = new SkillsService({
       dataDir: options.dataDir,
       settingsFile: Layout.settings(options.dataDir),
-      bots: () => [...host.bots.values()].map((bot) => ({ id: bot.profile.id, name: bot.profile.name, working: botAtWork(bot) })),
+      bots: () => [...host.bots.values()].map((bot) => ({ id: bot.profile.id, name: bot.profile.name, parent: bot.profile.parent ?? null, working: botAtWork(bot) })),
       pluginRoots: () => host.plugins.registry.skillRoots().map(entry => {
         const engineRoot = host.skillPlace(entry.plugin, entry.root, false);
         return { ...entry, root: entry.claude ? entry.root : engineRoot, engineRoot };

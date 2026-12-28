@@ -380,7 +380,7 @@ function service(w: ReturnType<typeof world>, bots: SkillsBotRow[], plugins: { p
   const raw = () => JSON.parse(existsSync(w.settings) ? readFileSync(w.settings, "utf8") : "{}") as Record<string, unknown>;
   return { svc, bots, logs, raw, changes };
 }
-const row = (id: string, over: Partial<SkillsBotRow> = {}): SkillsBotRow => ({ id, name: `Bot ${id}`, working: false, ...over });
+const row = (id: string, over: Partial<SkillsBotRow> = {}): SkillsBotRow => ({ id, name: `Bot ${id}`, parent: null, working: false, ...over });
 
 describe("SkillsService", () => {
   it.each(["absent", "null", "rejected", "throws"])("keeps Codex unknown when the probe is %s", async kind => {
@@ -541,7 +541,7 @@ describe("SkillsService", () => {
   it("a running sub bot is seen when the page showed it or its parent", () => {
     const w = world();
     skill(w.user, "a");
-    const { svc } = service(w, [row("P"), row("S", { working: true })]);
+    const { svc } = service(w, [row("P"), row("S", { parent: "P", working: true })]);
     svc.common("a", "add");
     expect(() => svc.apply("now", ["X"])).toThrow(ContractError);
     expect(svc.view().running.map((bot) => bot.id)).toEqual(["S"]);
