@@ -19,14 +19,17 @@
 // A file is rewritten only when its content changed since this exporter last wrote or checked it.
 //
 // How: a multi-MB chat.json takes 100 ms and more to read back, parse, write as JSON and hash, so an export does it in
-// pieces and gives the event loop a turn every `EXPORT_SLICE_MS`. Exports run one at a time, in the order asked (so
-// one bot's never overlap or land out of order). The rows are read in one synchronous transaction, and each file is
+// pieces and gives the event loop a turn every `EXPORT_SLICE_MS`, and one before each export starts (small ones would
+// otherwise run one after another without any). Exports run one at a time, in the order asked (so one bot's never
+// overlap or land out of order). The rows are read in one synchronous transaction, and each file is
 // written in one synchronous step, so no half-written file is ever left to wait for. `close` cannot wait: it redoes what
 // is queued or under way in one piece, and the export it overtook writes nothing more.
 //
-// The files are derived: nothing in Botling reads them back, and server.db stays the source of truth. A part that
-// server.db has never stored is not exported (2.x would not have written its file either), except that an emptied chat
-// or subagent index rewrites a file that is there, as 2.x would.
+// The files are derived and server.db stays the source of truth. Botling reads two of them back:
+// main-v3/offline-snapshot.ts shows chat.json while the server does not answer yet, and core/store/agent-store.ts reads
+// subagents.json (`migrationRecords`) and checks that it exists (`hostBooks`). Each is replaced by an atomic rename, so
+// they always see a whole file. A part that server.db has never stored is not exported (2.x would not have written its
+// file either), except that an emptied chat or subagent index rewrites a file that is there, as 2.x would.
 //
 // subagents/<id>.jsonl (each subagent's steps) is not exported: the bot guides do not point at it, and rewriting a
 // growing step log from rows on every debounce costs far more than the index. Because subagents.json is written directly
@@ -158,7 +161,7 @@ interface BotEntry {
   due?: number;
   /** The last export threw, or one is under way: `close` tries once more. */
   failed?: boolean;
-  /** The export asked for and not yet started: later requests join it. */
+  /** The export asked for and not yet started (also in the turn before it starts): later requests join it. */
   queued?: { dirtyOnly: boolean; result: Promise<ExportResult | null> };
   /** The files of the export under way. */
   running?: readonly ExportFile[];
@@ -289,12 +292,11 @@ export class BotExports {
 
   /**
    * At start: compares every bot's exports with server.db and rewrites those that differ. All bots together take
-   * seconds, so the event loop is given a turn between two; each bot is read from what is committed when its turn comes.
+   * seconds; each bot is read from what is committed when its turn comes.
    */
   async start(bots: Iterable<{ botId: string; directory: string }>): Promise<ExportResult[]> {
     const results: ExportResult[] = [];
-    for (const [at, { botId, directory }] of [...bots].entries()) {
-      if (at) await new Promise((next) => setImmediate(next));
+    for (const { botId, directory } of bots) {
       if (this.closed) break;
       const entry = this.entry(botId, directory);
       if (!entry) continue;
@@ -324,6 +326,8 @@ export class BotExports {
     const queued = { dirtyOnly } as NonNullable<BotEntry["queued"]>;
     entry.queued = queued;
     queued.result = this.tail.then(async () => {
+      // Still queued during this turn: a request joins it, `close` writes it and `retire` drops it.
+      await new Promise((next) => setImmediate(next)); // a turn for others between two exports
       entry.queued = undefined;
       if (this.closed || this.bots.get(botId) !== entry) return null;
       const stats = { longestMs: 0 };

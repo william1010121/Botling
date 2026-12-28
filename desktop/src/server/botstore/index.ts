@@ -539,22 +539,16 @@ export class DbBotStore implements BotStore {
 
 // ── committed state, for the exports ─────────────────────────────────────────────────────────────────────────────────
 
-/** A bot's parts as committed in server.db, in the shape `FileBotStore` writes them; null: the part has no rows. */
-export interface CommittedBot {
-  /** chat.json's lines, oldest first. */
-  chat: unknown[] | null;
-  /** subagents.json's index entries, in their order. */
-  subagents: unknown[] | null;
-  /** pins.json, specs.json, tasks.json. */
-  lists: Record<"pins.json" | "specs.json" | "tasks.json", unknown[] | null>;
-}
-
-/** A bot's committed parts read but not yet parsed, one reader a line or entry, so a caller can parse them a few at a time. */
+/**
+ * A bot's parts as committed in server.db, read but not yet parsed (one reader a line or entry, so a caller can parse
+ * them a few at a time), in the shape `FileBotStore` writes them; null: the part has no rows.
+ */
 export interface CommittedRows {
   /** chat.json's lines in no particular order (`seq` gives it). */
   chat: Array<() => { seq: number; record: unknown }> | null;
+  /** subagents.json's index entries, in their order. */
   subagents: Array<() => unknown> | null;
-  lists: Record<keyof CommittedBot["lists"], (() => unknown[]) | null>;
+  lists: Record<"pins.json" | "specs.json" | "tasks.json", (() => unknown[]) | null>;
 }
 
 /**
@@ -601,18 +595,4 @@ export function readCommittedRows(db: Db, botId: string, files?: ReadonlySet<str
   } finally {
     db.exec("COMMIT");
   }
-}
-
-/** `readCommittedRows`, all parsed. */
-export function readCommittedBot(db: Db, botId: string, files?: ReadonlySet<string>): CommittedBot {
-  const rows = readCommittedRows(db, botId, files);
-  return {
-    chat: rows.chat?.map((read) => read()).sort((a, b) => a.seq - b.seq).map((row) => row.record) ?? null,
-    subagents: rows.subagents?.map((read) => read()) ?? null,
-    lists: {
-      "pins.json": rows.lists["pins.json"]?.() ?? null,
-      "specs.json": rows.lists["specs.json"]?.() ?? null,
-      "tasks.json": rows.lists["tasks.json"]?.() ?? null,
-    },
-  };
 }

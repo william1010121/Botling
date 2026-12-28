@@ -12,7 +12,7 @@ import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
 import { setSlowPerfLog, slowPerf } from "../../src/core/perf-slow";
 import { runPromise } from "../../src/core/effect/runtime";
-import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
+import { DbBotStores, readCommittedRows } from "../../src/server/botstore";
 import { BotlingdEngine } from "../../src/server/botlingd-engine";
 import { startContent } from "../../src/server/botlingd-start";
 import { makeLater } from "../../src/server/botlingd-start-context";
@@ -318,7 +318,7 @@ describe("when exports are written", () => {
     // Filtered reader only loads the requested parts.
     const reader = server.openReader();
     try {
-      const partial = readCommittedBot(reader, "bot-1", new Set(["subagents.json"]));
+      const partial = readCommittedRows(reader, "bot-1", new Set(["subagents.json"]));
       expect(partial.chat).toBeNull();
       expect(partial.subagents).toHaveLength(1);
     } finally { reader.close(); }
@@ -601,17 +601,25 @@ describe("at start: stale exports are rewritten", () => {
     return bots;
   }
 
-  it("gives the event loop a turn between bots", async () => {
+  it("gives the event loop a turn between two exports, however small", async () => {
     const bots = await twoBots();
-    const files = bots.map((bot) => join(bot.directory, "chat.json"));
-    let atTurn: boolean[] | undefined;
-    // Queued before start() queues its own turn, so it runs between the first bot and the second.
-    setImmediate(() => { atTurn = files.map((file) => existsSync(file)); });
-    const results = await exports.start(bots);
-    expect(atTurn).toEqual([true, false]);
-    expect(results.map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
-    expect(files.map((file) => existsSync(file))).toEqual([true, true]);
-    expect(errors).toEqual([]);
+    const events: string[] = [];
+    let ticking = true;
+    const tick = () => { events.push("turn"); if (ticking) setImmediate(tick); };
+    // Never gives a turn inside an export: what is seen between the two is the turn before the second one starts.
+    const own = new BotExports({ openReader: () => server.openReader(), clock, sliceMs: Infinity, onExported: ({ botId }) => events.push(botId) });
+    const between = () => events.slice(events.indexOf("bot-1"), events.indexOf("bot-2"));
+    try {
+      setImmediate(tick);
+      for (const { botId, directory } of bots) own.committed(botId, directory);
+      clock.advance(500); // both timers fire at once
+      await own.idle();
+      expect(events.filter((event) => event !== "turn")).toEqual(["bot-1", "bot-2"]);
+      expect(between()).toContain("turn");
+      events.length = 0;
+      expect((await own.start(bots)).map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
+      expect(between()).toContain("turn");
+    } finally { ticking = false; own.close(); }
   });
 
   it("closed during the first bot, start() stops without an error and that bot's files are written", async () => {
@@ -690,8 +698,9 @@ describe("an export done in slices", () => {
     store.saveMessages(chat("old"));
     await stores.durable();
     const written: string[][] = [];
+    let opened = 0;
     const own = new BotExports({
-      openReader: () => server.openReader(), clock, sliceMs: 0,
+      openReader: () => { opened++; return server.openReader(); }, clock, sliceMs: 0,
       onError: (_botId, error) => errors.push(error),
       onExported: (result) => written.push(result.written),
     });
@@ -700,8 +709,20 @@ describe("an export done in slices", () => {
     const read = () => (JSON.parse(readFileSync(file, "utf8")) as Array<{ text: string }>)[0]!.text;
     const save = async (tag: string) => { store.saveMessages(chat(tag)); await stores.durable(); own.committed("bot-1", dir, "chat.json"); };
     const turns = async (count: number) => { for (let i = 0; i < count; i++) await new Promise((next) => setImmediate(next)); };
-    return { dir, file, own, written, read, save, turns, store };
+    return { dir, file, own, written, read, save, turns, store, opens: () => opened };
   }
+
+  /** `sliced`, with specs.json too and everything exported once: from here on a commit marks its own file only. */
+  async function exported() {
+    const made = await sliced();
+    made.store.saveList("specs.json", [{ id: "s" }]);
+    await stores.durable();
+    await made.own.turnEnded("bot-1");
+    return { ...made, specs: join(made.dir, "specs.json") };
+  }
+
+  /** Lets promises run and no turn of the event loop: an export asked for is then in the turn before it starts. */
+  const toTurnBefore = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
   it("writes the bytes the 2.x store writes when the file takes many pieces", async () => {
     const twoX = temp("botling-exports-2x-"), three = temp("botling-exports-3x-");
@@ -726,7 +747,7 @@ describe("an export done in slices", () => {
   it("a commit while an export is under way is exported after it, never beside or before it", async () => {
     const { own, written, read, save, turns, file } = await sliced();
     const first = own.turnEnded("bot-1");
-    await turns(2); // read, not yet written
+    await turns(4); // read, not yet written
     expect(existsSync(file)).toBe(false);
     await save("new");
     const second = own.turnEnded("bot-1");
@@ -745,9 +766,10 @@ describe("an export done in slices", () => {
   });
 
   it("close writes what is under way at once, and the export it overtook writes nothing more", async () => {
-    const { dir, file, own, read, turns } = await sliced();
+    const { dir, file, own, read, turns, opens } = await sliced();
     const ended = own.turnEnded("bot-1");
-    await turns(2);
+    await turns(4);
+    expect(opens()).toBe(1); // read
     expect(existsSync(file)).toBe(false);
     own.close();
     expect(read()).toBe("old 0"); // on disk when close returns
@@ -759,19 +781,93 @@ describe("an export done in slices", () => {
     expect(errors).toEqual([]);
   });
 
-  it("close writes an export still waiting for its turn", async () => {
-    const { own, read } = await sliced();
+  it("close writes an export still waiting for its turn, and no read connection is opened after it", async () => {
+    const { own, read, turns, opens } = await sliced();
     const ended = own.turnEnded("bot-1");
-    await Promise.resolve(); // past `turnEnded`'s own wait: asked for, not started
+    await toTurnBefore();
+    expect(opens()).toBe(0); // asked for, not started
     own.close();
     expect(read()).toBe("old 0");
-    await ended;
+    expect(await ended).toBeNull();
+    await turns(3);
+    expect(opens()).toBe(1); // `close`'s own
+    expect(errors).toEqual([]);
+  });
+
+  it("a bot retired while its export waits is neither read nor written", async () => {
+    const { file, own, written, opens } = await sliced();
+    const ended = own.turnEnded("bot-1");
+    await toTurnBefore();
+    own.retire("bot-1");
+    expect(await ended).toBeNull();
+    expect(opens()).toBe(0);
+    expect(written).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+    own.close();
+  });
+
+  it("close writes the file a dirty-only export under way had read and not yet written", async () => {
+    const { own, read, save, turns } = await exported();
+    await save("new");
+    const ended = own.turnEnded("bot-1");
+    await turns(4); // read, not yet written
+    expect(read()).toBe("old 0");
+    own.close(); // nothing was committed since that read
+    expect(read()).toBe("new 0");
+    expect(await ended).toBeNull();
+  });
+
+  it("start() joining a dirty-only export that waits makes it compare every file", async () => {
+    const { dir, own, written, save, specs } = await exported();
+    writeFileSync(specs, "damaged");
+    await save("new");
+    const ended = own.turnEnded("bot-1");
+    await toTurnBefore();
+    const results = await own.start([{ botId: "bot-1", directory: dir }]);
+    expect(results).toEqual([{ botId: "bot-1", written: ["chat.json", "specs.json"] }]);
+    expect(await ended).toEqual(results[0]);
+    expect(written).toHaveLength(2); // the first export, then this one
+    expect(readFileSync(specs, "utf8")).toBe('[{"id":"s"}]');
+    own.close();
+  });
+
+  it("close while a full export waits writes every file, not only the marked ones", async () => {
+    const { dir, own, save, specs } = await exported();
+    await save("new"); // marks chat.json only
+    writeFileSync(specs, "damaged");
+    const started = own.start([{ botId: "bot-1", directory: dir }]);
+    await toTurnBefore();
+    own.close();
+    expect(readFileSync(specs, "utf8")).toBe('[{"id":"s"}]');
+    expect(await started).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a file with extra content at its end is not up to date", async () => {
+    const { dir, file, own } = await sliced();
+    await own.turnEnded("bot-1");
+    const good = readFileSync(file, "utf8");
+    writeFileSync(file, `${good}x`);
+    await own.start([{ botId: "bot-1", directory: dir }]);
+    expect(readFileSync(file, "utf8")).toBe(good);
+    own.close();
+  });
+
+  it("a write that fails leaves no temp file behind", async () => {
+    const { dir, file, own } = await sliced();
+    mkdirSync(file, { recursive: true }); // a folder where the file goes: the rename fails
+    expect(await own.turnEnded("bot-1")).toBeNull();
+    expect(errors).toHaveLength(1);
+    expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    rmSync(file, { recursive: true });
+    own.close();
   });
 
   it("a bot retired while its export is under way gets no file", async () => {
-    const { dir, own, turns } = await sliced();
+    const { dir, own, turns, opens } = await sliced();
     const ended = own.turnEnded("bot-1");
-    await turns(2);
+    await turns(4);
+    expect(opens()).toBe(1); // read
     own.retire("bot-1");
     rmSync(dir, { recursive: true, force: true });
     expect(await ended).toBeNull();
