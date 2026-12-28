@@ -18,7 +18,7 @@ folder unchanged).
 - **Idle workers are no longer resumed on a cold cache by default.** Unless you chose another limit, a worker idle for more than 50 minutes is not continued by its bot, on every engine; models with a shorter measured window keep it. A message you write yourself always goes on.
 - **Saving a long chat no longer makes the app pause.** The background service writes its files in small steps.
 - **Cards pinned on research tickets are no longer lost after a restart.**
-- **"Always allow" no longer answers a waiting card that does not offer it.** That card keeps waiting for your pick.
+- **"Always allow" no longer answers a request that does not offer it.** Such a request, whether its card is already waiting or it comes after your press, waits for your pick.
 - **Antigravity bots can now ask Maintainer for plugins, and run workers started by plugins, like Claude and Codex bots.** Their approval cards offer "Always allow" too, for reads only.
 - **Antigravity workers that were running when Botling restarts now continue in their own conversations.** Any that cannot are reported to their coordinator as interrupted.
 - **After a restart, an idle Codex or Antigravity bot gets a finished worker's report right away** instead of at the next message.

@@ -106,7 +106,7 @@ export class BotQuestions {
     // Before the owner: a worker never waits on another bot for what needs no card.
     const safety = this.answerSafety(head, item, null);
     if (safety === "answered") return true;
-    if (safety !== "card" && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    if (safety !== "card" && !item.noAlways && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return true;
     }
@@ -154,7 +154,7 @@ export class BotQuestions {
     const safe = tidying ? null : this.answerSafety(head, item, turn);
     if (safe === "answered") return;
     // A bare tool name or a 1.x rule ("Bash(npm test)", "Edit(//…)", "WebFetch(domain:…)"): permission-rules.ts.
-    if (safe !== "card" && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    if (safe !== "card" && !item.noAlways && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return;
     }

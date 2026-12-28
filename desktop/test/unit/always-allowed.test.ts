@@ -175,29 +175,35 @@ describe("taking an entry back", () => {
   });
 });
 
+/** A bot on claude that raises claude's own permission frames; `added` is what only the app puts on one. */
+function asking(saved: Record<string, unknown> = {}) {
+  const dir = tempDir("always-others");
+  const { bot } = open(dir, { engine: "claude", ...saved });
+  const { head, answer } = running(bot, dir);
+  const cards = () => bot.records.filter((record) => record.permissionTool);
+  const ask = (id: string, tool: string, input: Record<string, unknown>, request: Record<string, unknown> = {}, added: { workerId?: string; noAlways?: boolean } = {}) => {
+    const line = JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input, ...request } });
+    for (const item of parseLine(line)) if (item.kind === "permission") bot.ask(head, { ...item, ...added }, null);
+  };
+  const fetch = (id: string, request: Record<string, unknown> = {}, added: { workerId?: string } = {}) => {
+    ask(id, "WebFetch", { url: `https://${id}.example` }, request, added);
+    return cards().at(-1)!;
+  };
+  const sent = (id: string) => answer.mock.calls.filter(([request]) => request === id).map(([, allow]) => allow);
+  return { bot, head, ask, fetch, cards, sent };
+}
+const NO_ALWAYS = { suppress_always_allow_rule: true };
+const at = (card: Bot["records"][number], action: string) => card.choices!.findIndex((choice) => choice.action === action);
+
 describe("Always allow and the tool's other open cards", () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  /** Two WebFetch calls waiting, from claude's own frames; `second` adds to the second one's request. */
-  function twoCards(second: Record<string, unknown> = {}) {
-    const dir = tempDir("always-others");
-    const { bot } = open(dir, { engine: "claude" });
-    const { head, answer } = running(bot, dir);
-    for (const [id, more] of [["one", {}], ["two", second]] as const) {
-      const request = { subtype: "can_use_tool", tool_name: "WebFetch", input: { url: `https://${id}.example` }, ...more };
-      for (const item of parseLine(JSON.stringify({ type: "control_request", request_id: id, request }))) if (item.kind === "permission") bot.ask(head, item, null);
-    }
-    const [one, two] = bot.records.filter((record) => record.permissionTool);
-    const always = (card: typeof one) => card!.choices!.findIndex((choice) => choice.action === "alwaysAllow");
-    const sent = (id: string) => answer.mock.calls.filter(([request]) => request === id).map(([, allow]) => allow);
-    return { bot, one: one!, two: two!, always, sent };
-  }
-
   it("a card that offers no Always keeps waiting: nothing is sent for it and it shows no pick", () => {
     vi.useFakeTimers();
-    const { bot, one, two, always, sent } = twoCards({ suppress_always_allow_rule: true });
+    const { bot, fetch, sent } = asking();
+    const one = fetch("one"), two = fetch("two", NO_ALWAYS);
     expect(two.choices!.map((choice) => choice.action)).toEqual(["allowOnce", "deny"]);
-    bot.choose(one.id, always(one));
+    bot.choose(one.id, at(one, "alwaysAllow"));
     expect(sent("two")).toEqual([]);
     expect(two.chosen).toBeUndefined();
     // Still an open card: its time runs out as before.
@@ -205,15 +211,96 @@ describe("Always allow and the tool's other open cards", () => {
     expect(sent("two")).toEqual([false]);
   });
 
+  it("the card left waiting still takes either pick", () => {
+    for (const [action, allow] of [["allowOnce", true], ["deny", false]] as const) {
+      const { bot, fetch, sent } = asking();
+      const one = fetch("one"), two = fetch("two", NO_ALWAYS);
+      bot.choose(one.id, at(one, "alwaysAllow"));
+      expect(bot.choose(two.id, at(two, action))).toEqual({ accepted: true });
+      expect(sent("two")).toEqual([allow]);
+    }
+  });
+
+  it("the turn's end closes the card left waiting with one no; a worker's outlives the turn", () => {
+    const { bot, fetch, sent } = asking();
+    const one = fetch("one");
+    fetch("two", NO_ALWAYS);
+    fetch("three", NO_ALWAYS, { workerId: "w" });
+    bot.choose(one.id, at(one, "alwaysAllow"));
+    bot.settleTurnApprovals();
+    expect(sent("two")).toEqual([false]);
+    expect(sent("three")).toEqual([]);
+  });
+
   it("a card that offers it in another place is answered with its own button", () => {
-    const { bot, one, two, always, sent } = twoCards();
+    const { bot, fetch, sent } = asking();
+    const one = fetch("one"), two = fetch("two");
     // Its Always moved to the end: the first card's index is its "Don't allow".
-    two.choices!.push(...two.choices!.splice(always(two), 1));
+    two.choices!.push(...two.choices!.splice(at(two, "alwaysAllow"), 1));
     const changed = vi.spyOn(bot, "changed");
-    bot.choose(one.id, always(one));
+    bot.choose(one.id, at(one, "alwaysAllow"));
     expect(sent("two")).toEqual([true]);
     expect(changed).toHaveBeenCalledWith(two);
     expect(two.choices![two.chosen!]!.action).toBe("alwaysAllow");
+  });
+
+  it("a waiting card whose line is gone is sent nothing", () => {
+    const { bot, fetch, sent } = asking();
+    const one = fetch("one"), two = fetch("two");
+    bot.records = bot.records.filter((record) => record.id !== two.id);
+    bot.choose(one.id, at(one, "alwaysAllow"));
+    expect(sent("two")).toEqual([]);
+  });
+
+  it("a Codex reviewer's refusal of the same tool is not answered", () => {
+    const { bot, head, fetch, cards, sent } = asking();
+    const one = fetch("one");
+    bot.questions.showReviewRefusal(head, { kind: "permission", requestId: "review:x", tool: "WebFetch", summary: "x", input: {} });
+    const refusal = cards().at(-1)!;
+    bot.choose(one.id, at(one, "alwaysAllow"));
+    expect(refusal.chosen).toBeUndefined();
+    expect(sent("review:x")).toEqual([]);
+  });
+});
+
+describe("a request no always rule may cover, after the tool was allowed always", () => {
+  it("WebFetch: a card is shown", () => {
+    const { bot, fetch, cards, sent } = asking();
+    const one = fetch("one");
+    bot.choose(one.id, at(one, "alwaysAllow"));
+    fetch("two", NO_ALWAYS);
+    expect(sent("two")).toEqual([]);
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("a command allowed always, then claude's own safety check on it: a card is shown", () => {
+    const command = "rm -rf $D/build";
+    const { ask, cards, sent } = asking({ alwaysAllowed: [`Bash(${command})`] });
+    ask("two", "Bash", { command }, { ...NO_ALWAYS, decision_reason_type: "safetyCheck", decision_reason: "Dangerous rm operation on possibly-empty variable path" });
+    expect(sent("two")).toEqual([]);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it("the head's app_wait allowed always, then a worker's: a card is shown", () => {
+    const { bot, ask, cards, sent } = asking();
+    ask("one", "mcp__botling__app_wait", { command: "true" });
+    const one = cards()[0]!;
+    bot.choose(one.id, at(one, "alwaysAllow"));
+    ask("two", "mcp__botling__app_wait", { command: "false" }, {}, { workerId: "w", noAlways: true });
+    expect(sent("two")).toEqual([]);
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("a moved worker's request goes to its owner, not to this head's rule", () => {
+    const { bot } = open(tempDir("always-moved-no-rule"), { engine: "claude", headAlwaysAllowed: { claude: ["WebSearch"] } });
+    const approval = vi.fn(() => true);
+    bot.options.agents = foreign<NonNullable<Bot["options"]["agents"]>>({ movedOut: () => new Set(["w1"]), approval, retained: () => [] });
+    const answer = vi.fn();
+    const item = { kind: "permission" as const, requestId: "r1", tool: "WebSearch", summary: "x", input: {}, workerId: "w1", noAlways: true };
+    expect(bot.questions.routeWorkerApproval(foreign<Parameters<Bot["questions"]["routeWorkerApproval"]>[0]>({ answer }), item)).toBe(true);
+    expect(answer).not.toHaveBeenCalled();
+    expect(approval).toHaveBeenCalledOnce();
+    bot.options.agents = undefined;
   });
 });
 
