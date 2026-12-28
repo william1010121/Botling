@@ -80,8 +80,9 @@ The new `AgyAcpHead`:
    failed resume do not release queued prompts.
 4. Connects only the built-in loopback HTTP MCP endpoint `botling`. For each
    action in default mode, the app records an exact tool+arguments grant ONLY after the user's
-   answer to its card, or a saved Always allow rule that covers it (item 5). The bridge consumes it once, checks expiry and
-   revocation, and refuses calls without it—even a direct call to its endpoint.
+   answer to its card, or a saved Always allow rule that covers it (item 5). The bridge
+   consumes it once, checks expiry and revocation, and refuses calls without it—even a
+   direct call to its endpoint.
    ACP MCP's observed nested/flattened arguments are checked for consistency.
    In Full permission, only read_file/write_file/run_command use the owning head's
    negotiated active-turn capability instead. App tools do not inherit that capability.
@@ -89,13 +90,15 @@ The new `AgyAcpHead`:
    or while a runtime approval is pending. HTTP requests crossing revocation are rejected.
 5. Uses the bot's shared Always allow rules, on the app's side only: ACP is given no
    rules and no persistent allow-always, so every call is still asked about and
-   `BotQuestions.ask` answers the ones a rule covers, one grant each. A card offers
-   Always allow only when the call has a rule name (`AgyMcpBridge.ruleTool`):
-   read_file is `Read`, write_file `Write`, run_command `Bash`, and only with the
-   tool's own listed arguments. These are calls of workers and of direct MCP mode.
-   Every other card offers Allow once / Don't allow only and asks each time: the
-   coordinator's own native tool cards (its bridge has no file or command tools, so
-   they have no rule name), the check commands of app_wait and app_progress, and
+   `BotQuestions.ask` answers the ones a rule covers, one grant each. A rule can
+   cover only a call that has a rule name (`AgyMcpBridge.ruleTool`): read_file is
+   `Read`, write_file `Write`, run_command `Bash`, and only with the tool's own
+   listed arguments. These are calls of workers and of direct MCP mode. Of the three
+   only a `Read` card has the Always allow button: as for every engine, `Bash` and
+   `Write` cards never offer it (`NEVER_ALWAYS`), and only a rule already saved, such
+   as `Bash(npm test)`, answers them. A call with no rule name asks each
+   time, and its card offers Allow once / Don't allow only: the coordinator's own
+   native tool cards (its bridge has no file or command tools to name them by), the check commands of app_wait and app_progress, and
    calls whose tool or arguments ACP does not state exactly. Arbitrary questions and
    workspace-trust options are cancelled rather than reinterpreted as an approval.
 
@@ -124,7 +127,8 @@ authorized inode if another process renames a directory; they never follow its
 replacement into an unrelated target. The workspace root itself must still match
 its pinned identity. Both protected path names and identities are denied. This
 is inode-capability containment, not a claim that an external actor cannot move
-an already authorized inode. Helper children are killed and awaited on cancel. Default tools still need one grant per action, from the user's answer or a saved Always allow rule.
+an already authorized inode. Helper children are killed and awaited on cancel. Default tools
+still need one grant per action, from the user's answer or a saved Always allow rule.
 Commands time out at 120 seconds; output is bounded. Deliberately daemonizing
 commands can escape the existing process-group mechanism; no claim of arbitrary
 hostile-process containment is made. Native execution is not used to bypass these
@@ -154,7 +158,8 @@ classifier or persistent ACP allow-always is added.
   are validated by ACP. `low`, `medium`, `high` effort are supported; xhigh/max fail
   explicitly. Blank model uses the account default.
 - Streamed text, tool activity/results, errors, turn completion, approval/refusal
-  per action (Always allow where the call has a rule name), token usage through the existing event shape, image blocks.
+  per action (saved Always allow rules answer the calls they cover), token usage through the
+  existing event shape, image blocks.
 - Session/load on subsequent wakes/app reconstruction. Failed resume retains
   agyConversation and agyRecovery; no replacement session or automatic replay.
   Engine switching retains agy identity. Intentional new chat clears it.
