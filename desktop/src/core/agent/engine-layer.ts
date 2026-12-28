@@ -53,8 +53,9 @@ export const ENGINE_OFF_TOOLS = [
   "RemoteTrigger", "PushNotification", "DesignSync", "NotebookEdit", "Artifact",
 ] as const;
 /**
- * Off in any session that has Bash (head.ts, with the layer or without): searches go through `rg` there (user decision
- * 2026-12-28), and two more schemas would say the same thing. A session without Bash keeps them.
+ * Off where `rg` does the same (head.ts `searchesWithRg`, with the layer or without): searches go through it there (user
+ * decision 2026-12-28), and two more schemas would say the same thing. A session without Bash, or one that would be asked
+ * about an `rg` where Grep ran unasked, keeps them.
  */
 export const BASH_SEARCH_TOOLS = ["Grep", "Glob"] as const;
 /**
@@ -107,12 +108,14 @@ const readText = (file: string): string | null => { try { return readFileSync(fi
 
 /** The Claude plugin folders of skills a worker uses: the chart skill, the app's common set, the bot's special skills and Maintainer's procedures. */
 const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "botling-common", "botling-special", "botling-maintainer"]);
+/** Keys of a Claude plugin's manifest that declare a part with no folder of its own (inline hooks or servers, other paths). */
+const MANIFEST_PARTS = ["agents", "commands", "hooks", "mcpServers", "lspServers"] as const;
 
 /**
  * The `--plugin-dir` folders of an app worker. `skillOverrides` does not reach a plugin's skills (claude 2.1.358), so a
  * folder that holds nothing but skills, of a plugin outside `WORKER_SKILL_PLUGINS`, is not mounted: reply cards, app tags,
  * the Note's format, tickets and the other plugins' skills are the coordinator's. A folder with anything more (agents,
- * hooks, MCP servers, commands), or one that cannot be read, is mounted as before.
+ * hooks, MCP servers, commands, in files or in its manifest), or one that cannot be read, is mounted as before.
  */
 export function workerPluginDirs(dirs: readonly string[], read: (file: string) => string | null = readText): string[] {
   return dirs.filter((dir) => {
@@ -120,7 +123,8 @@ export function workerPluginDirs(dirs: readonly string[], read: (file: string) =
       const holds = readdirSync(dir).filter((entry) => entry !== ".claude-plugin" && entry !== ".DS_Store");
       if (holds.length !== 1 || holds[0] !== "skills") return true;
       // A plugin's manifest, not app state: an unreadable one leaves the folder mounted.
-      return WORKER_SKILL_PLUGINS.has(JSON.parse(read(join(dir, ".claude-plugin", "plugin.json")) ?? "")?.name);
+      const manifest = JSON.parse(read(join(dir, ".claude-plugin", "plugin.json")) ?? "");
+      return WORKER_SKILL_PLUGINS.has(manifest?.name) || MANIFEST_PARTS.some((key) => Object.hasOwn(manifest, key));
     } catch { return true; }
   });
 }

@@ -110,6 +110,14 @@ describe("a head's arguments", () => {
     expect(off({ disallowedTools: ["Bash"] })).toEqual([]);
     expect(off({ harmless: true })).toEqual([]);
   });
+  it("keeps Grep and Glob where an rg would be asked about and Grep was not: acceptEdits with Bash not pre-allowed", () => {
+    const off = (config: Partial<HeadConfig>) => list(headArguments({ ...base, ...app, allowedTools: ["Read", "Grep"], ...config }), "--disallowedTools").filter((tool) => (BASH_SEARCH_TOOLS as readonly string[]).includes(tool));
+    expect(off({})).toEqual([]);
+    expect(off({ engineLayer: true, autoMode: false, bypassPermissions: false })).toEqual([]);
+    expect(off({ autoMode: true })).toEqual(["Grep", "Glob"]);
+    expect(off({ bypassPermissions: true })).toEqual(["Grep", "Glob"]);
+    expect(off({ autoMode: true, disallowedTools: ["Bash"] })).toEqual([]);
+  });
   it("SendMessage stays on in the hidden native-subagent mode (no Agent guard), and a worker (guarded) never has it", () => {
     const native = list(headArguments({ ...base, ...app, engineLayer: true }), "--disallowedTools");
     expect(native).not.toContain("SendMessage");
@@ -277,7 +285,10 @@ describe("a worker's arguments (claude-workers.ts)", () => {
       writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
       return dir;
     };
-    const kept = [plugin("botling-bundled"), plugin("botling-common"), plugin("botling-special"), plugin("botling-maintainer"), plugin("with-hooks", "hooks"), plugin("with-agents", "agents"), join(root, "not-there")];
+    // Hooks or MCP servers written inline in the manifest have no folder or file of their own.
+    const inline = plugin("inline-hooks");
+    writeFileSync(join(inline, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "inline-hooks", hooks: {} }));
+    const kept = [plugin("botling-bundled"), plugin("botling-common"), plugin("botling-special"), plugin("botling-maintainer"), plugin("with-hooks", "hooks"), plugin("with-agents", "agents"), inline, join(root, "not-there")];
     const dropped = [plugin("botling-cards"), plugin("botling-note")];
     expect(workerPluginDirs([...dropped, ...kept])).toEqual(kept);
   });

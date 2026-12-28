@@ -388,6 +388,11 @@ describe("the experimental switch (settings.json experimentalSatellites)", () =>
     expect(Object.hasOwn(applySetting(on, { key: "experimentalSatellites", value: false }), "experimentalSatellites")).toBe(false);
     expect(commandScope({ type: "settings.set", change: { key: "experimentalSatellites", value: true } })).toBe("machine");
   });
+  it("keeps the other machine-security settings at the machine scope", () => {
+    for (const key of ["claudeBypassPermissions", "codexBypassPermissions", "agyBypassPermissions", "agyAcpPath", "developerMode", "developerProject"] as const) {
+      expect(commandScope({ type: "settings.set", change: { key, value: null } as never }), key).toBe("machine");
+    }
+  });
 
   it("a missing or damaged settings.json is off (fail closed)", async () => {
     const dir = tempDir();

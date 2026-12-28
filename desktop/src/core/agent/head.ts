@@ -167,7 +167,7 @@ export function headArguments(config: HeadConfig): string[] {
   const guard = !!config.agentGuard && !config.harmless;
   const layer = engineLayerOn(config);
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
-    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : [])] : []), ...(hasBash(config) ? BASH_SEARCH_TOOLS : [])])];
+    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : [])] : []), ...(searchesWithRg(config) ? BASH_SEARCH_TOOLS : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
   const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.filter((tool) => !ASKED_APP_TOOLS.has(tool.name)).map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
@@ -203,9 +203,14 @@ export function headArguments(config: HeadConfig): string[] {
   return args;
 }
 
-/** Whether this process has Bash (not a harmless test session, not left out of its tool list, not disallowed). */
-function hasBash(config: HeadConfig): boolean {
-  return !config.harmless && (config.tools?.includes("Bash") ?? true) && !config.disallowedTools?.includes("Bash");
+/**
+ * Whether `rg` in this process does all the pre-allowed Grep did: it has Bash (not a harmless test session, not left out of
+ * its tool list, not disallowed), and a search is never asked about. With `acceptEdits` and no Bash in the allow list, claude
+ * 2.1.358 asks about an `rg` outside the working folders, where Grep ran: such a session keeps Grep and Glob.
+ */
+function searchesWithRg(config: HeadConfig): boolean {
+  const bash = !config.harmless && (config.tools?.includes("Bash") ?? true) && !config.disallowedTools?.includes("Bash");
+  return bash && !!(config.bypassPermissions || config.autoMode || config.allowedTools.includes("Bash"));
 }
 
 /** Whether the engine layer applies to this process (not in harmless mode, and a lean card process has its own, stricter flags). */

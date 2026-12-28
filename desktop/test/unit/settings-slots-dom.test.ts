@@ -178,6 +178,24 @@ describe("a plugin that waits for the user's Allow is counted on the Plugins ent
   });
 });
 
+describe("the publishing setting is gone (2026-12-28)", () => {
+  it("leaves no publishing group, no empty group and no search hit on the two pages that had it", async () => {
+    const view = fixture();
+    shell = await loadSettingsShell(view);
+    for (const [page, title] of [["permissions", "Permissions"], ["chat", "Chat & reports"]] as const) {
+      await mountSheet(view, page);
+      expect(q(".settings-header h2")?.textContent, page).toBe(title);
+      const body = q(".settings-body")!;
+      expect(body.textContent, page).not.toMatch(/Where results go|Reports and results|Publish as|Artifact/);
+      const groups = [...body.querySelectorAll(".settings-group")];
+      expect(groups.length, page).toBeGreaterThan(0);
+      for (const group of groups) expect(group.querySelector(".settings-row, input, select, textarea"), `${page}: ${group.textContent}`).not.toBeNull();
+    }
+    await type("publish");
+    expect(tabs()).toEqual([]);
+  });
+});
+
 describe("Settings is drawn from the slots", () => {
   it("shows a plugin's page when its plugin is switched on and takes it away when it is switched off, without reopening Settings", async () => {
     const view = fixture();
