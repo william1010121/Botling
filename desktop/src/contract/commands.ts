@@ -476,10 +476,13 @@ const BASE_COMMANDS = [
    * localOnly skips quota refresh and includes normalized per-name token buckets for Token Flow. */
   z.strictObject({ type: z.literal("usage.view"), localOnly: z.boolean().optional() }),
   z.strictObject({ type: z.literal("doctor.view") }),
-  z.strictObject({ type: z.literal("doctor.copy"), tool: z.enum(["claude", "codex"]) }),
+  z.strictObject({ type: z.literal("doctor.copy"), tool: z.enum(["claude", "codex", "antigravity"]) }),
   z.strictObject({ type: z.literal("doctor.run"), includeLatest: z.boolean() }),
-  /** `claude update` on the executable the bots start, asked by the user. Answers at once; `doctor.updated` follows. */
-  z.strictObject({ type: z.literal("doctor.updateClaude") }),
+  /**
+   * Updates the program the bots start, asked by the user. Answers at once; `doctor.updated` follows. `confirmed`: go on
+   * although work is under way on that engine.
+   */
+  z.strictObject({ type: z.literal("doctor.update"), tool: z.enum(["claude", "codex", "antigravity"]), confirmed: z.boolean().optional() }),
   /** Main: open the newer release's page in the browser (only a release page of the app's own repository). */
   z.strictObject({ type: z.literal("updates.open") }),
   z.strictObject({ type: z.literal("updates.stage") }),

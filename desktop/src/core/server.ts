@@ -3,7 +3,7 @@ import { ROUTINE_TICK_MS } from "./routines";
 import { RestartJournal, restartPausedNotice } from './restart-continuation';
 import { startAgyWorkerMaintenance, stopAgyWorkerMaintenance } from "./agent/agy-worker-storage";
 import { AgyRuntimeInstaller } from './agy-runtime-install';
-import { agyRuntimeStatus } from "./agy-runtime-settings";
+import { agyRuntimeStatus, validateAgyRuntimePath } from "./agy-runtime-settings";
 // The core: owns every bot's chat and head, and answers the contract's commands. It is
 // transport-agnostic: `receive` takes whatever arrived, `emit` is where answers and events go. It
 // validates everything it receives itself — main validating first is defense in depth, not the
@@ -48,7 +48,8 @@ import { PluginStore } from "./plugin-store";
 import { INDEX_URL_SETTING } from "./plugins/catalog";
 import type { ChatRecord } from "./store/records";
 import { ReleaseNotices, confirmHealthyWhen, trackDevInstallVerification } from "./self-update";
-import { DevInstallRequest } from "./server/dev-install";
+import { atWork, DevInstallRequest } from "./server/dev-install";
+import { providerUpdater } from "./provider-update";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
@@ -202,7 +203,12 @@ export class Core {
     const marks = new PhaseMarks(options.phaseLog, "core construct");
     this.mainBotId = options.mainBotId ?? MAIN_BOT_ID;
     this.maintainerId = options.maintainerId ?? MAINTAINER_ID;
-    this.doctor = new DoctorModel(options.doctor ?? new Doctor({ agy: () => agyRuntimeStatus(readSettings(Layout.settings(options.dataDir)), options.dataDir) }), doctor => this.event({ type: "doctor.updated", doctor }));
+    const agy = () => agyRuntimeStatus(readSettings(Layout.settings(options.dataDir)), options.dataDir);
+    this.doctor = new DoctorModel(options.doctor ?? new Doctor({ agy }), doctor => this.event({ type: "doctor.updated", doctor }), providerUpdater({
+      agy: () => { const status = agy(); return status.valid ? status.effective : null; },
+      validate: (path) => validateAgyRuntimePath(path, options.dataDir),
+      busy: (tool) => atWork(this.bots.values(), ({ claude: "claude", codex: "codex", antigravity: "agy" } as const)[tool]),
+    }));
     mkdirSync(options.dataDir, { recursive: true });
     this.storage = new StorageBook(join(options.dataDir, "storage.json"));
     this.pending = new PendingFiles(join(options.dataDir, "incoming"), (botId, files) => this.event({ type: "files.updated", botId, files }));

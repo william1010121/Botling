@@ -86,7 +86,7 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
       // R18: a preview's bytes from a satellite folder.
       "satellites.content.read": "admin", "satellites.content.cancel": "admin",
       // 2026-12-22: Settings updates Claude Code on request, a machine command like doctor.run.
-      "doctor.updateClaude": "machine",
+      "doctor.update": "machine",
       // 2026-12-23: a bot's Always allow entries, the local window only.
       "bot.alwaysAllowed": "admin", "bot.alwaysAllowed.remove": "admin",
       // 2026-12-24: ticket mode's pane (在跑): the user's page only (USER_ONLY_COMMAND_TYPES).

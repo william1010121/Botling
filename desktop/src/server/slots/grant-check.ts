@@ -94,8 +94,8 @@ export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serve
   // Design P (R04): which machines run the user's work, and in which folders, is the user's own setup in this machine's
   // window. No plugin (installed, built-in, whatever its manifest or record lists) sends a `satellites.*` command.
   if (cmd.type.startsWith("satellites.")) return { ok: false, detail: "Satellites are set up only by the user in this machine's window." };
-  // It runs a program that replaces the user's Claude Code: only the user's own click in this machine's window.
-  if (cmd.type === "doctor.updateClaude") return { ok: false, detail: "Claude Code is updated only by the user in this machine's window." };
+  // It runs a program that replaces the user's engine programs: only the user's own click in this machine's window.
+  if (cmd.type === "doctor.update") return { ok: false, detail: "Engine programs are updated only by the user in this machine's window." };
   // Installing a build replaces the app: what waits and the press on it are the user's own.
   if (cmd.type.startsWith("devInstall.")) return { ok: false, detail: "Updates are installed only by the user in this machine's window." };
   // The words every bot on a machine is given are the user's own.

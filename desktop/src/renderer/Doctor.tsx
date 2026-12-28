@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import type { DoctorCheck, DoctorView } from "../contract/doctor";
+import { UPDATE_MINUTES, type DoctorCheck, type DoctorView } from "../contract/doctor";
 import type { Lang } from "../../../Web/src/i18n";
+import type { Key } from "../../../Web/src/locales/en";
 import type { Client } from "./client";
 import { Icon } from "./icons";
 import { say } from "./shortcut-labels";
@@ -10,6 +11,8 @@ const FRESH_MS = 10 * 60_000;
 /** Whether `latest` is a later version than `version` (dotted numbers, as the core compares them). */
 const newer = (latest: string | null, version: string | null) =>
   !!latest && !!version && latest.localeCompare(version, undefined, { numeric: true }) > 0;
+/** Older than the newest known, or than the oldest Botling takes. */
+const outdated = (check: DoctorCheck) => newer(check.latest, check.version) || newer(check.minimum, check.version);
 
 export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | null }) {
   const [result, setResult] = useState<DoctorView | null>(null);
@@ -40,19 +43,27 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
   };
   const busy = running || state?.isRunning;
   // `doctor.updated` carries the progress and the end; the answer only covers the moment before the first one.
-  const update = () => {
+  // A confirmation the user said no to stays away until that update is asked for again.
+  const [declined, setDeclined] = useState<readonly DoctorCheck["tool"][]>([]);
+  const update = (tool: DoctorCheck["tool"], confirmed = false) => {
     setProblem(false);
-    void client.request({ type: "doctor.updateClaude" }).then(
-      value => setResult(previous => previous?.claudeUpdate?.state ? previous : value), () => setProblem(true));
+    setDeclined(list => list.filter(other => other !== tool));
+    void client.request({ type: "doctor.update", tool, ...(confirmed ? { confirmed } : {}) }).then(value => setResult(previous => {
+      const known = previous?.updates?.[tool]?.state;
+      return known && known !== "confirm" ? previous : value;
+    }), () => setProblem(true));
   };
+  const updatable = state?.checks.filter(check => outdated(check) && !check.updateBlocked && state.updates?.[check.tool]?.state !== "running") ?? [];
   return <section className="settings-group" aria-label="Command-line tools">
     <h3>Command-line tools</h3>
     <div className="settings-card">
       {!state?.checks.length && !problem && <p role="status">Checking…</p>}
       {state?.checks.map(check => <DoctorRow key={check.tool} check={check} client={client} refresh={setResult} lang={lang}
-        claudeUpdate={check.tool === "claude" ? state.claudeUpdate : undefined} onUpdate={update} />)}
+        run={state.updates?.[check.tool]} onUpdate={confirmed => update(check.tool, confirmed)}
+        declined={declined.includes(check.tool)} onDecline={() => setDeclined(list => [...list, check.tool])} />)}
       <div className="settings-actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <button type="button" disabled={busy} onClick={() => void rerun()}>Run again</button>
+        {updatable.length > 1 && <button type="button" onClick={() => { for (const check of updatable) update(check.tool); }}>{say(lang, "shell.providerUpdate.all")}</button>}
         {busy ? <span role="status">Checking…</span> : state?.checkedAt && <span className="settings-hint">Checked {new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
       </div>
       {problem && <p className="settings-note" role="alert">The check could not finish. Run again to retry.</p>}
@@ -60,24 +71,28 @@ export function DoctorSection({ client, lang }: { client: Client; lang?: Lang | 
     <p className="settings-note">Claude Code, Codex, and Antigravity checks spend no tokens. Antigravity checks only local integrity; Google sign-in is not tested.</p>
   </section>;
 }
-function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: {
+function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDecline }: {
   check: DoctorCheck; client: Client; refresh: (view: DoctorView) => void; lang?: Lang | null;
-  claudeUpdate?: DoctorView["claudeUpdate"]; onUpdate: () => void;
+  run?: NonNullable<DoctorView["updates"]>[DoctorCheck["tool"]]; onUpdate: (confirmed?: boolean) => void;
+  declined: boolean; onDecline: () => void;
 }) {
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => { setCopied(false); setFailed(false); }, [check.fix]);
-  const updating = claudeUpdate?.state === "running";
-  const available = check.tool === "claude" && (newer(check.latest, check.version) || (!!check.version && newer(check.minimum, check.version)));
+  const updating = run?.state === "running";
+  const available = outdated(check);
   // How the last update ended, until the version it speaks of is no longer the one here.
-  const ended = claudeUpdate && !updating && (!check.version || (claudeUpdate.to ?? claudeUpdate.from ?? check.version) === check.version) ? claudeUpdate : null;
+  const ended = run && (run.state === "done" || run.state === "failed") && (!check.version || (run.to ?? run.from ?? check.version) === check.version) ? run : null;
+  const asking = run?.state === "confirm" && available && !declined ? run : null;
   const canUpdate = available && !check.updateBlocked;
   // Where the button stands, the command it runs is a copy icon beside it instead of a line of its own.
-  const replaced = canUpdate && !!check.fix?.endsWith(" update");
+  const replaced = canUpdate && !!check.fix && check.fix === check.updateCommand;
+  const pinned = check.tool === "antigravity" && check.updateBlocked !== "other" && check.minimum === "1.4.3";
+  const word = (key: Extract<Key, `shell.providerUpdate.${string}`>, values: Record<string, string | number> = {}) =>
+    say(lang, key, { name: check.name, n: UPDATE_MINUTES[check.tool], ...values });
   const copy = () => {
-    if (check.tool === "antigravity") return;
     void client.request({ type: "doctor.copy", tool: check.tool }).then(value => { setCopied(value.copied); setFailed(!value.copied); }, () => setFailed(true));
   };
   const color = check.status === "ok" ? "var(--green)" : check.status === "warning" ? "var(--orange)" : "var(--error)";
@@ -85,26 +100,37 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: {
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <span role="img" aria-label={check.status === "ok" ? "OK" : check.status === "warning" ? "Warning" : "Failing"} style={{ width: 9, height: 9, borderRadius: "50%", background: color }} />
       <strong>{check.name}</strong><span className="settings-hint">{check.version ?? "—"}</span>
+      {check.version && check.latest && <span className="settings-hint">{newer(check.latest, check.version) ? `→ ${check.latest}` : word("shell.providerUpdate.newest")}</span>}
       {(canUpdate || updating) && <span className="settings-actions" style={{ display: "flex", gap: 6, padding: 0 }}>
-        <button type="button" className="doctor-update" disabled={updating} onClick={onUpdate}
-          aria-label={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}
-          title={say(lang, "shell.claudeUpdate.button", { version: check.latest ?? check.minimum })}><Icon name="download" /></button>
-        {replaced && <button type="button" disabled={updating} onClick={copy} aria-label={say(lang, "shell.claudeUpdate.copy")} title={say(lang, "shell.claudeUpdate.copy")}>
+        <button type="button" className="doctor-update" data-tool={check.tool} disabled={updating} onClick={() => onUpdate()}
+          aria-label={word("shell.providerUpdate.button", { version: check.latest ?? check.minimum })}
+          title={word("shell.providerUpdate.button", { version: check.latest ?? check.minimum })}><Icon name="download" /></button>
+        {replaced && <button type="button" disabled={updating} onClick={copy} aria-label={word("shell.providerUpdate.copy")} title={word("shell.providerUpdate.copy")}>
           <Icon name={copied ? "check" : "copy"} /></button>}
       </span>}
-      {updating && <span className="settings-hint" role="status">{say(lang, "shell.claudeUpdate.running")}</span>}
-      <span className="settings-hint" style={{ marginLeft: "auto" }}>{check.tool === "antigravity" ? "pinned " : "needs "}{check.minimum}{check.tool === "antigravity" ? "" : "+"}</span>
+      {updating && <span className="settings-hint" role="status">{word("shell.providerUpdate.running")}</span>}
+      <span className="settings-hint" style={{ marginLeft: "auto" }}>{pinned ? "pinned " : "needs "}{check.minimum}{pinned ? "" : "+"}</span>
     </div>
     <div style={{ paddingLeft: 19 }}>
       <p className="settings-hint" style={{ color: check.status === "ok" ? undefined : color }}>{check.summary}</p>
       {check.path && <p className="settings-hint" title={check.path} style={{ overflowWrap: "anywhere", userSelect: "text" }}>{check.path}</p>}
+      {asking && <div role="alert">
+        <p className="settings-hint" style={{ color: "var(--orange)" }}>{[
+          asking.workers ? word("shell.providerUpdate.workers", { n: asking.workers }) : "",
+          asking.turns ? word("shell.providerUpdate.turns", { n: asking.turns }) : "",
+          word("shell.providerUpdate.disturb")].filter(Boolean).join(" ")}</p>
+        <div className="settings-actions" style={{ display: "flex", gap: 8 }}>
+          <button type="button" onClick={() => onUpdate(true)}>{word("shell.providerUpdate.anyway")}</button>
+          <button type="button" onClick={onDecline}>{word("shell.providerUpdate.cancel")}</button>
+        </div>
+      </div>}
       {ended?.state === "done" && <p className="settings-hint" role="status">
-        {say(lang, ended.to !== ended.from ? "shell.claudeUpdate.done" : available ? "shell.claudeUpdate.channel" : "shell.claudeUpdate.current", { version: ended.to ?? "" })}</p>}
+        {word(ended.to !== ended.from ? "shell.providerUpdate.done" : available ? "shell.providerUpdate.channel" : "shell.providerUpdate.current", { from: ended.from ?? "", version: ended.to ?? "" })}</p>}
       {ended?.state === "failed" && <p className="settings-hint" role="alert" style={{ color: "var(--error)", overflowWrap: "anywhere", userSelect: "text" }}>
-        {say(lang, "shell.claudeUpdate.failed", { why: (ended.reason === "exit" && ended.detail) || say(lang, `shell.claudeUpdate.${ended.reason ?? "exit"}`) })}
+        {word("shell.providerUpdate.failed", { why: (ended.reason === "exit" && ended.detail) || word(`shell.providerUpdate.${ended.reason ?? "exit"}`) })}
       </p>}
       {ended?.state === "failed" && ended.reason !== "exit" && ended.detail && <p className="settings-hint" style={{ overflowWrap: "anywhere", userSelect: "text" }}>{ended.detail}</p>}
-      {available && check.updateBlocked && <p className="settings-hint">{say(lang, `shell.claudeUpdate.${check.updateBlocked}`)}</p>}
+      {check.updateBlocked && (available || check.updateBlocked === "pinned") && <p className="settings-hint">{word(`shell.providerUpdate.${check.updateBlocked}`)}</p>}
       {check.tool === 'antigravity' && <div className="settings-actions">
         <p className="settings-hint">Install verified ACP 1.4.3 and the Botling helper to ~/Library/Application Support/Botling/runtimes/antigravity/1.4.3 on the local disk, then save this path. Google sign-in remains separate.</p>
         <button type="button" disabled={installing} onClick={() => {
@@ -113,7 +139,7 @@ function DoctorRow({ check, client, refresh, lang, claudeUpdate, onUpdate }: {
         }}>{installing ? 'Installing…' : 'Install locally and configure'}</button>
         {installError && <p role="alert">{installError}</p>}
       </div>}
-      {check.fix && !replaced && check.tool !== "antigravity" && <div className="settings-actions" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      {check.fix && !replaced && <div className="settings-actions" style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <code style={{ flex: 1, overflowWrap: "anywhere", userSelect: "text" }}>{check.fix}</code>
         <button type="button" title="Copy the command, then run it in Terminal" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
       </div>}

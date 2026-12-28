@@ -74,7 +74,7 @@ it("review R04: no plugin sends a satellites command, installed, built-in or wit
 });
 
 it("no plugin updates Claude Code, installed, built-in or with the command in its manifest and record", () => {
-  const command = { type: "doctor.updateClaude" } as Command;
+  const command = { type: "doctor.update", tool: "claude" } as Command;
   const declared = row({ requests: [command.type], grants: { [H1]: grant("write", [command.type]) } });
   expect(grantAllows(declared, via(), command, NAME).ok).toBe(false);
   expect(grantAllows({ ...declared, author: "builtin" }, via(), command, NAME).ok).toBe(false);

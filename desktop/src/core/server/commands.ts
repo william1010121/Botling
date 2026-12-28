@@ -328,7 +328,7 @@ export class CoreCommands {
       case "devInstall.view": return this.host.devInstall.view(this.host.mainBot(), this.host.bots.values());
       case "devInstall.install": return this.host.devInstall.install(this.host.mainBot(), cmd.cardId);
       case "doctor.run": return this.host.doctor.run(cmd.includeLatest);
-      case "doctor.updateClaude": return this.host.doctor.updateClaude();
+      case "doctor.update": return this.host.doctor.update(cmd.tool, cmd.confirmed);
       case "heads.answerWith": return this.host.bot(cmd.botId).setAnswerWith(cmd.to);
       case "handoff.stop": return this.host.bot(cmd.botId).stopHandoff(cmd.handoffId);
       case "rounds.stop": return this.host.bot(cmd.botId).group.stopRounds();

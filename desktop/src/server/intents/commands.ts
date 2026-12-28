@@ -157,7 +157,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "heads.answerWith": legacy("a bot's heads (bot.json)", "none", SAME),
   "handoff.stop": legacy("stops a hand-off between heads (core memory)", "none", "already stopped"),
   "rounds.stop": legacy("stops the heads' rounds (core memory)", "none", "already stopped"),
-  "doctor.updateClaude": legacy(ASYNC, "low", "joins the update that is running, or runs `claude update` again"),
+  "doctor.update": legacy(ASYNC, "low", "joins the update of that program that is running, or runs it again"),
   "agent.move": legacy(ASYNC, "low", "refused: the agent already moved"),
   "agent.message": reserveSlot(ASYNC, "high", "the agent gets the message twice"),
   "agent.stop": legacy(ASYNC, "none", "already stopped"),
