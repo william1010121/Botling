@@ -49,6 +49,9 @@ import { actionButton, copy, COPY, decorateCode, QUOTE, quoteAppend, quoteOf, AC
 import { Past, PAGE, lastBefore, DRAWN, SEEK_PAGE } from "./history";
 import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
 import { pastedPictures, shots, Tray, type Shot } from "./tray";
+import { longPaste, pasteChip, PASTE_ICON, pasteTag, PASTE_WORDS, PasteSheet } from "./paste-view";
+import { countLines, splitCutPasted, splitPasted, withPasted } from "../../builtin-plugins/botling.chat-extras/src/paste-text";
+import { MAX_SEND_CHARS } from "../../src/remote/limits";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink, PushFrame } from "./client";
 import { Follows, type Lists } from "./follow";
 import { actionKey, parsePairLink } from "./client";
@@ -165,10 +168,10 @@ export interface AppDeps {
 export interface ViewportLike { height: number; offsetTop: number; scale: number; addEventListener(type: "resize" | "scroll", listener: () => void): void }
 
 /** One chat's composer: its own textarea, retired (`live` false) when another chat is opened. */
-interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[] }
+interface Composer { el: HTMLTextAreaElement; hostId: string; botId: string; live: boolean; composing: boolean; restores: string[]; /** The long paste waiting as a chip. */ paste: string | null }
 type PictureRefs = NonNullable<Unconfirmed["pictures"]>;
 /** A Send tapped while its chat's visual replies were being changed: the composer and what it held then. */
-interface WaitingSend { composer: Composer; text: string; pictures: string }
+interface WaitingSend { composer: Composer; text: string; paste: string | null; pictures: string }
 /** The host's feature number from which it takes pictures. */
 const FEATURE_PICTURES = 3;
 /** A message whose pictures the host says it lost is uploaded again this many times before it is given back. */
@@ -294,7 +297,7 @@ const T = zh ? {
   minutes: (m: number) => `${m} 分`, hours: (h: number, m: number) => m ? `${h} 小時 ${m} 分` : `${h} 小時`,
   stop: "停止", stopping: "停止中…", stopQueued: "連上後停止", alreadyDone: "這則回覆已經完成了", alreadyAnswered: "這題已經回答過了", stopExpired: "停止指令等太久沒送出，已取消", sendWhenLive: "連上後送出",
   reconnecting: (at: string) => at ? `重新連線中 · ${at} 的內容` : "重新連線中", other: "其他…",
-  addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`,
+  addPicture: "加照片", removePicture: "移除照片", retryPicture: "再傳一次", tooMany: `一則訊息最多 ${MAX_PICTURES} 張照片`, noRoom: "這個瀏覽器的儲存空間已滿，沒有送出；內容還在",
   unreadable: "這張照片無法使用（這個瀏覽器讀不了）", tooLarge: "這張照片太大，無法使用", pictureGone: "這台裝置上的照片不見了，沒有送出",
   uploading: (percent: number) => `照片上傳中 ${percent}%`, pictureFailed: "照片沒有傳上去", noPictures: "電腦端還不能收照片（請更新）", engineOff: "這個 bot 已經沒有開這個引擎，沒有送出", noEngineChoice: "電腦上的 Botling 現在不能指定引擎，先不送出",
   removeAsk: (name: string, drafts: number, pending: number) => `從這台裝置移除「${name}」？會一併刪除這台裝置上該電腦的 ${drafts} 份草稿與 ${pending} 筆未確認動作。電腦那邊的配對要在電腦上撤銷。`,
@@ -321,7 +324,7 @@ const T = zh ? {
   minutes: (m: number) => `${m}m`, hours: (h: number, m: number) => m ? `${h}h ${m}m` : `${h}h`,
   stop: "Stop", stopping: "Stopping…", stopQueued: "Stops when connected", alreadyDone: "That reply had already finished", alreadyAnswered: "That question had already been answered", stopExpired: "A stop waited too long to be sent and was dropped", sendWhenLive: "Sends when connected",
   reconnecting: (at: string) => at ? `Reconnecting · as of ${at}` : "Reconnecting", other: "Other…",
-  addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`,
+  addPicture: "Add a picture", removePicture: "Remove the picture", retryPicture: "Upload again", tooMany: `At most ${MAX_PICTURES} pictures go with one message`, noRoom: "This browser's storage is full: not sent, everything is still here",
   unreadable: "This picture cannot be used (this browser cannot read it)", tooLarge: "This picture is too large to be used", pictureGone: "A picture is no longer on this device; nothing was sent",
   uploading: (percent: number) => `Uploading pictures ${percent}%`, pictureFailed: "A picture did not upload", noPictures: "The computer cannot take pictures yet (update it)", engineOff: "That engine is no longer on for this bot; nothing was sent", noEngineChoice: "The computer cannot choose the engine right now; not sent",
   removeAsk: (name: string, drafts: number, pending: number) => `Remove "${name}" from this device? Its ${drafts} draft(s) and ${pending} unconfirmed action(s) on this device go too. Revoke the pairing on the computer itself.`,
@@ -415,6 +418,10 @@ export class RemoteApp {
   /** The open chat's composer (null: no chat open). */
   private composer: Composer | null = null;
   private waitingSend: WaitingSend | null = null;
+  /** The composer's row for its long paste (paste-view.ts), and what it shows. */
+  private readonly pasteRow: HTMLElement;
+  private pasteDrawn = "";
+  private pasteShown: string | null = null;
   /** The chat (host/bot) whose lines are on screen, to tell a first draw (open at the newest line) from an update. */
   private shownChat: string | null = null;
   /** `focus` came from a tap on a bot's row: it is gone to only when it is among the newest lines (NEWEST). */
@@ -461,6 +468,7 @@ export class RemoteApp {
   /** Component cards in bot lines (chat-card.ts). */
   private readonly chatCards: ChatCards;
   private readonly allowSheet: AllowSheet;
+  private readonly pasteSheet: PasteSheet;
   /** A finger is on the scroll box: a redraw meanwhile does not pull the chat to its end (iOS stops a drag the page scrolls under). */
   private touching = false;
   /** The open chat's older lines (history.ts); null: none read, or no chat. */
@@ -571,6 +579,8 @@ export class RemoteApp {
     }, T.logWords);
     this.tray = new Tray(T.addPicture, (files) => { if (this.composer) void this.addPictures(this.composer, files); });
     this.tray.plus.addEventListener("pointerdown", (event) => event.preventDefault());
+    this.pasteRow = h("div", { class: "paste-row" });
+    this.pasteRow.hidden = true;
     this.pictures = new Pictures({
       ...deps.pictures,
       target: (hostId) => { const host = this.hosts.get(hostId); return host && host.state === "live" && host.features >= FEATURE_PICTURES ? host.conn : null; },
@@ -606,7 +616,7 @@ export class RemoteApp {
       say: (words, hostId) => { this.say(words, hostId); this.renderNotice(); },
       now: () => this.now(),
     });
-    const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.tray.row, this.engines.el, this.tray.plus, quoting, send, this.tray.input);
+    const composerBox = h("div", { class: "composer" }, this.visual.el, this.work.el, jump, this.pasteRow, this.tray.row, this.engines.el, this.tray.plus, quoting, send, this.tray.input);
     pane.append(pick, lines);
     const pair = slot("pair-slot"), notice = slot("notice-slot"), unconfirmed = slot("unconfirmed-slot"), empty = slot("empty-slot");
     const strip = slot("strip-slot");
@@ -690,7 +700,8 @@ export class RemoteApp {
       closed: () => this.history.overlayClosed(),
       ...(deps.allowArmMs === undefined ? {} : { armMs: deps.allowArmMs }),
     });
-    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el, this.allowSheet.el);
+    this.pasteSheet = new PasteSheet(this.history);
+    const app = h("div", { class: "app" }, header, side, stack, this.widgets.el, dim, menu, this.settings.el, this.botPage.el, this.files.el, this.pasteSheet.el, this.allowSheet.el);
     main.addEventListener("scroll", () => {
       this.syncJump();
       if (this.rolling) clearTimeout(this.rolling);
@@ -698,11 +709,12 @@ export class RemoteApp {
       this.edges();
     }, { passive: true });
     if (deps.standalone) {
-      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open && !this.widgets.open, () => this.closeChat());
+      edgeSwipe(app, stack, () => this.botId !== null && !this.wide() && !this.files.open && !this.settings.open && !this.botPage.open && !this.widgets.open && !this.pasteSheet.open, () => this.closeChat());
       edgeSwipe(this.botPage.el, this.botPage.el, () => this.botPage.open, () => this.botPage.back());
       edgeSwipe(this.widgets.el, this.widgets.el, () => this.widgets.open && !this.settings.open && !this.botPage.open, () => this.closeWidgets());
       edgeSwipe(this.settings.el, this.settings.el, () => this.settings.open, () => this.settings.back());
       edgeSwipe(this.files.el, this.files.el, () => this.files.open, () => this.files.close());
+      edgeSwipe(this.pasteSheet.el, this.pasteSheet.el, () => this.pasteSheet.open, () => this.pasteSheet.close());
     }
     this.el = { strip, app, header, side, main, pair, notice, unconfirmed, empty, pane, pick, lines, composerBox, jump, menu, menuHosts, menuPair, menuFoot, dim };
     // A chart that grows once loaded (its own height) pushes the chat's end down: a chat that was at its end stays there,
@@ -813,7 +825,8 @@ export class RemoteApp {
    * field with words, Alt+Up/Down stays the system's (a paragraph up or down); under a file preview no bot changes.
    */
   private shortcut(event: KeyboardEvent): void {
-    if (event.defaultPrevented || !this.el.app.isConnected || !this.desktop()) return;
+    // Under the paste window nothing opens: its entry in the history stays the top one.
+    if (event.defaultPrevented || this.pasteSheet.open || !this.el.app.isConnected || !this.desktop()) return;
     if (event.isComposing || event.keyCode === 229 || this.composer?.composing || this.searchComposing || this.composingAnswer) return;
     const command = event.metaKey || event.ctrlKey;
     if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
@@ -1197,7 +1210,7 @@ export class RemoteApp {
       return h("button", { class: "hit", "data-key": `${host.pairing.hostId}/${hit.botId}/${hit.id}`, onclick: () => this.openHit(host, hit) },
         h("span", { class: "avatar" }, face(bot?.avatar ?? "", { color: bot?.color ?? null, asleep: true })),
         h("span", { class: "bot-name" }, bot?.name ?? hit.botId), h("span", { class: "bot-time" }, rowTime(hit.time, now, zh)),
-        h("span", { class: "hit-text" }, hit.before, h("mark", {}, hit.match), hit.after));
+        h("span", { class: "hit-text" }, untagged(hit.before), h("mark", {}, hit.match), untagged(hit.after)));
     });
     return [h("div", { class: "bot-group hits", "data-wrap": "hits" }, h("div", { class: "sec", title: T.messages }, svg(ICON.message, T.messages)), ...rows,
       found.more ? h("p", { class: "more" }, T.moreHits) : null)];
@@ -1278,6 +1291,8 @@ export class RemoteApp {
 
   private tapped(event: Event): void {
     const target = event.target as Element;
+    const chip = target.closest(".paste-chip");
+    if (chip) { this.openSentPaste(chip); return; }
     const button = target.closest("button.act");
     if (button) {
       const code = button.closest(".code-wrap")?.querySelector("pre");
@@ -1286,7 +1301,8 @@ export class RemoteApp {
       const host = this.current;
       const line = host && this.chat ? this.chatLines(this.chat, host).find((item) => item.id === id) : undefined;
       if (!line) return;
-      const words = line.role === "bot" ? spoken(line.text) : line.text;
+      // A paste is copied with the words it went with, without the tag it travelled in.
+      const words = line.role === "bot" ? spoken(line.text) : line.role === "user" ? Object.values(sentPaste(line)).filter(Boolean).join("\n\n") : line.text;
       // A long message comes cut: what is copied says so.
       if (button.getAttribute("data-act") === "copy") void copy(line.cut ? `${words}\n${T.cut}` : words, button);
       else { this.acted = null; this.quoteInto(words); this.renderChat(host); }
@@ -1306,6 +1322,21 @@ export class RemoteApp {
     }
   }
 
+  /** A tap on the chip of a sent or waiting message: its paste in the window, to read and copy. */
+  private openSentPaste(chip: Element): void {
+    const host = this.current;
+    const botId = this.botId;
+    if (!host || !botId) return;
+    const out = chip.closest<HTMLElement>("[data-out]")?.dataset.out;
+    const id = chip.closest<HTMLElement>("[data-line]")?.dataset.line;
+    const chat = this.chat?.botId === botId ? this.chat : null;
+    const line = out === undefined && chat ? this.chatLines(chat, host).find((item) => item.id === id) : undefined;
+    const mine = out === undefined ? undefined : this.outgoing(host.pairing.hostId, botId, chat).find((item) => item.key === out);
+    const pasted = line ? sentPaste(line).pasted : mine ? splitPasted(mine.text).pasted : null;
+    if (pasted === null) return;
+    this.pasteSheet.show({ chat: `${host.pairing.hostId}/${botId}`, read: () => pasted, ...(line?.cut ? { cut: T.cut } : {}) });
+  }
+
   private quoteSelected(): void {
     if (!this.selected) return;
     this.quoteInto(this.selected);
@@ -1317,7 +1348,7 @@ export class RemoteApp {
     if (!composer?.live || !words.trim()) return;
     if (composer.composing) { this.stillComposing(composer); return; }
     const next = quoteAppend(composer.el.value, quoteOf(words));
-    this.composerResize(() => { composer.el.value = next; this.fit(composer.el); });
+    this.composerResize(() => { composer.el.value = next; this.fit(composer.el); this.renderPaste(); });
     this.saveDraft(composer);
     composer.el.focus();
     composer.el.setSelectionRange(next.length, next.length);
@@ -1581,7 +1612,7 @@ export class RemoteApp {
 
   /** A reload now would lose something: a pairing under way or words held in memory only (update.ts). */
   get unsaved(): boolean { return this.files.open || this.pairBusy || this.pairLink !== null || this.pairPaste.value.trim() !== "" || [...this.ownWords.values()].some((words) => words.some((word) => word?.trim())) || !!this.composer?.restores.length
-    || this.pictures.unsaved; }
+    || this.pictures.unsaved || this.deps.store.unsaved; }
 
   get current(): HostState | null { return this.hostId ? this.hosts.get(this.hostId) ?? null : null; }
 
@@ -2070,16 +2101,24 @@ export class RemoteApp {
   private makeComposer(hostId: string, botId: string): Composer {
     const el = h("textarea", { class: "composer-input", rows: "1", placeholder: T.placeholder, "aria-label": T.placeholder });
     el.value = this.deps.store.draft(hostId, botId);
-    const composer: Composer = { el, hostId, botId, live: true, composing: false, restores: [] };
+    const composer: Composer = { el, hostId, botId, live: true, composing: false, restores: [], paste: this.deps.store.paste(hostId, botId) };
     // Events of a retired composer (a late input, compositionend or shortcut after another chat was opened) do nothing.
     const mine = (event: Event): boolean => composer.live && this.composer === composer && event.currentTarget === el && this.hosts.has(hostId);
-    el.addEventListener("input", (event) => { if (!mine(event)) return; this.composerResize(() => this.fit(el)); this.saveDraft(composer); });
+    el.addEventListener("input", (event) => { if (!mine(event)) return; this.composerResize(() => { this.fit(el); this.renderPaste(); }); this.saveDraft(composer); });
     el.addEventListener("paste", (event) => {
-      if (!mine(event) || (this.hosts.get(hostId)?.features ?? 0) < FEATURE_PICTURES) return;
-      const files = pastedPictures(event);
-      if (!files.length) return;
+      if (!mine(event)) return;
+      const files = (this.hosts.get(hostId)?.features ?? 0) >= FEATURE_PICTURES ? pastedPictures(event) : [];
+      if (files.length) {
+        event.preventDefault();
+        void this.addPictures(composer, files);
+        return;
+      }
+      // The line breaks the box itself would have made of it.
+      const words = ((event as ClipboardEvent).clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
+      if (!longPaste(words)) return;
       event.preventDefault();
-      void this.addPictures(composer, files);
+      // Another one joins the first: one chip a chat, as on the computer.
+      this.setPaste(composer, composer.paste === null ? words : `${composer.paste}\n${words}`);
     });
     el.addEventListener("compositionstart", (event) => { if (mine(event)) composer.composing = true; });
     el.addEventListener("compositionend", (event) => {
@@ -2121,6 +2160,55 @@ export class RemoteApp {
     this.deps.store.setDraft(composer.hostId, composer.botId, composer.el.value);
   }
 
+  /** The composer's paste, kept as it changes (not with every key, as the words are). */
+  private setPaste(composer: Composer, pasted: string | null): void {
+    if (!composer.live || !this.hosts.has(composer.hostId)) return;
+    composer.paste = pasted;
+    this.deps.store.setPaste(composer.hostId, composer.botId, pasted);
+    this.composerResize(() => this.renderPaste());
+  }
+
+  /** The open composer's chip, and that the words and the paste together are too long to go. */
+  private renderPaste(): void {
+    const composer = this.composer;
+    const pasted = composer?.paste ?? null;
+    const chars = composer ? withPasted(composer.el.value.trim(), pasted).length : 0;
+    const over = chars > MAX_SEND_CHARS ? PASTE_WORDS.tooLong(chars, MAX_SEND_CHARS) : "";
+    const sig = `${composer?.hostId}/${composer?.botId}/${pasted?.length ?? -1}/${over}`;
+    if (sig === this.pasteDrawn && pasted === this.pasteShown) return;
+    this.pasteDrawn = sig;
+    this.pasteShown = pasted;
+    this.pasteRow.hidden = pasted === null && !over;
+    this.pasteRow.replaceChildren(
+      ...(composer && pasted !== null ? [pasteTag(pasted, () => this.openPaste(composer), () => { this.setPaste(composer, null); composer.el.focus(); })] : []),
+      ...(over ? [h("div", { class: "paste-over", role: "status" }, over)] : []));
+  }
+
+  private openPaste(composer: Composer): void {
+    if (!composer.live || this.composer !== composer) return;
+    this.pasteSheet.show({
+      chat: `${composer.hostId}/${composer.botId}`,
+      read: () => this.composer === composer ? composer.paste : null,
+      expand: () => this.expandPaste(composer),
+    });
+  }
+
+  /** The paste put back into the box at the caret; the chip goes. */
+  private expandPaste(composer: Composer): void {
+    const pasted = composer.paste;
+    if (!composer.live || this.composer !== composer || pasted === null) return;
+    if (composer.composing) { this.stillComposing(composer); return; }
+    const { el } = composer;
+    const start = el.selectionStart, end = el.selectionEnd;
+    const caret = start + pasted.length;
+    this.composerResize(() => { el.value = `${el.value.slice(0, start)}${pasted}${el.value.slice(end)}`; this.fit(el); });
+    // The words first: between the two writes the paste is kept twice rather than not at all.
+    this.saveDraft(composer);
+    this.setPaste(composer, null);
+    el.focus();
+    el.setSelectionRange(caret, caret);
+  }
+
   async sendMessage(): Promise<void> {
     const composer = this.composer;
     if (!composer?.live) return;
@@ -2128,14 +2216,16 @@ export class RemoteApp {
     const botId = composer.botId;
     if (!host) return;
     if (composer.composing) { this.stillComposing(composer); return; }
-    const text = composer.el.value.trim();
+    const words = composer.el.value.trim();
+    // As the computer sends it: the words, then the paste in its tag.
+    const text = withPasted(words, composer.paste);
     const hostKey = host.pairing.hostId;
     // Still being made small: it would be left behind.
     if (this.pictures.busy(hostKey, botId)) return;
     const tray = this.trayOf(hostKey, botId);
     // A change of its visual replies on the way goes first (graphic.ts); what is here now goes once it is answered.
     if (this.visual.busy(composer.hostId, botId)) {
-      this.waitingSend = { composer, text: composer.el.value, pictures: tray.map((record) => record.id).join() };
+      this.waitingSend = { composer, text: composer.el.value, paste: composer.paste, pictures: tray.map((record) => record.id).join() };
       return;
     }
     this.waitingSend = null;
@@ -2145,14 +2235,22 @@ export class RemoteApp {
     const pictures = refused ? [] : tray.slice(0, MAX_PICTURES).map((record) => ({ id: record.id, name: record.name }));
     if (refused && tray.length) { this.say(T.noPictures, hostKey); this.renderNotice(); }
     if (!text && !pictures.length) return;
-    composer.el.value = "";
-    this.fit(composer.el);
-    this.deps.store.setDraft(host.pairing.hostId, botId, "");
-    // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
-    const going = new Set(pictures.map((picture) => picture.id));
-    this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
-      && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : `\n${text}\n`.includes(`\n${echo.text}\n`))));
-    this.enqueue(host, botId, text, pictures, this.engines.value(hostKey, botId));
+    // Over what one message may be: said, and everything stays where it is.
+    if (text.length > MAX_SEND_CHARS) { this.say(PASTE_WORDS.tooLong(text.length, MAX_SEND_CHARS), hostKey); this.renderNotice(); return; }
+    // The draft makes room for the message's record; a record this browser will not keep leaves everything as it was.
+    const box = composer.el.value, pasted = composer.paste;
+    this.deps.store.setDraft(hostKey, botId, "");
+    this.deps.store.setPaste(hostKey, botId, null);
+    const kept = this.enqueue(host, botId, text, pictures, this.engines.value(hostKey, botId), () => {
+      composer.el.value = "";
+      this.fit(composer.el);
+      this.setPaste(composer, null);
+      // Refused words sent again from the draft: their bubble goes, so its button cannot send them a second time.
+      const going = new Set(pictures.map((picture) => picture.id));
+      this.echoes = this.echoes.filter((echo) => !(echo.state === "failed" && echo.hostId === hostKey && echo.botId === botId
+        && (echo.pictures ? echo.pictures.some((picture) => going.has(picture.id)) : holds(text, echo.text))));
+    });
+    if (!kept) { this.deps.store.setDraft(hostKey, botId, box); this.deps.store.setPaste(hostKey, botId, pasted); return; }
     this.toLatest();
   }
 
@@ -2164,22 +2262,34 @@ export class RemoteApp {
     const { hostId, botId } = composer;
     if (this.visual.busy(hostId, botId)) return;
     this.waitingSend = null;
-    if (!composer.live || this.composer !== composer || composer.el.value !== waiting.text) return;
+    if (!composer.live || this.composer !== composer || composer.el.value !== waiting.text || composer.paste !== waiting.paste) return;
     if (this.trayOf(hostId, botId).map((record) => record.id).join() !== waiting.pictures) return;
     void this.sendMessage();
   }
 
-  /** A new message: shown and kept at once, then sent after the ones before it. */
-  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs = [], to?: RemoteEngine): void {
+  /**
+   * A new message: kept at once, then `taken` (its words leave where they were), shown and sent after the ones before
+   * it. False: this browser would not keep it, which is said, and nothing was done.
+   */
+  private enqueue(host: HostState, botId: string, text: string, pictures: PictureRefs, to: RemoteEngine | undefined, taken: () => void): boolean {
     const key = actionKey();
     const hostId = host.pairing.hostId;
     const last = this.deps.store.unconfirmed().at(-1)?.at ?? 0;
     this.before.set(key, new Set((this.chats.get(`${hostId}/${botId}`)?.lines ?? []).filter((line) => line.role === "user").map((line) => line.id)));
-    this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}), ...(to ? { to } : {}) });
+    try {
+      this.deps.store.addUnconfirmed({ key, hostId, botId, op: "chat.send", text, at: Math.max(this.now(), last + 1), queued: true, ...(pictures.length ? { pictures } : {}), ...(to ? { to } : {}) });
+    } catch {
+      this.before.delete(key);
+      this.say(T.noRoom, hostId);
+      this.renderNotice();
+      return false;
+    }
+    taken();
     this.render();
     this.toLatest();
     void this.pump(host, botId);
     this.pictures.wake(hostId);
+    return true;
   }
 
   /** A chat's pictures no message holds yet (a refused or cancelled message's come back here). */
@@ -2353,22 +2463,33 @@ export class RemoteApp {
   private retryFailed(echo: Echo): void {
     const host = this.hosts.get(echo.hostId);
     if (!host) return;
-    this.echoes = this.echoes.filter((other) => other !== echo);
     const open = this.composer?.live && this.composer.hostId === echo.hostId && this.composer.botId === echo.botId ? this.composer : null;
     const draft = open ? open.el.value : this.deps.store.draft(echo.hostId, echo.botId);
-    const rest = echo.text ? without(draft, echo.text) : draft;
-    const held = open?.restores.indexOf(echo.text) ?? -1;
-    if (held >= 0) open!.restores.splice(held, 1);
-    this.deps.store.setDraft(echo.hostId, echo.botId, rest);
-    if (open) { open.el.value = rest; this.fit(open.el); }
+    const pasted = open ? open.paste : this.deps.store.paste(echo.hostId, echo.botId);
+    const sent = splitPasted(echo.text);
+    const rest = sent.text ? without(draft, sent.text) : draft;
+    const left = sent.pasted === null || pasted === null ? pasted : without(pasted, sent.pasted) || null;
+    const takeOut = (): void => {
+      this.echoes = this.echoes.filter((other) => other !== echo);
+      const held = open?.restores.indexOf(echo.text) ?? -1;
+      if (held >= 0) open!.restores.splice(held, 1);
+      this.deps.store.setDraft(echo.hostId, echo.botId, rest);
+      if (open) { open.el.value = rest; this.fit(open.el); this.setPaste(open, left); }
+      else this.deps.store.setPaste(echo.hostId, echo.botId, left);
+    };
     const free = new Set(this.trayOf(echo.hostId, echo.botId).map((record) => record.id));
     const pictures = (echo.pictures ?? []).filter((picture) => free.has(picture.id));
-    if (!echo.text && !pictures.length) { this.render(); return; }
+    if (!echo.text && !pictures.length) { takeOut(); this.render(); return; }
     this.pictures.retry(pictures.map((picture) => picture.id));
     // Refused because its engine is off: the one shown now, or none (the computer's pick) when that is still it.
     const shown = this.engines.value(echo.hostId, echo.botId);
     const to = echo.error !== T.engineOff ? echo.to : shown !== echo.to ? shown : undefined;
-    this.enqueue(host, echo.botId, echo.text, pictures, to);
+    // As a send: the draft makes room, and comes back when the message cannot be kept.
+    this.deps.store.setDraft(echo.hostId, echo.botId, rest);
+    this.deps.store.setPaste(echo.hostId, echo.botId, left);
+    if (this.enqueue(host, echo.botId, echo.text, pictures, to, takeOut)) return;
+    this.deps.store.setDraft(echo.hostId, echo.botId, draft);
+    this.deps.store.setPaste(echo.hostId, echo.botId, pasted);
   }
 
   /** A message not yet sent is taken back into the draft. */
@@ -2692,21 +2813,34 @@ export class RemoteApp {
     const open = composer?.live && composer.hostId === item.hostId && composer.botId === item.botId ? composer : null;
     // The open chat's draft is the composer (it may be newer than the stored one).
     const draft = open ? open.el.value : this.deps.store.draft(item.hostId, item.botId);
+    const pasted = open ? open.paste : this.deps.store.paste(item.hostId, item.botId);
+    const sent = splitPasted(item.text);
     // Already back (another tab of a browser without Web Locks settled the same action too): not a second copy.
-    if (draft === item.text || draft.startsWith(`${item.text}\n`) || open?.restores.includes(item.text)) return;
+    const there = (now: string, was: string): boolean => was === "" || now === was || now.startsWith(`${was}\n`);
+    if ((there(draft, sent.text) && there(pasted ?? "", sent.pasted ?? "")) || open?.restores.includes(item.text)) return;
     if (open?.composing) { open.restores.push(item.text); return; }
-    const text = draft ? `${item.text}\n${draft}` : item.text;
+    // The paste first: it has its own record, and a chip again.
+    if (sent.pasted !== null) {
+      const joined = there(pasted ?? "", sent.pasted) ? pasted : pasted === null ? sent.pasted : `${sent.pasted}\n${pasted}`;
+      if (open) this.setPaste(open, joined);
+      else this.deps.store.setPaste(item.hostId, item.botId, joined);
+    }
+    if (there(draft, sent.text)) return;
+    const text = draft ? `${sent.text}\n${draft}` : sent.text;
     this.deps.store.setDraft(item.hostId, item.botId, text);
-    if (open) { open.el.value = text; this.fit(open.el); }
+    if (open) { open.el.value = text; this.fit(open.el); this.composerResize(() => this.renderPaste()); }
   }
 
   /** Words that came back while the user was composing, put in front once the composition ended (or the chat left). */
   private flushRestores(composer: Composer): void {
     if (!composer.restores.length) return;
-    const back = composer.restores.splice(0).join("\n");
-    composer.el.value = composer.el.value ? `${back}\n${composer.el.value}` : back;
+    const back = composer.restores.splice(0).map(splitPasted);
+    const words = back.map((item) => item.text).filter(Boolean).join("\n");
+    const pasted = back.map((item) => item.pasted).filter((item): item is string => item !== null);
+    if (words) composer.el.value = composer.el.value ? `${words}\n${composer.el.value}` : words;
     this.fit(composer.el);
     this.saveDraft(composer);
+    if (pasted.length) this.setPaste(composer, [...pasted, ...(composer.paste === null ? [] : [composer.paste])].join("\n"));
   }
 
   /**
@@ -2850,7 +2984,7 @@ export class RemoteApp {
     this.files.show(chatOpen && host.state !== "revoked" ? { hostId: host.pairing.hostId, botId: this.botId! } : null);
     this.renderStrip(host, chatOpen);
     // Pictures make the composer taller: a chat at its end stays there.
-    this.composerResize(() => this.renderTray(chatOpen ? host : null));
+    this.composerResize(() => { this.renderTray(chatOpen ? host : null); this.renderPaste(); });
     sync(this.el.header, chatOpen && host ? this.chatHeader(host) : this.hostHeader(host));
     this.renderMenu();
     this.placeBots(host);
@@ -2867,6 +3001,7 @@ export class RemoteApp {
     // A sheet left over from another chat goes with it.
     if (this.allowSheet.open && !this.allowSheet.of(this.hostId, this.botId)) this.allowSheet.close();
     this.allowSheet.update();
+    this.pasteSheet.update(chatOpen && host.state !== "revoked" ? `${host.pairing.hostId}/${this.botId}` : "");
     this.syncJump();
     const address = chatOpen ? chatAddress(host.pairing.hostId, this.botId!) : "";
     if (address !== this.addressed) { this.addressed = address; this.deps.address?.write(address); }
@@ -3568,12 +3703,14 @@ export class RemoteApp {
         button(T.forget, ICON.cross, () => { void this.forget(item!); }, mine.busy));
     }
     const quiet = mine.state === "queued" || mine.state === "sending" || mine.state === "sent";
+    const sent = splitPasted(mine.text);
     return h("div", { class: `line role-user ${mine.state === "sent" ? "sent-line" : "pending"} ${mine.state}`, "data-out": mine.key },
       h("div", { class: "bubble" },
         mine.pictures ? shots(mine.pictures.map((picture) => mine.state === "sent"
           ? { key: picture.id, name: picture.name, thumb: this.pictures.thumbOf(picture.name) }
           : this.shotOf(picture, host, false))) : null,
-        mine.text ? h("div", { class: "text" }, ...typed(mine.text)) : null),
+        sent.text ? h("div", { class: "text" }, ...typed(sent.text)) : null,
+        sent.pasted !== null ? pasteChip(sent.pasted) : null),
       h("div", { class: "out-state", title: words }, svg(noEngine || stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
         held ? h("span", {}, held) : mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
@@ -3631,9 +3768,12 @@ export class RemoteApp {
       ? shots(line.attachments.map((attachment, index) => ({ key: `${line.id}/${index}`, name: attachment.name.replace(/^\d{8}-\d{6}-/, ""), thumb: this.pictures.thumbOf(attachment.name) }))) : null;
     // A tool approval shown whole is its card alone (the line's text is what the card shows).
     const card = line.approval;
-    const words = card ? [] : this.cards.lineBody(line, `${hostId}/${botId}`, read, shown, away, cardOf);
+    // A message of the user's with a long paste: the words, and the chip in place of the tag.
+    const sent = line.role === "user" ? sentPaste(line) : null;
+    const pasted = sent?.pasted ?? null;
+    const words = card ? [] : this.cards.lineBody(pasted === null ? line : { ...line, text: sent!.text }, `${hostId}/${botId}`, read, shown, away, cardOf);
     if (line.role === "bot") { this.files.decorate(words, hostId, botId, line.id); decorateCode(words); }
-    const body: Child[] = card ? [attached] : [attached, ...words, line.cut ? h("div", { class: "cut" }, T.cut) : null];
+    const body: Child[] = card ? [attached] : [attached, ...words, pasted === null ? null : pasteChip(pasted), line.cut ? h("div", { class: "cut" }, T.cut) : null];
     const host = this.current;
     if (card && host) {
       body.push(approvalView(card, {
@@ -3753,8 +3893,10 @@ export class RemoteApp {
     const live = host.state === "live";
     return h("div", { class: "unconfirmed" }, ...items.map((item) => {
       const busy = this.inFlight.has(item.key);
+      const sent = splitPasted(item.text);
       return h("div", { class: `unconfirmed-item${item.unknown ? " unknown" : ""}`, "data-key": item.key },
-        h("span", {}, `${item.unknown ? T.unknownReceipt : item.queued ? T.queued : T.unconfirmed}: ${item.text.slice(0, 60)}`,
+        h("span", {}, `${item.unknown ? T.unknownReceipt : item.queued ? T.queued : T.unconfirmed}: ${sent.text.slice(0, 60)}`,
+          sent.pasted !== null ? h("span", { class: "unconfirmed-pictures" }, svg(PASTE_ICON, PASTE_WORDS.title), PASTE_WORDS.lines(countLines(sent.pasted))) : null,
           item.pictures ? h("span", { class: "unconfirmed-pictures" }, svg("M4 5h16v14H4zM4 16l5-5 5 5 2-2 4 4M15 9h.01", T.addPicture), String(item.pictures.length)) : null),
         h("button", { class: "check", disabled: !live || busy || this.checking.has(host.pairing.hostId), onclick: () => { void this.checkReceipts(host); } }, T.check),
         item.unknown && item.op === "chat.send" ? h("button", { class: "check", disabled: !live || busy, onclick: () => { void this.resendSame(host, item); } }, T.resendSame) : null,
@@ -3773,6 +3915,21 @@ function filled<T>(items: Array<T & Same>, held: ReadonlyMap<string, unknown>, i
     out.push(whole);
   }
   return out;
+}
+
+/** A line of the user's: its words, and its long paste (also of one the computer cut short). */
+function sentPaste(line: RemoteLine): { text: string; pasted: string | null } { return line.cut ? splitCutPasted(line.text) : splitPasted(line.text); }
+
+/** A search excerpt without the tags a paste travels in. */
+const untagged = (excerpt: string): string => excerpt.replace(/<\/?pasted-text>/g, "");
+
+/** Whether what goes now has in it, as whole lines, the words and the paste of a message that was refused. */
+function holds(now: string, was: string): boolean {
+  const next = splitPasted(now), old = splitPasted(was);
+  // Its chip expanded into the box: the paste goes as words, wherever the caret put it.
+  if (old.pasted !== null && next.text.includes(old.pasted.trim())) return next.text.includes(old.text);
+  const has = (all: string, part: string) => `\n${all}\n`.includes(`\n${part}\n`);
+  return (old.text === "" || has(next.text, old.text)) && (old.pasted === null || (next.pasted !== null && has(next.pasted, old.pasted)));
 }
 
 /** A draft without these words, where they stand as whole lines (unchanged when they do not). */

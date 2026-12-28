@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { UPLOAD_ID, UPLOADS_LIMIT } from "../contract";
 import { HTML_RENDER_ID } from "../contract/html-render";
+import { MAX_SEND_CHARS } from "./limits";
 
 /** Largest serialized UTF-8 `d` the host sends (well under the relay's 2 MiB frame limit, leaving room for the envelope). */
 export const MAX_D_BYTES = 192 * 1024;
@@ -15,8 +16,7 @@ export function fitsOneFrame(result: unknown): boolean {
 export const MAX_READ_LINES = 80;
 /** Longest text of one chat line a device gets; a longer line is cut and marked `cut`. */
 export const MAX_LINE_CHARS = 16_000;
-/** Longest message a device may send. */
-export const MAX_SEND_CHARS = 8_000;
+export { MAX_SEND_CHARS };
 /** Largest picture a device may upload (botlingd takes no larger), the most one message carries, and one chunk. */
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOADS = UPLOADS_LIMIT;
