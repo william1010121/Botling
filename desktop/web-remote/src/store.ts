@@ -18,6 +18,8 @@ const DRAFT = `${PREFIX}draft.`;
 /** A chat's long paste, kept apart from its words: an older page reads the draft as it always did. */
 const PASTE = `${PREFIX}paste.`;
 const UNCONFIRMED = `${PREFIX}unconfirmed.`;
+/** Per host, apart from its pairing (so writing it never brings a removed one back): it takes long messages. */
+const LONG = `${PREFIX}long.`;
 const PREFS = `${PREFIX}prefs`;
 const LAST = `${PREFIX}last`;
 /** This window's own (sessionStorage): the chat it shows, or `null` for the list. */
@@ -140,6 +142,16 @@ export class PageStore {
   /** Adds or replaces the pairing of that host. */
   savePairing(pairing: Pairing): void { this.storage.setItem(PAIRING + pairing.hostId, JSON.stringify(pairing)); }
 
+  /** Whether this computer last said it takes long messages: the limit while writing away from it. */
+  longSend(hostId: string): boolean { return this.storage.getItem(LONG + hostId) !== null; }
+
+  setLongSend(hostId: string, takes: boolean): void {
+    try {
+      if (takes) this.storage.setItem(LONG + hostId, "1");
+      else this.storage.removeItem(LONG + hostId);
+    } catch { /* not kept: the short limit until it is heard again */ }
+  }
+
   /** The stored choices; a missing or unknown value is its default. */
   prefs(): Prefs {
     const kept = this.read<{ theme?: unknown; textSize?: unknown }>(PREFS);
@@ -154,6 +166,7 @@ export class PageStore {
   /** Forgets a host: its pairing, its unconfirmed actions and its drafts (`drafts(hostId)` says how many will go). */
   removePairing(hostId: string): void {
     this.storage.removeItem(PAIRING + hostId);
+    this.storage.removeItem(LONG + hostId);
     this.forgetLast(hostId);
     for (const item of this.unconfirmed().filter((x) => x.hostId === hostId)) this.storage.removeItem(UNCONFIRMED + item.key);
     for (const prefix of [DRAFT, PASTE]) {

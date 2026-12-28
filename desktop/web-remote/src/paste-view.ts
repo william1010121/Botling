@@ -12,11 +12,17 @@ export const PASTE_WORDS = zh
     title: "貼上的文字", copy: "複製", expand: "展開到輸入框", close: "關閉", remove: "移除貼上的文字",
     lines: (lines: number) => `${lines} 行`, stats: (lines: number, chars: number) => `${lines} 行 · ${count(chars)} 字`,
     tooLong: (chars: number, most: number) => `太長，送不出去：共 ${count(chars)} 字，上限 ${count(most)} 字`,
+    updateFor: (most: number) => `（更新那台電腦後可到 ${count(most)} 字）`,
+    tooBig: "太大，送不出去：控制字元太多（例如終端機的顏色碼），請分成幾則送",
+    longHeld: (most: number) => `電腦端只能收 ${count(most)} 字（請更新），先不送出`,
   }
   : {
     title: "Pasted text", copy: "Copy", expand: "Expand into input", close: "Close", remove: "Remove pasted text",
     lines: (lines: number) => `${lines} lines`, stats: (lines: number, chars: number) => `${lines} lines · ${count(chars)} chars`,
     tooLong: (chars: number, most: number) => `Too long to send: ${count(chars)} characters, ${count(most)} at most`,
+    updateFor: (most: number) => ` (update that computer for ${count(most)})`,
+    tooBig: "Too large to send: too many control characters (terminal color codes, for one); send it in parts",
+    longHeld: (most: number) => `The computer takes only ${count(most)} characters (update it); not sent`,
   };
 
 export const PASTE_ICON = "M7 3h7l4 4v14H6V3zM14 3v4h4M9 12h6M9 16h6";

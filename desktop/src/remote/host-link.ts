@@ -284,7 +284,7 @@ export class HostLink {
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
         deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true,
-        widgets: true, allow: true, push: true, ...this.search(), ...this.files(), ...this.prefs(),
+        widgets: true, allow: true, push: true, longSend: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       return;
     }
@@ -379,7 +379,7 @@ export class HostLink {
       this.toPeer(peer, {
         t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName,
         deviceId: device.id, expiresAt: device.expiresAt, features: (this.features = this.options.gateway.features()), reads: true, history: true, work: true,
-        widgets: true, allow: true, push: true, ...this.search(), ...this.files(), ...this.prefs(),
+        widgets: true, allow: true, push: true, longSend: true, ...this.search(), ...this.files(), ...this.prefs(),
       });
       // The new allow list has the device's token and no longer the spent code: the relay closes this pairing
       // connection, and the device joins again with its token.
@@ -479,7 +479,7 @@ export class HostLink {
     for (const [peer, known] of this.peers) {
       const device = known.kind === "device" ? this.options.devices.current(known.deviceId) : null;
       if (device) this.toPeer(peer, { t: "ready", hostId: this.options.config.hostId, hostName: this.options.config.hostName, deviceId: device.id, expiresAt: device.expiresAt,
-        features, reads: true, history: true, work: true, widgets: true, allow: true, push: true, ...this.search(), ...this.files(), ...this.prefs() });
+        features, reads: true, history: true, work: true, widgets: true, allow: true, push: true, longSend: true, ...this.search(), ...this.files(), ...this.prefs() });
     }
   }
 

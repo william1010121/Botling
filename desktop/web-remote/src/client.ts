@@ -30,6 +30,11 @@ const ACTIONS = new Set(["chat.send", "chat.choose", "chat.answer", "approval.an
   "widgets.refresh", "card.pin", "allow.run"]);
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000];
 const CALL_TIMEOUT_MS = 30_000;
+// A message this large (characters of its frame) takes a slow line a while to carry up, and nothing is heard meanwhile.
+// It is given the time it takes at `UP_BYTES_PER_MS` (about 8 KB/s) before the line is judged silent, or it would be
+// cut and sent again from the start, over and over.
+const LONG_FRAME_CHARS = 16 * 1024;
+const UP_BYTES_PER_MS = 8;
 // deniedMs: refusals count as a revocation only once they have gone on this long (a relay restart refuses for a moment).
 const LIVENESS = { readyMs: 15_000, pingMs: 10_000, idleMs: 45_000, probeMs: 300, stallMs: 8_000, tickMs: 1_000, deniedMs: 10_000 };
 /** Least time between two second connections opened at once on coming back (events come in bunches, a network flaps). */
@@ -95,7 +100,11 @@ export function pair(url: string, link: PairLink, name: string, timeoutMs = 20_0
   });
 }
 
-interface Outstanding { op: string; args: unknown; resolve: (result: CallResult) => void; timer: ReturnType<typeof setTimeout>; sent: boolean }
+interface Outstanding {
+  op: string; args: unknown; resolve: (result: CallResult) => void; timer: ReturnType<typeof setTimeout>; sent: boolean;
+  /** A long message on its way up: until when the silence is its own. */
+  slowUntil?: number;
+}
 
 export interface LiveText { botId: string; messageId: string; at: number; text: string }
 
@@ -156,6 +165,7 @@ export class HostConnection {
   private hostWidgets = false;
   private hostAllow = false;
   private hostPush = false;
+  private hostLongSend = false;
   private sessions = 0;
   private watched: string | null = null;
 
@@ -191,6 +201,9 @@ export class HostConnection {
   get widgets(): boolean { return this.state === "live" && this.hostWidgets; }
   /** The agent allows a component's command (kept while away, so the page's words do not flip to "on the computer"). */
   get allow(): boolean { return this.hostAllow; }
+
+  /** Whether the host takes a message over 8,000 characters (false: an older agent, or not live). */
+  get longSend(): boolean { return this.state === "live" && this.hostLongSend; }
 
   /** Whether the host sends changes of what is followed (false: an older agent, or not live). */
   get push(): boolean { return this.state === "live" && this.hostPush; }
@@ -287,10 +300,13 @@ export class HostConnection {
       if (now - this.openedAt >= this.timing.readyMs) this.lost();
       return;
     }
-    if (now - this.heardAt >= this.timing.idleMs) { this.lost(); return; }
+    // While a long message goes up, silence counts only from when it should have arrived.
+    const up = this.uploadingUntil();
+    const silent = (since: number): number => now - Math.max(since, up);
+    if (silent(this.heardAt) >= this.timing.idleMs) { this.lost(); return; }
     if (this.spare) {
       if (now - this.spareAt >= this.timing.readyMs) this.dropSpare();
-    } else if ((this.probeAt && now - this.probeAt >= this.timing.probeMs) || (this.waitingSince && now - this.waitingSince >= this.timing.stallMs * 2 ** Math.min(this.swaps, 2))) {
+    } else if ((this.probeAt && silent(this.probeAt) >= this.timing.probeMs) || (this.waitingSince && silent(this.waitingSince) >= this.timing.stallMs * 2 ** Math.min(this.swaps, 2))) {
       this.probeAt = 0;
       this.openSpare();
     }
@@ -352,14 +368,23 @@ export class HostConnection {
     if (ACTIONS.has(op) && this.state !== "live") return Promise.resolve({ ok: false, error: { code: "offline", message: "Not connected: nothing was sent." } });
     const id = `${this.prefix}${++this.counter}`;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        const call = this.outstanding.get(id);
-        if (call) this.settle(id, call, call.sent && ACTIONS.has(op) ? { ok: false, error: { code: "unconfirmed", message: "No answer yet; checking its receipt." } } : { ok: false, error: { code: "timeout", message: "No answer from the computer." } });
-      }, CALL_TIMEOUT_MS);
+      const timer = setTimeout(() => this.expire(id), CALL_TIMEOUT_MS);
       const call: Outstanding = { op, args, resolve: resolve as (result: CallResult) => void, timer, sent: false };
       this.outstanding.set(id, call);
       if (this.state === "live") this.transmit(id, call);
     });
+  }
+
+  private expire(id: string): void {
+    const call = this.outstanding.get(id);
+    if (call) this.settle(id, call, call.sent && ACTIONS.has(call.op) ? { ok: false, error: { code: "unconfirmed", message: "No answer yet; checking its receipt." } } : { ok: false, error: { code: "timeout", message: "No answer from the computer." } });
+  }
+
+  /** When the long messages now on their way up should have arrived (0: none is). */
+  private uploadingUntil(): number {
+    let until = 0;
+    for (const call of this.outstanding.values()) if (call.sent && call.slowUntil) until = Math.max(until, call.slowUntil);
+    return until;
   }
 
   private settle(id: string, call: Outstanding, result: CallResult): void {
@@ -369,8 +394,15 @@ export class HostConnection {
   }
 
   private transmit(id: string, call: Outstanding): void {
+    const d = JSON.stringify({ t: "call", id, op: call.op, args: call.args });
+    if (call.op === "chat.send" && d.length > LONG_FRAME_CHARS) {
+      // After any other long one still going: they share the line.
+      call.slowUntil = Math.max(Date.now(), this.uploadingUntil()) + new TextEncoder().encode(d).length / UP_BYTES_PER_MS;
+      clearTimeout(call.timer);
+      call.timer = setTimeout(() => this.expire(id), call.slowUntil - Date.now() + CALL_TIMEOUT_MS);
+    }
     call.sent = true;
-    this.send({ t: "d", d: JSON.stringify({ t: "call", id, op: call.op, args: call.args }) });
+    this.send({ t: "d", d });
   }
 
   private setState(state: ConnState): void {
@@ -394,6 +426,7 @@ export class HostConnection {
     this.hostGraphic = false;
     this.hostWidgets = false;
     this.hostPush = false;
+    this.hostLongSend = false;
     this.stopBeat();
     this.beat = setInterval(() => this.tick(), this.timing.tickMs);
     ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "join", v: 1, room: this.pairing.room, token: this.pairing.token })));
@@ -409,7 +442,7 @@ export class HostConnection {
     this.waitingSince = [...this.outstanding.values()].some((call) => call.sent) ? this.heardAt : 0;
     this.dropSpare();
     let msg: { t: string; d?: string; code?: string };
-    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; answerWith?: boolean; widgets?: boolean; allow?: boolean; push?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
+    let inner: { t: string; id?: string; ok?: boolean; result?: unknown; error?: CallError; bots?: string[] | null; features?: number; files?: boolean; reads?: boolean; history?: boolean; search?: boolean; work?: boolean; prefs?: boolean; graphic?: boolean; answerWith?: boolean; widgets?: boolean; allow?: boolean; push?: boolean; longSend?: boolean; botId?: string; messageId?: string; at?: number; text?: string };
     try {
       msg = JSON.parse(text) as typeof msg;
       if (msg.t === "joined") { this.joined = true; this.denied = 0; this.deniedSince = 0; return; }
@@ -434,6 +467,7 @@ export class HostConnection {
       this.hostWidgets = inner.widgets === true;
       this.hostAllow = inner.allow === true;
       this.hostPush = inner.push === true;
+      this.hostLongSend = inner.longSend === true;
       this.sessions++;
       const wasLive = this.state === "live";
       this.setState("live");

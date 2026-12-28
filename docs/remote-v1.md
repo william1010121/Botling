@@ -63,7 +63,7 @@ The gateway (`desktop/src/remote/gateway.ts`) is a separate whitelist, not the g
 | `card.pin` | pin that card's component to its bot, or take the pin off: `{botId, messageId, card, on, key}` | the computer's own `pin` / `unpin` of botling.board; no component, pin id or command in the request; runs nothing the computer has not allowed; see "Component cards" |
 | `allow.read` | what one waiting component would run: `{botId, pin}` or `{botId, messageId, card, before?}` → component name, folder, the whole command, the Detail command, and a hash | a bot in scope; only a component that waits for its command (`already_answered` otherwise), and only when all of it can be shown; see "Allowing a component's command from the phone" |
 | `allow.run` | allow that: the same ids with `{hash, key}` | no command in the request; everything read again from botlingd and refused (`changed`) when it differs; one answer at a time, once per key; given up unless botlingd takes it within 5 s, never sent later |
-| `chat.send` | send text (≤ 8000 chars); `to`: the engine it goes to | journaled by `(device, key)`, `to` included; an engine no longer on for the bot: `engine_off`, nothing sent; see "Choosing the engine" |
+| `chat.send` | send text (≤ 50,000 characters and ≤ 240 KiB as JSON; see "Long messages"); `to`: the engine it goes to | journaled by `(device, key)`, `to` included; an engine no longer on for the bot: `engine_off`, nothing sent; see "Choosing the engine" |
 | `bot.answer` | who the bot's new messages go to: `{botId, engine, was}` | the computer's `heads.answerWith`; a bot in scope, an engine on for it; `changed` when the computer no longer holds `was` |
 | `chat.choose` | pick one ordinary choice | not approvals, not action choices, never a question group (botlingd would answer its first question and skip the rest); once per line |
 | `chat.answer` | answer a single-choice question group (`picks`: an option's index or `{other}`, the user's own words ≤ 1000 chars, per question, every question answered), or an ordinary choice in words (`text` ≤ 8000 chars, recorded as that question's answer) | exactly one of `picks`/`text`; never an approval or an action choice; a group takes `picks` only; multi-select → "answer elsewhere"; once per line, the same lock as `chat.choose` |
@@ -200,7 +200,8 @@ The agent never presents itself as `desktop`, so it never gets `shell.attach`, a
   page came out of the browser's keep; not within 1 s of the last one opened so), or a call waits 8 s with nothing heard (doubling to 32 s while second connections keep winning).
   The first to say something is kept: any frame on the old one drops the new one; the new one's `ready` first replaces
   the old one (actions that were out become unconfirmed, reads are asked again). 45 s of silence still closes. A
-  connection state other than live is shown only after 400 ms.
+  connection state other than live is shown only after 400 ms. While a long `chat.send` goes up (a frame over 16 KiB of
+  characters) nothing is heard: the silence (and the call's 30 s) counts from when it should have arrived at 8 KB/s.
 - **Change notices and how fresh the page is.** The agent follows `srv:`, which carries every bot's new view
   (`bot.updated`, `bot.removed`) and the server's own news, and at most 8 bot streams for all devices together (newest
   first; following every bot's chat would grow without bound): a bot whose chat a device read, or that an action went
@@ -419,7 +420,22 @@ during one; no connection was opened again because of an upload.
 A paste over the computer's limits (1000 characters or 15 lines) waits beside the draft as one chip, and a chip in a
 sent message opens it in a window over the chat (`web-remote/src/paste-view.ts`). It travels in the computer's
 `<pasted-text>` tag (`botling.chat-extras/src/paste-text.ts`), so either side shows the other's as a chip. Words and
-paste over the send limit (8000) are said so and stay; neither is cut. Page files only: no new op or right.
+paste over the send limit are said so and stay; neither is cut. Page files only: no new op or right.
+
+## Long messages
+
+- **The limit** (`src/remote/limits.ts`): `chat.send` takes 50,000 characters (UTF-16 units, as a text box counts) whose
+  JSON form is at most 240 KiB. The bytes are those of the frame that takes it from the agent to botlingd (256 KiB).
+  Chinese is 3 bytes a character, so any ordinary text of 50,000 fits; only one full of control characters (6 bytes
+  each, terminal color codes for one) does not, and the page says so before sending and keeps it. One message is one
+  frame: there is no chunked upload. `chat.answer` words stay at 8,000.
+- **Which computer:** an agent says `longSend: true` in `ready` (a flag of its own: `features` 3 is said only while
+  botlingd takes pictures). Without it the page keeps to 8,000. The page remembers it per computer, for writing while
+  away; a waiting long message is held (with the reason, and a way to take it back) from a computer that no longer says
+  it, never sent to be refused.
+- **In history** a line is still cut at 16,000 characters (`MAX_LINE_CHARS`), for one's own as for a bot's: the words,
+  the paste's chip and "cut here", and the chip's window says so too. The computer has it whole, and so does the bot.
+  A line that long would take most of a 192 KiB frame on every read of the chat.
 
 ## Files a bot linked (`file.read`)
 
@@ -1021,6 +1037,7 @@ A component card a reply shows (`<show>`) is drawn on the phone in its place in 
 | `desktop/test/unit/remote-daemon.test.ts` | a real botlingd (fake engine): a chart the bot drew named by its line and given by `render.get` as stored (one `chat.htmlRender` read), an unknown id refused with nothing read, refused after the revocation; bots list, a real message and reply (the chat read first and its subscription notice waited out until quiet; after the send, a read only on a notice naming the bot, never polled, one deadline), a message to a bot nothing followed (a fresh agent, no read before) still brings the reply's notice, a choice taken once, revoke; a real tool approval allowed from a device, one botlingd never got not sent later (also across an agent restart), the computer's answer first winning; the agent's hello is device `remote-v1`; a bot asked from the device to read the window's browser gets "no window is attached" and botlingd sends the agent no `shell.*`/`content.*` frame; forbidden ops, and other ops riding in a read's or action's arguments, are refused with nothing sent; the agent's commands are only the nine reads, four botlingd actions and two bot setting writes; one bot's pin, Idle and effort changed and read back; a stop for another turn refused and the running turn stopped; an action in flight across an agent restart applied once; a watched chat's running reply arrives as `live` frames, `have` returns unchanged lines as hashes and a read without it is unchanged; an item the journal has done but never released is released on restart before any dial, its receipt done, the same key sending nothing again |
 | `desktop/test/unit/remote-uploads.test.ts` | upload begin and chunk: resume after a restart, repeats and gaps, size, hash and type checked, quotas, scope and revocation, no support from an old botlingd |
 | `desktop/test/unit/remote-web-paste.test.ts` | the page (jsdom): the chip, its window and the ways it closes, kept per chat over a reload, the tag sent and read back, too long, refused, queued, cancelled, storage full |
+| `desktop/test/unit/remote-web-long-send.test.ts` | the page (jsdom) over a real relay, host agent and botlingd: 50,000 characters read whole (ASCII, Chinese, quotes and newlines), one more or too many bytes said and kept, an agent without `longSend`, several written offline with a browser short of room; the client waiting for a long frame to go up |
 | `desktop/test/unit/remote-web-pictures.test.ts` | the page's `+`, a picture-only message sent once, kept across a reload, failed and retried, uploaded again when lost, hidden without support, `app.unsaved` |
 | `desktop/test/unit/server-phone-uploads.test.ts` | botlingd takes `uploads` through its engine wrapper, refuses a bad one, shows the error of a turn whose picture is gone |
 | `desktop/test/unit/remote-web-smooth.test.ts` | the page (jsdom): reading ahead (order, 5, one at a time, `peek`, older agent), the chat from the address or last time, desktop keys (IME Enter) and drops, the 300 ms probe and the second connection opened at once after being away |
