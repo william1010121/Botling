@@ -26,7 +26,7 @@ import { allowInlineVisualNavigation, allowShellChatNavigation, CHAT_CSP, CHAT_F
 import { registerDispatchResources } from "./dispatch-resources";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
-import { CHECK_EVERY_MS, updateChannel, Updater } from "./updates";
+import { CHECK_EVERY_MS, REPOSITORY, updateBy, updateChannel, Updater } from "./updates";
 import { shellReportNavigation } from "./report-preview";
 import { MARKDOWN_CSP, markdownResponse, markdownStyles } from "./markdown-page";
 import { createBrowserHost, type BrowserHost } from "./browser-host";
@@ -277,14 +277,20 @@ async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
  * Released versions (updates.ts): electron-updater against GitHub Releases, the same on every platform.
  * A development run and a Linux .deb cannot update themselves; they only see that a newer version exists.
  */
+const releaseBy = updateBy({ packaged: app.isPackaged, platform: process.platform, appImage: process.env.APPIMAGE });
+// electron-updater skips an app that is not packaged and has no app-update.yml: a run from source gets both, so that
+// "Check for updates" really looks (it is asked by hand only, and never downloads: updates.ts).
+if (releaseBy === "source") {
+  const [owner, repo] = REPOSITORY.split("/") as [string, string];
+  autoUpdater.forceDevUpdateConfig = true;
+  autoUpdater.setFeedURL({ provider: "github", owner, repo, channel: updateChannel(app.getVersion()) });
+}
 const updatesFile = join(dataDir, "updates.json");
 const updater = new Updater({
   current: app.getVersion(),
   channel: updateChannel(app.getVersion()),
   updater: autoUpdater,
-  unavailable: () => !app.isPackaged ? "this is a development run, which does not update itself."
-    : process.platform === "linux" && !process.env.APPIMAGE ? "this Linux package (.deb) cannot update itself; download the new version from the release page."
-    : null,
+  by: releaseBy,
   enabled: async () => ((await core.call({ type: "settings.get" })) as { updateCheck?: boolean }).updateCheck === true,
   load: () => {
     try {

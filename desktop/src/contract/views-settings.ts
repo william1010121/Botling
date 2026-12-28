@@ -360,6 +360,13 @@ export const UpdateView = z.strictObject({
   readyVersion: z.string().max(100).nullable().optional(),
   /** 0 to 100 while a download is under way (the sidebar's update entry), else null. */
   downloadPercent: z.number().min(0).max(100).nullable().optional(),
+  /** How this copy gets a newer release: it downloads and restarts (`app`), opens the release page (`page`, a Linux
+   * .deb) or is updated from source (`source`, a development run). Absent from an older main. */
+  updateBy: z.enum(["app", "page", "source"]).optional(),
+  /** Why the last check failed (`error` also holds a failed download), or null. */
+  checkError: z.string().max(2_000).nullable().optional(),
+  /** The last check found no published release for this build's channel. */
+  noRelease: z.boolean().optional(),
 });
 export type UpdateView = z.infer<typeof UpdateView>;
 
