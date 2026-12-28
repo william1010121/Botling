@@ -1,6 +1,7 @@
 // Ticket mode of one bot: the note each turn gets, filing its reply under a ticket, the app_tickets tool and what chat
 // shows. The tickets themselves are the project's (plugin-sdk/tickets), shared with the 研究工單 tab; what is running
 // (在跑) is running.ts.
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { pathToFileURL } from "node:url";
@@ -28,8 +29,12 @@ const firstLine = (text: string) => clip(text.replace(/\s+/g, " ").trim(), 80);
 const UNFILED = 60;
 const NOTE_TICKETS = 40;
 const PIN_LIMIT = 20;
-/** Cards pinned on tickets (<storeDir>/pins.json): this bot's, since the attachment is in its chat. */
 const PIN_KEEP = 40;
+/** Cards pinned on tickets, in <storeDir>: this bot's, since the attachment is in its chat. */
+const PIN_FILE = "ticket-pins.json";
+/** Where 4.0.0 kept them. It is the export of the bot's pinned components (server/exports), an array: only read here. */
+const OLD_PIN_FILE = "pins.json";
+const PIN_BYTES = 128 * 1024;
 const Pins = z.object({ pins: z.array(PinnedCard.extend({ key: z.string() })) });
 type Pin = z.infer<typeof Pins>["pins"][number];
 
@@ -201,13 +206,27 @@ export class BotTickets {
   };
 
   private pinFile() {
-    return stateFile<z.infer<typeof Pins>>({ path: join(this.bot.profile.storeDir, "pins.json"), schema: Pins, onCorrupt: "keep-and-rename", maxBytes: 128 * 1024,
-      fallback: () => ({ pins: [] }) });
+    return stateFile<z.infer<typeof Pins>>({ path: join(this.bot.profile.storeDir, PIN_FILE), schema: Pins,
+      onCorrupt: this.bot.readOnly ? "fallback" : "keep-and-rename", maxBytes: PIN_BYTES, fallback: () => ({ pins: [] }) });
   }
 
-  private pins() {
-    try { return this.pinFile().read().pins; }
-    catch (error) { this.bot.log(`pins.json could not be read: ${(error as Error).message}`); return []; }
+  private pins(): Pin[] {
+    try { return existsSync(join(this.bot.profile.storeDir, PIN_FILE)) ? this.pinFile().read().pins : this.takeOverPins(); }
+    catch (error) { this.bot.log(`${PIN_FILE} could not be read: ${(error as Error).message}`); return []; }
+  }
+
+  /**
+   * The pins 4.0.0 left in pins.json, kept in their own file from now on; anything else there is not ours and stays as it is.
+   * The bot asks once while it is built: the exports write their array over pins.json soon after (`BotExports.start`).
+   */
+  takeOverPins(): Pin[] {
+    const { storeDir } = this.bot.profile;
+    if (existsSync(join(storeDir, PIN_FILE))) return [];
+    const old = stateFile<z.infer<typeof Pins> | null>({ path: join(storeDir, OLD_PIN_FILE), schema: Pins, onCorrupt: "fallback", maxBytes: PIN_BYTES, fallback: () => null }).read();
+    if (!old) return [];
+    try { if (!this.bot.readOnly) this.pinFile().write(old); }
+    catch (error) { this.bot.log(`${PIN_FILE} could not be saved: ${(error as Error).message}`); }
+    return old.pins;
   }
 
   /**

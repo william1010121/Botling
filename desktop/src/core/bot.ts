@@ -338,6 +338,7 @@ export class Bot {
     lap("specs, heads, conductor");
     this.recordsBook.load();
     lap("chat lines load (SQL, parse)", ` (${this.recordsBook.records.length} lines)`);
+    if (!primary) ticketsOf(this).takeOverPins();
     this.workers.restoreAtStart();
     lap("workers restore");
     if (!options.deferStartup) this.activateStartup();
