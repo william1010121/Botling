@@ -481,7 +481,7 @@ export class BotSettings {
       const resume = this.prompts().resume;
       const { words, briefed } = this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume, true);
       // Nothing ends after this one: what its workers do goes on as after any turn.
-      return this.maintenance(words, timeout, nextHead, briefed, () => false);
+      return this.maintenance(words, timeout, nextHead, briefed, null);
     });
     yield* Effect.sync(() => {
       if (reply && !isPlainOK(reply) && !this.shuttingDown) this.showAppReply(reply);

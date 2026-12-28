@@ -43,7 +43,7 @@ import type { GraphicModeBlocked } from "../../contract/views-settings";
 import { markGraphicReply, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore, HeadState } from "../store/bot-store";
 import type { SubagentRecord } from "../subagents";
-import { Satellites, type WorkerCoreFactory } from "../worker-core";
+import { reportOwed, Satellites, type WorkerCoreFactory } from "../worker-core";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
 
@@ -194,6 +194,26 @@ export class BotHead {
   tidyFollowUp: ((text?: string) => void) | null = null;
   /** No worker is owed any more, or a message waits: the tidy looks at what is left. A turn under way ends the wait with its reply. */
   tidyLooksAgain() { if (!this.turn) this.tidyFollowUp?.(); }
+  /** The workers a tidy started, by the run it started: only these it waits for, and only their reports are hidden, also after it. */
+  private tidyWorkers = new Map<string, number | undefined>();
+  /** Whether what the maintenance turn under way starts is its own (not a new head's first turn: that goes on with your work). */
+  private takesWorkers = true;
+  /** You sent a worker a follow-up since the tidy began: the sleep is put off, as for a message. */
+  private followedUp = false;
+  /** A worker's run began (`byPlugin`: a plugin's). In a tidy's turn it is the tidy's; a later run begun elsewhere no longer is. */
+  workerStarted(id: string, run: number | undefined, byPlugin: boolean) {
+    if (this.turn?.origin === "tidy" && this.takesWorkers && !byPlugin) this.tidyWorkers.set(id, run);
+    else if (this.tidyWorkers.get(id) !== run) this.tidyWorkers.delete(id);
+  }
+  /** Your follow-up reached worker `id`: what it reports is for you, whichever turn was under way. */
+  workerFollowedUp(id: string) { this.tidyWorkers.delete(id); this.followedUp = true; this.tidyLooksAgain(); }
+  isTidyWorker(id: string): boolean { return this.tidyWorkers.has(id); }
+  private get tidyWorkerOwed(): boolean {
+    return [...this.tidyWorkers.keys()].some((id) => {
+      const r = this.host.workers.workerViews.get(id);
+      return !!r && (r.status === "running" || !!r.cleanup || reportOwed(r.report.state));
+    });
+  }
   /** The next start opens a fresh session even if the current session still looks resumable. */
   freshSessionPending = false;
   /** ensureHead began a new session for the message being sent (its briefing says it all; no restart note). */
@@ -436,7 +456,7 @@ export class BotHead {
       const config = this.options.agyConfig(this.profile, { command: "agy", extraTools,
         cacheWindowMs: (engine, model) => workerCacheWindowMs(this.options.launch?.().workerCacheWindow, engine, model),
         cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
-        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => this.canStartReport, graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), });
+        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(head, name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: (taskId) => this.canStartReport(taskId), graphicRule: () => this.graphicRule(), dueNote: () => this.dueNote(), });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
       const restarted = this.restartWorkersSince;
       head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
@@ -615,12 +635,13 @@ export class BotHead {
   }
 
   /**
-   * Whether a report turn the head keeps itself may go out now. The tidy waits for the report on its own memory update, whatever
-   * waits in line and while quitting too (`maintenance`).
+   * Whether a report turn the head keeps itself may go out now. The tidy takes the report on its own memory update, whatever
+   * waits in line and while quitting too (`maintenance`); any other worker's waits until the tidy is over.
    */
-  private get canStartReport(): boolean {
+  private canStartReport(taskId: string): boolean {
     if (this.turn || this.draining) return false;
-    return this.tidying || (!this.shuttingDown && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst));
+    if (this.tidying) return this.isTidyWorker(taskId);
+    return !this.shuttingDown && (!this.queue.length || !!this.settingsHold || this.turns.reportGoesFirst);
   }
 
   /** `Bot.sleep(tidy: true)`: memory.md is tidied, then the head ends. Nothing under way is cut off. */
@@ -632,15 +653,16 @@ export class BotHead {
     // Cut off by the network, it keeps its session for when the network is back.
     if ((this.inHeadSubagents.length || this.managedPending || this.backgroundWorkRunning || this.outage || this.steered.size) && !this.shuttingDown) { this.scheduleIdle(); return; }
     this.clearIdle();
+    this.followedUp = false;
     this.tidyStart();
     this.updated();
     this.log("idle: tidying its notes, then going to sleep");
     if (tidyMs > 0 && !this.profile.ephemeral) {
-      const reply = await this.maintenance(this.prompts().tidy, tidyMs, head, undefined, () => !this.queue.some((turn) => turn.open));
+      const reply = await this.maintenance(this.prompts().tidy, tidyMs, head, undefined, () => !this.followedUp && !this.queue.some((turn) => turn.open));
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
     }
-    // Its worker is still at work (the time is over, or you wrote meanwhile): it stays awake for it, as before any sleep.
-    if (this.head === head && head.running && this.managedPending && !this.turn && !this.shuttingDown) {
+    // A worker is still at work (the time is over, or you wrote meanwhile), or its report is being shown: it stays awake for it, as before any sleep.
+    if (this.head === head && head.running && !this.shuttingDown && (this.turn ? this.turn.origin !== "tidy" : this.managedPending)) {
       this.log("a worker is still at work: sleeping later");
       this.tidyEnd();
       this.updated();
@@ -669,15 +691,19 @@ export class BotHead {
    * An app turn nobody sees that updates memory.md (the tidy, a handoff): its reply, or null when it did
    * not end in time. A head that hosts its workers hands the update to one and ends its turn: it is done when the
    * worker's report turn answers (1.x keeps its `internalReply` open while work is pending), or when no worker is
-   * owed any more. `waits`: whether it still waits for workers, asked each time something changed.
+   * owed any more. Only for workers it started itself (`tidyWorkers`). `waits`: whether it still waits, asked each time something changed;
+   * null: what it starts is no maintenance (`takesWorkers`), and nothing is waited for.
    */
-  async maintenance(text: string, timeoutMs: number, head: AgentHead, briefed?: string[], waits: () => boolean = () => true): Promise<string | null> {
+  async maintenance(text: string, timeoutMs: number, head: AgentHead, briefed?: string[], waits: (() => boolean) | null = () => true): Promise<string | null> {
     const deadline = Date.now() + timeoutMs;
     const wasTidying = this.tidying;
     this.tidyStart();
+    this.takesWorkers = !!waits;
     try {
       let reply = await this.internal(text, timeoutMs, briefed);
-      const owed = () => this.head === head && head.running && (!!this.turn || (this.managedPending && waits()));
+      const owed = () => this.head === head && head.running && (this.turn?.origin === "tidy"
+        // A Codex head shows another worker's report meanwhile: it is not cut off, but a quit does not wait for it.
+        || (!!waits?.() && (this.turn ? !this.shuttingDown : this.managedPending && this.tidyWorkerOwed)));
       while (capabilitiesOf(this.engine).workersRunIn === "head" && reply !== null && owed() && Date.now() < deadline) {
         const said = await new Promise<string | null | undefined>((resolve) => {
           const timer = Number.isFinite(deadline) ? setTimeout(() => { this.tidyFollowUp = null; resolve(null); }, Math.max(0, deadline - Date.now())) : undefined;

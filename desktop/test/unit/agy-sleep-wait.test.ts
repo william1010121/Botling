@@ -429,5 +429,10 @@ describe("an engine switch", () => {
     const id = await handsOff(fixture.agy[0]!);
     await until(() => fixture.agy[0]!.prompts.length === 2, { what: "your message" });
     expect(fixture.agy[0]!.prompts[1]).toContain("Go on"); expect(status(id)).toBe("running");
+    // That worker goes on with your work: its report is an ordinary one.
+    endTurn(fixture.agy[0]!, "Going on.");
+    workerDone("The table is written.");
+    await answers(id, 3, 1, "The table is ready.");
+    expect(shown(bot)).toContain("The table is ready.");
   });
 });

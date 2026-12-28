@@ -488,6 +488,7 @@ export class BotWorkers extends BotWorkerWaits {
    * never the coordinator's turn. Their state is the ledger's (`projectWorker`).
    */
   onWorkerOutput(item: HeadItem) {
+    if (item.kind === "subagentStarted") this.host.headRun.workerStarted(item.id, item.execution?.run, !!this.workerViews.get(item.id)?.startedBy);
     // Quitting still tells the tidy of the worker it waits for (`managedPending`).
     if (this.shuttingDown && item.kind !== "subagentEnded" && item.kind !== "permissionCancelled" && item.kind !== "managedPending") return;
     switch (item.kind) {
@@ -558,6 +559,7 @@ export class BotWorkers extends BotWorkerWaits {
    */
   projectWorker(record: WorkerLedgerRecord, atStart = false) {
     this.workerViews.set(record.id, record);
+    if (!atStart) this.host.headRun.tidyLooksAgain();
     // A chip still in the turn under way (not yet in a reply) is the newest.
     const pending = this.turn?.tasks?.some((task) => task.id === record.id) ? { backgroundTasks: this.turn.tasks } as unknown as ChatRecord : null;
     const projected = projectWorker(this.subagents, pending ? [...this.records, pending] : this.records, record);
@@ -695,7 +697,9 @@ export class BotWorkers extends BotWorkerWaits {
     // No await from here to the send.
     const refused = action.resumeRun === undefined ? null : resumeRefusal(host.listWorkers().find((w) => w.id === nativeId), action.resumeRun);
     if (refused) return { ok: false, reason: refused };
-    return await host.sendToWorker(nativeId, action.text);
+    const sent = await host.sendToWorker(nativeId, action.text);
+    if (sent.ok) holder.headRun.workerFollowedUp(nativeId);
+    return sent;
   }
 
   /** The run a Resume continues (null: none). */

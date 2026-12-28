@@ -325,14 +325,16 @@ export class AgyAcpHead implements HeadAdapter {
   }
   private async drain() {
     if (this.sending || this.stopped || this.awaitingSpawn || !this.protocol) return;
-    const request = this.queue[0]; if (!request) return;
-    if (request.taskId && this.config.canStartReport && !this.config.canStartReport()) {
+    if (!this.queue.length) return;
+    // A report that must wait keeps none behind it back (the tidy takes only its own worker's).
+    const request = this.queue.find(q => this.mayGo(q));
+    if (!request) {
       clearTimeout(this.reportTimer);
       this.reportTimer = setTimeout(() => { this.reportTimer = undefined; void this.drain(); }, 100);
       return;
     }
     clearTimeout(this.reportTimer); this.reportTimer = undefined;
-    this.queue.shift();
+    this.queue.splice(this.queue.indexOf(request), 1);
     const reports = request.taskId && request.taskRun !== undefined
       ? this.workers?.beginReportBatch(request.taskId, request.taskRun, this.waitingReports()) ?? [] : [];
     // A stale report is dropped; the bot may be holding its line for it (`reportsWaiting`), so it hears.
@@ -391,10 +393,12 @@ export class AgyAcpHead implements HeadAdapter {
   reportsWaiting(): boolean {
     return !this.stopped && this.queue.some(q => !!q.taskId && q.taskRun !== undefined && !!this.workers?.canReport(q.taskId, q.taskRun));
   }
+  private mayGo({ taskId }: { taskId?: string }): boolean { return !taskId || (this.config.canStartReport?.(taskId) ?? true); }
   private waitingReports() {
     const waiting = new Map<string, number>();
     for (const request of this.queue) {
       if (!request.taskId || request.taskRun === undefined) break;
+      if (!this.mayGo(request)) continue;
       waiting.set(request.taskId, request.taskRun);
     }
     return waiting;
