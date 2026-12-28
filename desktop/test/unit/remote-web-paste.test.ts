@@ -352,7 +352,9 @@ describe("a long paste on the phone page", () => {
     m.host.lines = [line("L1", head.slice(0, 16_000), { cut: true })];
     held[0]!({ ok: true, result: { key: m.host.calls.find((call) => call.op === "chat.send")!.args.key, state: "done" } });
     await until(() => held.length === 2 && m.get('[data-line="L1"]') !== null);
-    await until(() => m.root.querySelectorAll("[data-out]").length === 1);
+    // Drawn again now the second is in flight (one still waiting takes no line, so an older drawing proves nothing).
+    m.host.options.onState?.("live");
+    expect(m.root.querySelectorAll("[data-out]")).toHaveLength(1);
     expect(m.get("[data-out]")!.textContent).toContain("second");
   });
 
