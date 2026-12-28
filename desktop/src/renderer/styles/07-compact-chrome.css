@@ -74,6 +74,8 @@
 .rail-update-actions { display: flex; gap: 6px; margin-top: 4px; }
 .rail-update-actions button { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .rail-update-actions button.go { border-color: transparent; background: var(--blue); color: #fff; }
+/* Settings → Updates asks the same question in its card, under the row. */
+.rail-update-pop.inline { position: static; width: auto; margin: 8px 0; box-shadow: none; }
 
 /* ---- Title bar: the thin strip, always there ---------------------------------------------------------------------------------------------- */
 .topbar { position: relative; flex-shrink: 0; z-index: 45; }

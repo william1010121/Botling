@@ -3,6 +3,7 @@ import { sent } from "../src/bridge";
 import type { Composer } from "../src/composer";
 import { messageElement } from "../src/messages";
 import type { CcbWeb, PluginHost } from "../src/plugins";
+import type { ChatState } from "../src/types";
 import { createPluginHost, message, spec } from "./helpers/plugin-host";
 
 let redraws = 0;
@@ -45,6 +46,21 @@ describe("plugin host", () => {
     await host.sync([spec("broken")], async () => () => { throw new Error("boom"); });
     expect(host.isLoaded("broken")).toBe(false);
     expect(sent).toContainEqual({ type: "pluginError", name: "broken", message: "boom" });
+  });
+
+  // A new version of a plugin replaces the old one in a running page: the old one's cleanup redraws the chat.
+  it("a hook that throws while its own plugin is taken out is not reported against the plugin", async () => {
+    ({ host } = createPluginHost(() => host.chatState({ botID: "b1" } as ChatState)));
+    host.chatState({ botID: "b1" } as ChatState);
+    let released = false;
+    await host.sync([spec("board", { builtIn: true })], async () => (ccb) => {
+      ccb.page.onState(() => { if (released) throw new Error("the page was let go"); });
+      ccb.messages.cardBar(() => null);
+      return () => { released = true; };
+    });
+    await host.sync([spec("board", { builtIn: true, version: "2.0.0" })], async () => () => {});
+    expect(sent.filter((action) => action.type === "pluginError")).toEqual([]);
+    expect(host.isLoaded("board")).toBe(true);
   });
 
   it("a renderer that throws unloads its plugin but the message is still drawn", async () => {

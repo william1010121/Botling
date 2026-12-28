@@ -4,14 +4,14 @@ import { SkillsSettings } from "./SkillsSettings";
 import { SatellitesSettings } from "./SatellitesSettings";
 import { MachinePromptSettings } from "./MachinePromptSettings";
 import { GeminiConnection } from "./GeminiConnectionSettings";
-import { UpdateActions } from "./Updates";
+import { Updates } from "./Updates";
 // The Settings window as a sheet over the app, in four groups (settings-pages.ts): App (General, Appearance,
 // Shortcuts), Bots (Models & workers, Permissions, Chat & reports), Connect (Engine setup, Plugins and their pages,
 // Machines) and Advanced (Updates, Developer). Everything here is global (settings.json); the shown bot's own choices (its
 // bot.json) are `BotSettings`, in the right panel one level in. Each control shows what the core saved: a change goes
 // out, the answer (or `settings.updated`) comes back.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMaintainer, type BotView, type PluginsView, type SettingsChange, type SettingsView, type UpdateView } from "../contract";
+import { isMaintainer, type BotView, type PluginsView, type SettingsChange, type SettingsView } from "../contract";
 import { Client } from "./client";
 import { DEPS_PLUGIN, DEPS_VIEW, PanelFrame, PluginsPanel, SlotFrame } from "./Plugins";
 import { waitingForAllow } from "./plugin-grant";
@@ -310,35 +310,6 @@ function AntigravityRuntime({ client, settings, change }: { client: Client; sett
     {status?.message && <p className={status.valid ? "settings-hint" : "settings-problem"} role={status.valid ? "status" : "alert"}>{status.message}</p>}
     {error && <p className="settings-problem" role="alert">{error}</p>}
   </Group>;
-}
-
-/** Settings → Updates: discovery (electron-updater), explicit download and restart. */
-function Updates({ client, settings, change }: { client: Client; settings: SettingsView; change: (next: SettingsChange) => void }) {
-  const [state, setState] = useState<UpdateView | null>(null);
-  const [checking, setChecking] = useState(false);
-  const check = useCallback((manual: boolean) => {
-    setChecking(manual);
-    void client.request({ type: "updates.check", manual }).then(setState, () => {}).finally(() => setChecking(false));
-  }, [client]);
-  useEffect(() => { check(false); }, [check, settings.updateCheck]);
-  const found = state?.newer;
-  const line = checking ? "Looking…"
-    : state?.error ? state.error
-    : found ? `Botling ${found.version} is available${found.asset ? ` (${found.asset})` : ""}.`
-    : state?.checkedAt ? `Botling ${state.current} is the newest (looked ${new Date(state.checkedAt).toLocaleString()}).`
-    : `This is Botling ${state?.current ?? "2"}; not looked yet.`;
-  return (
-    <Group title="Updates">
-      <Toggle label="Check for updates" checked={settings.updateCheck} onChange={(value) => change({ key: "updateCheck", value })} />
-      <Row label="Status" hint={line}>
-        <span className="settings-actions">
-          <button type="button" disabled={checking} onClick={() => check(true)}>Check now</button>
-          {state && <UpdateActions client={client} state={state} onChange={setState} lang={settings.effectiveLanguage} />}
-          {found && <button type="button" onClick={() => void client.request({ type: "updates.open" }).catch(() => {})}>Open release page</button>}
-        </span>
-      </Row>
-    </Group>
-  );
 }
 
 /**

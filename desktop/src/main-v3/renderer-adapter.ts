@@ -218,6 +218,8 @@ export class RendererAdapter {
       if (!wait || !(await this.whenAttached(wait))) return { ok: false, error: { code: "core_unavailable", message: "The Botling server is not connected." } };
     }
     if (this.stopped) return closingAnswer();
+    const refused = this.refusal(cmd);
+    if (refused) return { ok: false, error: { code: "conflict", message: refused } };
     if (cmd.type === "plugins.web") return { ok: true, result: await this.pluginsWebAnswer() };
     const result = await this.options.link.request(cmd);
     if (cmd.type === "plugins.panel") {
@@ -230,6 +232,10 @@ export class RendererAdapter {
       }
     }
     return { ok: true, result };
+  }
+
+  private refusal(cmd: Command): string | null {
+    return (this.options.refusal ?? oldServerRefusal)(cmd, this.options.link.views);
   }
 
   private canUsePluginReadReq(): boolean {
@@ -418,7 +424,7 @@ export class RendererAdapter {
     const basis = botId && CARD_COMMANDS.has(cmd.type) ? link.cursor(target) : null;
     const basisArg = basis ? { logId: basis.logId, seq: basis.seq } : undefined;
     // Refused before the outbox keeps it: an older server would be sent it again after every reconnect.
-    const refused = oldServerRefusal(cmd, link.views);
+    const refused = this.refusal(cmd);
     if (refused) return { ok: false, error: { code: "conflict", message: refused } };
     const item = resolvedVia
       ? await link.submit(target, cmd, basisArg, resolvedVia)

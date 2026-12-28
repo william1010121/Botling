@@ -32,6 +32,7 @@ function context() {
     browserFor: () => null, addPage: vi.fn((html: string, panel?: boolean) => `botling-card://page/${panel ? "panel" : "tile"}-${html.length}`),
     markdownStyles: () => ({ chatCSS: "", katexCSS: "" }), reportTheme: () => "dark", appDark: () => true,
     updater: { check: vi.fn(async () => ({ newer: null })), download: vi.fn(), releasePage: vi.fn((): string | null => null) },
+    oldServer: { view: vi.fn(() => null), restart: vi.fn(async () => {}) },
     announce: vi.fn((view: unknown) => view), withInstallRequest: <T>(action: () => Promise<T>) => action(), restartWithContinuation: vi.fn(async () => {}),
   };
   return { ctx: ctx as never, raw: ctx, core, calls, answers, table: createMainCommandTable(ctx as never) };
@@ -171,6 +172,13 @@ describe("app: updates and component pages", () => {
     const { table, raw } = context();
     await expect(table.run({ type: "updates.stage" } as never, sender)).rejects.toThrow("There is no newer release to download");
     expect(raw.updater.download).not.toHaveBeenCalled();
+  });
+
+  it("updates.restart with service restarts the older service, not into a release", async () => {
+    const { table, raw } = context();
+    await expect(table.run({ type: "updates.restart", service: true } as never, sender)).resolves.toEqual({ restarting: true });
+    expect(raw.oldServer.restart).toHaveBeenCalledTimes(1);
+    expect(raw.restartWithContinuation).not.toHaveBeenCalled();
   });
 
   it("updates.check announces what the updater found; card.page serves the page it was given", async () => {

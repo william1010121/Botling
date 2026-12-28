@@ -5,6 +5,7 @@ import type { Command, CommandType, UpdateView } from "../../contract";
 import type { ServerClient as CoreClient } from "../../main-v3/server-client";
 import type { BrowserHost } from "../browser-host";
 import type { ReportTheme } from "../report-theme";
+import type { OldServer } from "../old-server";
 import type { Updater } from "../updates";
 
 export interface MainCommandContext {
@@ -16,6 +17,8 @@ export interface MainCommandContext {
   preparePictures(paths: readonly string[]): Promise<void>;
   /** Tests read these through globals main.ts sets (`__botlingOpenedResults` and the others). */
   readonly openedResults: string[];
+  /** An older botlingd the window is attached to (old-server.ts). */
+  readonly oldServer: Pick<OldServer, "view" | "restart">;
   readonly openedReleases: string[];
   readonly storageDrags: string[];
   readonly linkDrags: string[];
@@ -31,7 +34,7 @@ export interface MainCommandContext {
   appDark(): boolean;
   /** botling.tickets' report drawing script (ticket-report-page.ts). */
   reportPageScript(): string;
-  readonly updater: Pick<Updater, "check" | "download" | "releasePage">;
+  readonly updater: Pick<Updater, "check" | "peek" | "download" | "releasePage">;
   announce(view: UpdateView): UpdateView;
   /** One install request at a time (a release's download and restart). */
   withInstallRequest<T>(action: () => Promise<T>): Promise<T>;

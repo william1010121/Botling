@@ -54,7 +54,7 @@ describe("stopBotlingd", () => {
 
   it("gives up after its time limit and leaves the process running: never SIGKILL", async () => {
     const { child, signals } = await holder("");
-    await expect(stopBotlingd(dir, 500)).rejects.toThrow(/did not stop within 1 s, so nothing was installed/);
+    await expect(stopBotlingd(dir, 500)).rejects.toThrow(/did not stop within 1 s, so nothing was changed/);
     expect(signals()).toContain("SIGTERM");
     expect(child.exitCode).toBeNull();
     expect(child.signalCode).toBeNull();
@@ -127,7 +127,7 @@ async function updaterWith(events: string[], quit: () => void = () => {}) {
     on: ((event: string, listener: (value: never) => void) => { listeners.set(event, listener); }) as UpdaterLike["on"],
   };
   let saved: { checkedAt: number; newer: ReturnType<Updater["view"]>["newer"] } | null = null;
-  const updater = new Updater({ current: "4.0.0", updater: fake, unavailable: () => null, enabled: async () => true, load: () => saved, save: (state) => { saved = state; } });
+  const updater = new Updater({ current: "4.0.0", updater: fake, by: "app", enabled: async () => true, load: () => saved, save: (state) => { saved = state; } });
   await updater.check(true);
   return { updater, download: () => updater.download(), fail: (message: string) => listeners.get("error")?.(new Error(message) as never) };
 }

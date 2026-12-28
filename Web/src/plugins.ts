@@ -215,6 +215,7 @@ interface Loaded {
  */
 export class PluginHost {
   private readonly loaded = new Map<string, Loaded>();
+  private readonly unloading = new Set<string>();
   private readonly settingHandlers = new Map<string, ((value: unknown) => void)[]>();
   /** markdown-it plugins by plugin, reapplied whenever the renderer is rebuilt. */
   private readonly markdownPlugins: { plugin: string; use: (md: MarkdownIt) => void }[] = [];
@@ -325,9 +326,11 @@ export class PluginHost {
     if (!entry) return;
     this.loaded.delete(name);
     this.previewRuns.changed();
+    this.unloading.add(name);
     for (const dispose of entry.disposers.reverse()) {
       try { dispose(); } catch { /* a plugin's cleanup failing does not stop the others */ }
     }
+    this.unloading.delete(name);
     this.settingHandlers.forEach((handlers, key) => {
       if (key.startsWith(`${name}\u0000`)) this.settingHandlers.delete(key);
     });
@@ -350,7 +353,8 @@ export class PluginHost {
     try {
       return run();
     } catch (error) {
-      this.fail(plugin, error);
+      // Taking it out redraws the chat, which can reach a hook of it that has already let go of the page: not a failure.
+      if (!this.unloading.has(plugin)) this.fail(plugin, error);
       return undefined;
     }
   }

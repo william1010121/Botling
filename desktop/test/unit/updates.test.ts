@@ -2,7 +2,10 @@
 // default, at most every 6 hours, Check now always), the download and the restart. electron-updater itself is
 // replaced by a stand-in; no network, no real install.
 import { describe, expect, it } from "vitest";
-import { CHECK_EVERY_MS, Updater, compareVersions, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHECK_EVERY_MS, Updater, compareVersions, feedSourceRun, keptState, updateBy, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
 
 const page = (version: string) => `https://github.com/william1010121/Botling/releases/tag/v${version}`;
 const info = (version: string, extra: Partial<UpdateInfoLike> = {}): UpdateInfoLike => ({ version, releaseName: `Botling ${version}`, releaseDate: "2026-10-01T00:00:00Z", files: [{ url: `Botling-2-${version}-mac-arm64.zip` }], ...extra });
@@ -45,7 +48,7 @@ describe("a Botling 3 release page (the tag ends in the update channel)", () => 
         checkForUpdates: async () => ({ isUpdateAvailable: true, updateInfo: info(version) }),
         downloadUpdate: async () => [], quitAndInstall: () => {}, on: (() => {}) as UpdaterLike["on"],
       };
-      const updater = new Updater({ current, channel, updater: fake, enabled: async () => true, unavailable: () => null, load: () => saved, save: (state) => { saved = state; }, now: () => 1 });
+      const updater = new Updater({ current, channel, updater: fake, enabled: async () => true, by: "app", load: () => saved, save: (state) => { saved = state; }, now: () => 1 });
       await updater.check(true);
       return updater.releasePage();
     };
@@ -57,7 +60,7 @@ describe("a Botling 3 release page (the tag ends in the update channel)", () => 
 });
 
 describe("Updater", () => {
-  function make(enabled: boolean, opts: { newest?: UpdateInfoLike | null; unavailable?: string | null; current?: string; channel?: string; fail?: Error } = {}) {
+  function make(enabled: boolean, opts: { newest?: UpdateInfoLike | null; by?: "app" | "page" | "source"; current?: string; channel?: string; fail?: Error } = {}) {
     let saved: { checkedAt: number; newer: any } | null = null;
     let now = 1_000_000;
     const calls = { check: 0, download: 0, install: [] as unknown[][] };
@@ -74,13 +77,14 @@ describe("Updater", () => {
         // Mirrors electron-updater, which turns allowDowngrade on when channel is set.
         if (value) fake.allowDowngrade = true;
       },
+      // electron-updater answers null only where its updater is not active: nothing was looked up.
       checkForUpdates: async () => { calls.check++; if (opts.fail) throw opts.fail; return newest ? { isUpdateAvailable: true, updateInfo: newest } : null; },
       downloadUpdate: async () => { calls.download++; progress?.({ percent: 42.4 }); midDownload?.(); downloaded?.(newest!); return []; },
       quitAndInstall: (...args) => { calls.install.push(args); },
       on: ((event: string, listener: never) => { if (event === "download-progress") progress = listener; else downloaded = listener; }) as UpdaterLike["on"],
     };
     const updater = new Updater({
-      current: opts.current ?? "2.0.0", channel: opts.channel, updater: fake, enabled: async () => enabled, unavailable: () => opts.unavailable ?? null,
+      current: opts.current ?? "2.0.0", channel: opts.channel, updater: fake, enabled: async () => enabled, by: opts.by ?? "app",
       load: () => saved, save: (state) => { saved = state; }, now: () => now,
     });
     return { updater, fake, calls, onDownload: (fn: () => void) => { midDownload = fn; }, tick: (ms: number) => { now += ms; } };
@@ -114,7 +118,7 @@ describe("Updater", () => {
   });
   it("off: looks only when asked (Check now)", async () => {
     const { updater, calls } = make(false);
-    expect(await updater.check(false)).toEqual({ current: "2.0.0", enabled: false, newer: null, checkedAt: null, error: null, installError: null, readyVersion: null, downloadPercent: null });
+    expect(await updater.check(false)).toEqual({ current: "2.0.0", enabled: false, newer: null, checkedAt: null, error: null, installError: null, readyVersion: null, downloadPercent: null, updateBy: "app", checkError: null, noRelease: false });
     expect(calls.check).toBe(0);
     const view = await updater.check(true);
     expect(view.newer?.version).toBe("2.0.2");
@@ -131,8 +135,48 @@ describe("Updater", () => {
     expect(calls.check).toBe(2);
   });
   it("nothing when this build is the newest, or the feed says there is no update", async () => {
-    expect((await make(true, { newest: info("2.0.0") }).updater.check(true)).newer).toBeNull();
-    expect((await make(true, { newest: null }).updater.check(true)).newer).toBeNull();
+    expect(await make(true, { newest: info("2.0.0") }).updater.check(true)).toMatchObject({ newer: null, checkError: null, noRelease: false, checkedAt: 1_000_000 });
+    const { updater, fake } = make(true);
+    fake.checkForUpdates = async () => ({ isUpdateAvailable: false, updateInfo: info("2.0.2") });
+    expect(await updater.check(true)).toMatchObject({ newer: null, checkError: null, checkedAt: 1_000_000 });
+  });
+  it("a check electron-updater did not run is a failed check, never 'newest'", async () => {
+    const view = await make(true, { newest: null }).updater.check(true);
+    expect(view).toMatchObject({ newer: null, checkedAt: null, checkError: "this copy cannot check for updates." });
+  });
+  it("a channel with no published release says so, by electron-updater's code (not its sentence)", async () => {
+    for (const code of ["ERR_UPDATER_NO_PUBLISHED_VERSIONS", "ERR_XML_MISSED_ELEMENT"]) {
+      const { updater } = make(true, { fail: Object.assign(new Error("whatever the words are"), { code }) });
+      expect(await updater.check(true)).toMatchObject({ noRelease: true, newer: null, checkedAt: null });
+    }
+    const offline = make(true, { fail: new Error("No published versions on GitHub") });
+    expect(await offline.updater.check(true)).toMatchObject({ noRelease: false });
+  });
+  it("an older cached release is not offered once the channel has none, and a later good check takes it back", async () => {
+    const { updater, fake, tick } = make(true);
+    await updater.check(true);
+    const good = fake.checkForUpdates;
+    fake.checkForUpdates = async () => { throw Object.assign(new Error("none"), { code: "ERR_UPDATER_NO_PUBLISHED_VERSIONS" }); };
+    tick(1);
+    expect(await updater.check(true)).toMatchObject({ newer: null, noRelease: true });
+    fake.checkForUpdates = good;
+    expect(await updater.check(true)).toMatchObject({ noRelease: false, checkError: null, newer: { version: "2.0.2" } });
+  });
+  it("why the check failed is its own field, one line, and a download that fails later does not count as one", async () => {
+    const failed = make(true, { fail: new Error("Cannot find v4-linux.yml: 404\n    at stack\nheaders") });
+    expect(await failed.updater.check(true)).toMatchObject({ checkError: "Cannot find v4-linux.yml: 404", error: "Could not check for updates: Cannot find v4-linux.yml: 404" });
+    const { updater, fake } = make(true);
+    await updater.check(true);
+    fake.downloadUpdate = async () => { throw new Error("disk full"); };
+    await expect(updater.download()).rejects.toThrow("disk full");
+    expect(updater.view(true)).toMatchObject({ error: "Download failed: disk full", checkError: null });
+  });
+  it("a run from source only looks when asked", async () => {
+    const { updater, calls } = make(true, { by: "source" });
+    expect(await updater.check(false)).toMatchObject({ newer: null, checkedAt: null, updateBy: "source" });
+    expect(calls.check).toBe(0);
+    expect((await updater.check(true)).newer?.version).toBe("2.0.2");
+    expect(calls.check).toBe(1);
   });
   it("a failure is said, not thrown", async () => {
     const { updater } = make(true, { fail: new Error("offline") });
@@ -164,10 +208,51 @@ describe("Updater", () => {
     expect(updater.view(true)).toMatchObject({ readyVersion: "2.0.2", downloadPercent: null });
   });
   it("where it cannot update itself (a development run, a Linux .deb) it says why and downloads nothing", async () => {
-    const { updater, calls } = make(true, { unavailable: "this Linux package (.deb) cannot update itself." });
-    const view = await updater.check(true);
-    expect(view).toMatchObject({ newer: { version: "2.0.2" }, installError: "this Linux package (.deb) cannot update itself." });
-    await expect(updater.download()).rejects.toThrow(/\.deb/);
-    expect(calls.download).toBe(0);
+    for (const [by, why] of [["page", /\.deb/], ["source", /development run/]] as const) {
+      const { updater, calls } = make(true, { by });
+      const view = await updater.check(true);
+      expect(view).toMatchObject({ newer: { version: "2.0.2" }, updateBy: by, installError: expect.stringMatching(why) });
+      await expect(updater.download()).rejects.toThrow(why);
+      expect(calls.download).toBe(0);
+    }
+    expect(make(true).updater.view(true)).toMatchObject({ updateBy: "app", installError: null });
+  });
+});
+
+describe("which way this copy gets a newer release", () => {
+  it("source when not packaged, the page for a Linux install that is no AppImage, else the app itself", () => {
+    expect(updateBy({ packaged: false, platform: "linux", appImage: "/x.AppImage" })).toBe("source");
+    expect(updateBy({ packaged: false, platform: "darwin", appImage: undefined })).toBe("source");
+    expect(updateBy({ packaged: true, platform: "linux", appImage: undefined })).toBe("page");
+    expect(updateBy({ packaged: true, platform: "linux", appImage: "" })).toBe("page");
+    expect(updateBy({ packaged: true, platform: "linux", appImage: "/opt/B.AppImage" })).toBe("app");
+    expect(updateBy({ packaged: true, platform: "darwin", appImage: undefined })).toBe("app");
+    expect(updateBy({ packaged: true, platform: "win32", appImage: undefined })).toBe("app");
+  });
+});
+
+describe("what main hands the updater", () => {
+  it("keeps the last check in its file, takes one it cannot read for none, and never throws on saving", () => {
+    const dir = mkdtempSync(join(tmpdir(), "updates-kept-"));
+    try {
+      const file = join(dir, "updates.json");
+      const kept = keptState(file);
+      expect(kept.load()).toBeNull();
+      writeFileSync(file, "{}");
+      expect(kept.load()).toBeNull();
+      kept.save({ checkedAt: 5, newer: null });
+      expect(kept.load()).toEqual({ checkedAt: 5, newer: null });
+      expect(() => keptState(join(dir, "no", "such", "updates.json")).save({ checkedAt: 6, newer: null })).not.toThrow();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("points a run from source, and no other, at the release feed", () => {
+    const feeds: unknown[] = [];
+    const updater = { forceDevUpdateConfig: false, setFeedURL: (options: unknown) => { feeds.push(options); } };
+    feedSourceRun(updater, "app", "4.0.0");
+    feedSourceRun(updater, "page", "4.0.0");
+    expect([updater.forceDevUpdateConfig, feeds]).toEqual([false, []]);
+    feedSourceRun(updater, "source", "4.0.0");
+    expect([updater.forceDevUpdateConfig, feeds]).toEqual([true, [{ provider: "github", owner: "william1010121", repo: "Botling", channel: updateChannel("4.0.0") }]]);
   });
 });

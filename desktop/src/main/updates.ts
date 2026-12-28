@@ -1,8 +1,10 @@
 // Released versions. electron-updater finds, downloads and installs them from the GitHub Releases feed that
 // electron-builder writes (latest.yml, latest-mac.yml, latest-linux.yml, signed by the platform's own
 // certificate), the same way on macOS, Windows and Linux (AppImage). A Linux .deb cannot update itself, so
-// there it only says a newer version exists and opens the release page. Developer builds are a different
-// path (botling.dev and core/self-update.ts).
+// there it says a newer version exists and opens its release page (the sidebar's Update button and Settings).
+// A run from source looks only when asked and is updated from source. Developer builds are a different path
+// (botling.dev and core/self-update.ts).
+import { readFileSync, writeFileSync } from "node:fs";
 import type { ReleaseView, UpdateView } from "../contract";
 import { releaseChannel } from "../../release-channel.cjs";
 
@@ -46,6 +48,20 @@ export interface UpdateInfoLike {
   files?: { url: string }[];
   path?: string;
 }
+/** How this copy gets a newer release (`UpdateView.updateBy`): it downloads and restarts itself (`app`), it opens the
+ * release page (`page`: a Linux .deb), or its source is updated (`source`: not packaged). */
+export type UpdateBy = NonNullable<UpdateView["updateBy"]>;
+export function updateBy(env: { packaged: boolean; platform: string; appImage: string | undefined }): UpdateBy {
+  if (!env.packaged) return "source";
+  return env.platform === "linux" && !env.appImage ? "page" : "app";
+}
+const CANNOT_UPDATE: Record<Exclude<UpdateBy, "app">, string> = {
+  source: "this is a development run, which does not update itself.",
+  page: "this Linux package (.deb) cannot update itself; download the new version from the release page.",
+};
+/** electron-updater's codes for a channel without a published release: no tag of the channel, or an empty feed. */
+const NO_RELEASE_CODES = new Set(["ERR_UPDATER_NO_PUBLISHED_VERSIONS", "ERR_XML_MISSED_ELEMENT"]);
+
 /** The part of electron-updater's AppUpdater this file uses, so tests can stand in for it. */
 export interface UpdaterLike {
   autoDownload: boolean;
@@ -76,12 +92,36 @@ export interface UpdaterOptions {
   updater: UpdaterLike;
   /** Whether Settings has the check on (asked each time: the core keeps settings.json). */
   enabled: () => Promise<boolean>;
-  /** Null: this install can update itself; else why not (a development run, a Linux .deb). */
-  unavailable: () => string | null;
+  by: UpdateBy;
   /** The last result, kept across starts (`<data>/updates.json`). */
   load: () => { checkedAt: number; newer: ReleaseView | null } | null;
   save: (state: { checkedAt: number; newer: ReleaseView | null }) => void;
   now?: () => number;
+}
+
+/** `load` and `save` over `file`. */
+export function keptState(file: string): Pick<UpdaterOptions, "load" | "save"> {
+  return {
+    load: () => {
+      try {
+        const value = JSON.parse(readFileSync(file, "utf8"));
+        return typeof value?.checkedAt === "number" ? { checkedAt: value.checkedAt, newer: value.newer ?? null } : null;
+      } catch { return null; }
+    },
+    save: (state) => { try { writeFileSync(file, JSON.stringify(state)); } catch { /* the next check tries again */ } },
+  };
+}
+
+/**
+ * electron-updater skips an app that is not packaged and has no app-update.yml: a run from source gets both, so that
+ * "Check for updates" really looks (it is asked by hand only, and never downloads).
+ */
+export function feedSourceRun(updater: { forceDevUpdateConfig: boolean; setFeedURL(options: { provider: "github"; owner: string; repo: string; channel?: string }): void },
+  by: UpdateBy, version: string): void {
+  if (by !== "source") return;
+  const [owner, repo] = REPOSITORY.split("/") as [string, string];
+  updater.forceDevUpdateConfig = true;
+  updater.setFeedURL({ provider: "github", owner, repo, channel: updateChannel(version) });
 }
 
 /** The release page for a version (always one of this repository's own). A release's tag ends in its update channel
@@ -103,6 +143,8 @@ export function releaseView(info: UpdateInfoLike, channel?: string): ReleaseView
 export class Updater {
   private running: Promise<UpdateView> | null = null;
   private error: string | null = null;
+  private checkError: string | null = null;
+  private noRelease = false;
   private downloading: Promise<UpdateView> | null = null;
   private downloaded: string | null = null;
   private percent: number | null = null;
@@ -129,31 +171,43 @@ export class Updater {
   /** The state as last known, without fetching. */
   view(enabled: boolean): UpdateView {
     const saved = this.options.load();
-    const newer = saved?.newer && this.stillNewer(saved.newer) ? saved.newer : null;
+    const newer = !this.noRelease && saved?.newer && this.stillNewer(saved.newer) ? saved.newer : null;
     return {
       current: this.options.current, enabled, newer, checkedAt: saved?.checkedAt ?? null, error: this.error,
-      installError: this.options.unavailable(), readyVersion: this.downloaded,
-      downloadPercent: this.percent,
+      installError: this.options.by === "app" ? null : CANNOT_UPDATE[this.options.by], readyVersion: this.downloaded,
+      downloadPercent: this.percent, updateBy: this.options.by, checkError: this.checkError, noRelease: this.noRelease,
     };
   }
+
+  /** The state as last known, with the setting: never fetches. */
+  async peek(): Promise<UpdateView> { return this.view(await this.options.enabled()); }
 
   /** Checks when on and due (or always when `manual`); one check at a time. */
   async check(manual: boolean): Promise<UpdateView> {
     const enabled = await this.options.enabled();
     if (!manual && !enabled) return this.view(false);
+    // A run from source is updated from source: nothing is fetched unless the user asks.
+    if (!manual && this.options.by === "source") return this.view(enabled);
     const saved = this.options.load();
     const now = (this.options.now ?? Date.now)();
     if (!manual && saved && now - saved.checkedAt < CHECK_EVERY_MS && now >= saved.checkedAt) return this.view(enabled);
     this.running ??= (async () => {
       try {
         const result = await this.options.updater.checkForUpdates();
-        const available = !!result && result.isUpdateAvailable !== false;
-        const info = result?.updateInfo;
+        // Null: electron-updater is not active for this copy. Nothing was looked up, so nothing is "newest".
+        if (!result) throw new Error("this copy cannot check for updates.");
+        const available = result.isUpdateAvailable !== false;
+        const info = result.updateInfo;
         const newer = available && info && this.stillNewer({ version: info.version }) ? releaseView(info, this.options.channel) : null;
         this.error = null;
+        this.checkError = null;
+        this.noRelease = false;
         this.options.save({ checkedAt: (this.options.now ?? Date.now)(), newer });
       } catch (failure) {
-        this.error = `Could not check for updates: ${String((failure as Error)?.message ?? failure).slice(0, 300)}`;
+        // electron-updater's messages carry a stack and headers after their first line.
+        this.checkError = String((failure as Error)?.message ?? failure).split("\n")[0]!.trim().slice(0, 300);
+        this.noRelease = NO_RELEASE_CODES.has(String((failure as { code?: unknown })?.code));
+        this.error = `Could not check for updates: ${this.checkError}`;
       }
       return this.view(enabled);
     })().finally(() => { this.running = null; });
@@ -163,8 +217,7 @@ export class Updater {
   /** Downloads the newer release (electron-updater verifies it against the feed's checksum and the platform signature). */
   async download(): Promise<UpdateView> {
     const enabled = await this.options.enabled();
-    const why = this.options.unavailable();
-    if (why) throw new Error(why);
+    if (this.options.by !== "app") throw new Error(CANNOT_UPDATE[this.options.by]);
     const newer = this.options.load()?.newer;
     if (!newer || !this.stillNewer(newer)) throw new Error("There is no newer release.");
     this.downloading ??= (async () => {

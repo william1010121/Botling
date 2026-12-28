@@ -45,6 +45,8 @@ both cases. The app's own version stays `3.2.2` (or `4.0.0`); only the tag carri
   The AppImage's desktop entry carries no `--no-sandbox` (`appImage.executableArgs: []`).
   `botlingd service install` run from an AppImage is not supported (the unit would point at the temporary mount); no UI offers it.
   The `.deb` package is `botling-desktop`, the same name 2.x used, so installing it replaces an installed 2.x `.deb`.
+  The AppImage and the Mac app update themselves. A `.deb` does not: its Update button (sidebar and Settings → Updates)
+  opens the release's page, where the user downloads the new `.deb`.
 - macOS arm64: `Botling-3-<v>-mac-arm64.zip`, `.dmg`, `<channel>-mac.yml` (`v3-mac.yml` or `v4-mac.yml`), `SHA256SUMS.txt` (`artifactName` in
   `desktop/electron-builder.config.cjs`; `assetNames` in `release-check.mjs`). No Windows build, no
   `botling-agent` assets (that stack is gone). The artifact prefix `Botling-3-` stays on 4.x (the app is still named "Botling 3").

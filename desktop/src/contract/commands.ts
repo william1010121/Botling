@@ -471,7 +471,8 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("agy.runtime.install") }),
   z.strictObject({ type: z.literal("settings.set"), change: SettingsChange }),
   /** Main: look at GitHub Releases (`manual`: now, even when the check is off or was done lately). */
-  z.strictObject({ type: z.literal("updates.check"), manual: z.boolean() }),
+  /** `peek`: what main knows now; nothing is fetched. */
+  z.strictObject({ type: z.literal("updates.check"), manual: z.boolean(), peek: z.literal(true).optional() }),
   /** What the bots used today and before, and the subscriptions' limits (Settings → Usage).
    * localOnly skips quota refresh and includes normalized per-name token buckets for Token Flow. */
   z.strictObject({ type: z.literal("usage.view"), localOnly: z.boolean().optional() }),
@@ -486,7 +487,8 @@ const BASE_COMMANDS = [
   /** Main: open the newer release's page in the browser (only a release page of the app's own repository). */
   z.strictObject({ type: z.literal("updates.open") }),
   z.strictObject({ type: z.literal("updates.stage") }),
-  z.strictObject({ type: z.literal("updates.restart") }),
+  /** `service`: restart the older background service, not into a downloaded release. */
+  z.strictObject({ type: z.literal("updates.restart"), service: z.literal(true).optional() }),
   /** The developer build waiting for the user, and what a restart would interrupt (dev-install.ts). */
   z.strictObject({ type: z.literal("devInstall.view") }),
   /** The user's press on the sidebar's Update button: the waiting install card's "Install and restart". */

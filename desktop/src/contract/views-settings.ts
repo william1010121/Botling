@@ -348,6 +348,16 @@ export const ReleaseView = z.strictObject({
   asset: z.string().max(400).nullable(),
 });
 export type ReleaseView = z.infer<typeof ReleaseView>;
+/** A botlingd of an older release the window is attached to (main/old-server.ts). */
+export const OldServiceView = z.strictObject({
+  version: z.string().max(100),
+  /** What a restart would interrupt now; null: it cannot be read. */
+  work: z.strictObject({ bots: z.number().int().nonnegative(), workers: z.number().int().nonnegative(), commands: z.number().int().nonnegative() }).nullable(),
+  /** The window restarts it by itself once nothing is at work. */
+  auto: z.boolean(),
+  error: z.string().max(500).nullable(),
+});
+export type OldServiceView = z.infer<typeof OldServiceView>;
 export const UpdateView = z.strictObject({
   current: z.string().max(100),
   /** False: the check is off in Settings (and nothing was fetched). */
@@ -360,6 +370,15 @@ export const UpdateView = z.strictObject({
   readyVersion: z.string().max(100).nullable().optional(),
   /** 0 to 100 while a download is under way (the sidebar's update entry), else null. */
   downloadPercent: z.number().min(0).max(100).nullable().optional(),
+  /** How this copy gets a newer release: it downloads and restarts (`app`), opens the release page (`page`, a Linux
+   * .deb) or is updated from source (`source`, a development run). Absent from an older main. */
+  updateBy: z.enum(["app", "page", "source"]).optional(),
+  /** Why the last check failed (`error` also holds a failed download), or null. */
+  checkError: z.string().max(2_000).nullable().optional(),
+  /** The last check found no published release for this build's channel. */
+  noRelease: z.boolean().optional(),
+  /** Set while an older background service is still running. */
+  oldService: OldServiceView.nullable().optional(),
 });
 export type UpdateView = z.infer<typeof UpdateView>;
 

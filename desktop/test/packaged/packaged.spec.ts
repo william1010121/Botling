@@ -112,7 +112,7 @@ test("boots to the chat page, starts the plugin host as a utility process, ignor
     // The explicitly saved opt-out is preserved: nothing was looked up.
     const updates = await post(page, { type: "updates.check", manual: false });
     expect(updates.result).toMatchObject({ current: expect.stringMatching(/^3\./), enabled: false, newer: null, checkedAt: null,
-      installError: null, readyVersion: null });
+      installError: null, readyVersion: null, updateBy: "app", checkError: null, noRelease: false });
     const restart = await post(page, { type: "updates.restart" });
     expect(restart).toMatchObject({ ok: false, error: { message: expect.stringContaining("Nothing is downloaded") } });
     expect(existsSync(join(dataDir, "update-pending.json"))).toBe(false);

@@ -16,8 +16,10 @@ import {
   PROTOCOL_VERSION, errorResponse, okResponse,
   type Command, type CommandType, type EventEnvelope, type ResponseEnvelope, type ResultOf,
 } from "../contract";
+import { errorText } from "../core/error-text";
 import type { Message } from "../protocol";
 import { FeLink, systemClock, type Clock, type Dial, type FeLinkOptions, type FeStorage } from "../fe-link";
+import { SESSION_ENDED } from "../fe-link/link-streams";
 
 export type AppOp = "screenshot" | "quit" | "installRelease";
 
@@ -51,8 +53,8 @@ export interface CoreClientOptions {
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
 import { offlineSource } from "./offline-snapshot";
-import { stopBotlingd } from "./stop-botlingd";
-import { oldServerRefusal } from "./adapter-types";
+import { botlingdHolder, stopBotlingd } from "./stop-botlingd";
+import { OLD_SERVER_COMMAND_MESSAGE, oldServerRefusal } from "./adapter-types";
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
 import type { RequestVia } from "../contract/request-via";
@@ -265,6 +267,19 @@ export class ServerClient {
     });
   }
 
+  /** The attached release, read from this app's own lock; null when a socket set by hand may lead anywhere. */
+  private lockRelease(): string | null {
+    return this.options.env.BOTLING_SERVER_SOCKET ? null : botlingdHolder(this.paths.serverDir)?.version ?? null;
+  }
+
+  /** The release that dropped the link on `waits.view` (a 4.0.0 built before it had one): not asked again. */
+  private noWaits: string | null = null;
+
+  /** `oldServerRefusal`, and what this server has already dropped the link on. */
+  private readonly refusal: typeof oldServerRefusal = (cmd, views) =>
+    cmd.type === "waits.view" && this.noWaits !== null && this.lockRelease() === this.noWaits ? OLD_SERVER_COMMAND_MESSAGE
+      : oldServerRefusal(cmd, views, () => this.lockRelease());
+
   /** Waits for `start()`'s link to be open (tests). */
   async ready(): Promise<void> {
     while (this.opening || (this.restartRequested && this.closing)) await (this.opening ?? this.closing);
@@ -285,7 +300,7 @@ export class ServerClient {
       ? this.deps.bundles(port)
       : localBundleFetcher(this.paths.serverDir);
     const offline = offlineSource(this.paths.serverDir, join(dirname(this.paths.feStorage), "last-shown.json"), this.options.env.BOTLING_LANGUAGES);
-    const adapter = new RendererAdapter({ offline, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit,
+    const adapter = new RendererAdapter({ offline, refusal: this.refusal, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit,
       ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
     yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
     const scope = yield* Effect.scope;
@@ -349,7 +364,7 @@ export class ServerClient {
         // The local socket: botlingd is usually back within seconds of a restart, so retry at 500 ms for the first minute.
         reconnectFastMs: 500, reconnectFastWindowMs: 60_000,
         // Asked again as each command is written, so one queued for a newer botlingd never reaches an older one.
-        unsendable: oldServerRefusal, ...this.deps.link,
+        unsendable: this.refusal, ...this.deps.link,
         // botlingd writes a new token at startup, so read it at each hello.
         get token() { return readToken(); },
       });
@@ -393,6 +408,27 @@ export class ServerClient {
   }
 
   /**
+   * The version of this app's own botlingd this window is attached to; null when it is not attached, or cannot know
+   * whose it is (a socket set by hand may lead anywhere).
+   */
+  attachedBotlingd(): string | null {
+    return this.link?.attached ? this.lockRelease() : null;
+  }
+
+  /** A read asked of the server itself: nothing of what the page holds (`request`'s adapter) changes. */
+  ask(cmd: Command): Promise<unknown> {
+    if (!this.link) return Promise.reject(new Error("The Botling server link is not open."));
+    const refused = this.link.views && this.refusal(cmd, this.link.views);
+    if (refused) return Promise.reject(new Error(refused));
+    const release = this.attachedBotlingd();
+    return this.link.request(cmd).catch((error) => {
+      // The link ended with the question out, not an answer: how a server takes a command it does not know.
+      if (cmd.type === "waits.view" && errorText(error) === SESSION_ENDED) this.noWaits = release;
+      throw error;
+    });
+  }
+
+  /**
    * Stops this app's botlingd cleanly ahead of a release install and keeps this window from starting it again; the
    * returned function allows that again (the install did not happen). Throws, having allowed it, when botlingd is still
    * running.
@@ -403,13 +439,13 @@ export class ServerClient {
     try {
       // Attached to a server whose lock names none: something runs that could not be stopped.
       if (!await stopBotlingd(this.paths.serverDir, timeoutMs) && this.link?.attached) {
-        throw new Error("Botling's background service could not be found to stop it, so nothing was installed.");
+        throw new Error("Botling's background service could not be found to stop it, so nothing was changed.");
       }
     } catch (error) {
       allow();
       throw error;
     }
-    this.options.audit("botlingd stopped for a release install");
+    this.options.audit("botlingd stopped for an update");
     return allow;
   }
 
