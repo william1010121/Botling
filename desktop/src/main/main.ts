@@ -28,6 +28,8 @@ import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, REPOSITORY, updateBy, updateChannel, Updater } from "./updates";
 import { restartForRelease } from "./release-restart";
+import { OldServer, serverWork } from "./old-server";
+import { BOTLINGD_VERSION } from "../server/botlingd-setup";
 import { shellReportNavigation } from "./report-preview";
 import { MARKDOWN_CSP, markdownResponse, markdownStyles } from "./markdown-page";
 import { createBrowserHost, type BrowserHost } from "./browser-host";
@@ -216,6 +218,7 @@ const core = new CoreClient({
   onEvent: onCoreEvent,
   onAttached: () => {
     void shellSettings.refresh().catch((error) => note(`Saved settings not applied: ${String(error)}`));
+    void oldServer.check();
   },
   audit: (entry) => {
     if (entry.startsWith("perf adapter.snap ")) switchTiming.record("adapter.snap", JSON.parse(entry.slice("perf adapter.snap ".length)));
@@ -275,6 +278,16 @@ async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
   installRequestBusy = true;
   try { return await action(); } finally { installRequestBusy = false; }
 }
+
+// A botlingd left running from before an update (old-server.ts): replaced once nothing is at work.
+const oldServer = new OldServer({
+  window: BOTLINGD_VERSION,
+  attached: () => core.attachedBotlingd(),
+  busy: () => installRequestBusy,
+  work: (version) => serverWork((cmd) => core.ask(cmd), version),
+  stop: () => withInstallRequest(async () => { (await core.stopServerForInstall())(); }),
+  note,
+});
 
 /**
  * Released versions (updates.ts): electron-updater against GitHub Releases, the same on every platform.
@@ -461,7 +474,7 @@ async function droppedFile(botId: string, path: string, clipboard?: true): Promi
 
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
 const commands = createMainCommandTable({
-  core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation,
+  core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation, oldServer,
   browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark, reportPageScript: reportPageScript(builtinPluginsDir),
 });
 ipcMain.on("botling:startup-mark", createStartupMarkHandler({ appContents, note, mark: (name) => startup.mark(name) }));
@@ -753,6 +766,7 @@ app.whenReady().then(runStartup(startupPlan(
     scheduleReleaseChecks: () => {
       checkForRelease();
       setInterval(checkForRelease, CHECK_EVERY_MS).unref();
+      setInterval(() => void oldServer.check(), 5_000).unref();
     },
   },
   traceContext ? {

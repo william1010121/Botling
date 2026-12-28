@@ -153,6 +153,9 @@ export class Updater {
     };
   }
 
+  /** The state as last known, with the setting: never fetches. */
+  async peek(): Promise<UpdateView> { return this.view(await this.options.enabled()); }
+
   /** Checks when on and due (or always when `manual`); one check at a time. */
   async check(manual: boolean): Promise<UpdateView> {
     const enabled = await this.options.enabled();

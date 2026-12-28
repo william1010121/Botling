@@ -5,6 +5,7 @@ import type { Command, CommandType, UpdateView } from "../../contract";
 import type { ServerClient as CoreClient } from "../../main-v3/server-client";
 import type { BrowserHost } from "../browser-host";
 import type { ReportTheme } from "../report-theme";
+import type { OldServer } from "../old-server";
 import type { Updater } from "../updates";
 
 export interface MainCommandContext {
@@ -14,6 +15,8 @@ export interface MainCommandContext {
   note(entry: string): void;
   /** Tests read these through globals main.ts sets (`__botlingOpenedResults` and the others). */
   readonly openedResults: string[];
+  /** An older botlingd the window is attached to (old-server.ts). */
+  readonly oldServer: Pick<OldServer, "view" | "restart">;
   readonly openedReleases: string[];
   readonly storageDrags: string[];
   readonly linkDrags: string[];

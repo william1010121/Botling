@@ -18,7 +18,7 @@ export { CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 export * from "./views";
 export {
   AntigravityQuotaBucket, AntigravityQuotaView, BotSettingsView, BotView, ChatDecoration, HandoffView, HeadsView, HeldBotColor,
-  ImportView, ReleaseView, RoutineView, RunningView, SettingsChange, SettingsView, UpdateView, UsageView,
+  ImportView, ReleaseView, RoutineView, RunningView, SettingsChange, SettingsView, UpdateView, OldServiceView, UsageView,
 } from "./views-settings";
 export type { RunView } from "./views-settings";
 export { SKILL_CATEGORIES, SkillCategory, SkillEngine, SkillName, SkillSource, SkillView, SkillsBotView, SkillsView } from "./skills";

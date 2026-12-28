@@ -1,7 +1,7 @@
 // The sidebar's Update button and Settings → Updates: what they show for a newer release (main's UpdateView plus what
 // this window is doing: a download under way, a failed step) or for a developer build whose install card waits. Pure, so
 // the transitions are tested without a window.
-import type { UpdateView } from "../contract";
+import type { OldServiceView, UpdateView } from "../contract";
 import type { DevInstallView, DevInstallWarning } from "../contract/dev-install";
 
 export type UpdateEntry =
@@ -13,7 +13,9 @@ export type UpdateEntry =
   | { kind: "ready"; version: string }
   | { kind: "error"; version: string; message: string; retry: "download" | "restart" | "install" | "open" }
   | { kind: "build"; version: string; cardId: string }
-  | { kind: "updating"; version: string };
+  | { kind: "updating"; version: string }
+  /** The window is on `version`, the background service still on an older one. */
+  | { kind: "service"; version: string };
 
 export interface UpdateLocal { downloading: boolean; error: string | null; failedStep: "download" | "restart" | "open" | null }
 
@@ -46,6 +48,26 @@ export function combinedEntry(release: UpdateEntry, dev: DevInstallView | null, 
   return { kind: "build", version: pending.version, cardId: pending.cardId };
 }
 
+/** An older background service shows where nothing else about updates does; a release or a build restarts it anyway. */
+export function withService(entry: UpdateEntry, view: UpdateView | null): UpdateEntry {
+  return entry.kind === "none" && view?.oldService ? { kind: "service", version: view.current } : entry;
+}
+
+/** What the older service is doing: the lines of the question and of Settings' status. */
+export function serviceLines(lang: string | null | undefined, service: OldServiceView): string[] {
+  const words = updateWords(lang);
+  const { work } = service;
+  return [
+    words.stillOld(service.version),
+    ...(!work ? [words.unseen] : [
+      ...(work.bots > 0 ? [words.turns(work.bots)] : []),
+      ...(work.workers > 0 ? [words.workers(work.workers)] : []),
+      ...(work.commands > 0 ? [words.commands(work.commands)] : []),
+    ]),
+    ...(service.error ? [words.stepFailed.restart(service.error)] : service.auto && work ? [words.byItself] : []),
+  ];
+}
+
 /** Whether a press that restarts has to say first what it interrupts or what the build's card warns of. */
 export function needsConfirm(dev: DevInstallView | null, warnings: readonly DevInstallWarning[]): boolean {
   return warnings.length > 0 || (dev?.workers ?? 0) > 0 || (dev?.turns ?? 0) > 0;
@@ -71,6 +93,10 @@ const EN = {
   fromSource: "This copy runs from source: update the source to update it.",
   deb: "A .deb install cannot update itself. Update opens the download page.",
   unseen: "Running work cannot be checked",
+  finish: (v: string) => `Finish updating to ${v}`, now: "Restart now",
+  stillOld: (v: string) => `Part of Botling is still ${v}.`,
+  byItself: "It restarts by itself once they are done.",
+  commands: (n: number) => (n === 1 ? "1 background command will be stopped" : `${n} background commands will be stopped`),
   workers: (n: number) => (n === 1 ? "1 running worker will be interrupted" : `${n} running workers will be interrupted`),
   turns: (n: number) => (n === 1 ? "1 bot is in a turn" : `${n} bots are in a turn`),
   warnings: {
@@ -99,6 +125,10 @@ const ZH: typeof EN = {
   fromSource: "這份是從原始碼執行的，請用更新原始碼的方式更新。",
   deb: ".deb 安裝版無法自行更新，按「更新」會開啟下載頁。",
   unseen: "無法確認是否有工作正在執行",
+  finish: (v) => `完成更新至 ${v}`, now: "立即重啟",
+  stillOld: (v) => `Botling 有一部分還是 ${v}。`,
+  byItself: "工作做完後會自動重啟。",
+  commands: (n) => `${n} 個背景指令會被停止`,
   workers: (n) => `${n} 個執行中的 worker 會被中斷`,
   turns: (n) => `${n} 個 bot 正在回合中`,
   warnings: { bots: "它改了 bot 收到的指示或可做的事", unknown: "無法顯示 bot 可做的事有沒有改變", dirty: "它是用未提交的變更建置的" },
@@ -115,7 +145,7 @@ export function updateLabel(lang: string | null | undefined, entry: UpdateEntry)
   switch (entry.kind) {
     case "available": case "build": case "page": return text.update;
     case "downloading": return entry.percent === null ? text.downloading : `${entry.percent}%`; // the row is narrow: the number says it
-    case "ready": return text.ready;
+    case "ready": case "service": return text.ready;
     case "updating": return text.updating;
     case "error": return text.error;
     default: return "";

@@ -9,7 +9,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Client } from "./client";
 import { Icon } from "./icons";
 import { ShellOverlay } from "./ShellOverlay";
-import { errorText, updateLabel, updateWords, type UpdateEntry } from "./update-entry";
+import { errorText, serviceLines, updateLabel, updateWords, type UpdateEntry } from "./update-entry";
 import { railEntry, updateStore, type Ask } from "./update-store";
 
 export interface Update {
@@ -29,7 +29,7 @@ export function useUpdate(client: Client, enabled = true): Update {
   useEffect(() => (enabled ? store.watch() : undefined), [enabled, store]);
   return {
     entry: enabled ? railEntry(state) : { kind: "none" },
-    ask: enabled && state.ask?.place === "rail" ? state.ask : null,
+    ask: enabled && state.ask?.place === "rail" ? { ...state.ask, ...(state.ask.key === "service" && state.view?.oldService ? { service: state.view.oldService } : {}) } : null,
     openFailed: state.openFailed === "rail",
     press: () => store.press("rail"),
     confirm: store.confirm,
@@ -41,13 +41,14 @@ export function useUpdate(client: Client, enabled = true): Update {
 export function UpdateConfirm({ ask, lang, onGo, onClose }: { ask: Ask; lang: string | null; onGo: () => void; onClose: () => void }) {
   const words = updateWords(lang);
   return (<>
-    <p className="rail-update-version">{words.to(ask.version)}</p>
+    <p className="rail-update-version">{ask.service ? words.finish(ask.version) : words.to(ask.version)}</p>
+    {ask.service && serviceLines(lang, ask.service).map((line) => <p key={line}>{line}</p>)}
     {ask.workers > 0 && <p>{words.workers(ask.workers)}</p>}
     {ask.turns > 0 && <p>{words.turns(ask.turns)}</p>}
     {ask.unseen && <p>{words.unseen}</p>}
     {ask.warnings.map((warning) => <p key={warning} className="rail-update-warning">{words.warnings[warning]}</p>)}
     <div className="rail-update-actions">
-      <button type="button" className="go" onClick={onGo}>{words.go}</button>
+      <button type="button" className="go" onClick={onGo}>{ask.service ? words.now : words.go}</button>
       <button type="button" onClick={onClose}>{words.close}</button>
     </div>
   </>);
@@ -71,7 +72,8 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
   const words = updateWords(lang);
   const label = updateLabel(lang, entry);
   const title = entry.kind === "error" ? errorText(lang, entry) : entry.kind === "downloading" ? `${words.downloading} ${entry.version}`
-    : entry.kind === "updating" ? `${words.updating} ${entry.version}` : entry.kind === "page" ? words.page(entry.version) : words.to(entry.version);
+    : entry.kind === "updating" ? `${words.updating} ${entry.version}` : entry.kind === "page" ? words.page(entry.version)
+    : entry.kind === "service" ? words.finish(entry.version) : words.to(entry.version);
   const percent = entry.kind === "downloading" ? entry.percent : null;
   return (
     <div ref={root} className={`rail-update${compact ? " compact" : ""}`}>
@@ -79,11 +81,11 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
         title={compact && entry.kind !== "error" && entry.kind !== "page" ? `${label} · ${entry.version}` : title}
         aria-label={entry.kind === "page" ? title : compact ? label : undefined}
         aria-haspopup="dialog" aria-expanded={ask !== null} onClick={update.press}>
-        <Icon name={entry.kind === "ready" ? "uturn" : "download"} size={13} />{!compact && <span>{label}</span>}
+        <Icon name={entry.kind === "ready" || entry.kind === "service" ? "uturn" : "download"} size={13} />{!compact && <span>{label}</span>}
         {percent !== null && <span className="rail-update-bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></span>}
       </button>
       {ask && (
-        <ShellOverlay><div className="rail-update-pop" role="dialog" aria-label={words.to(ask.version)}>
+        <ShellOverlay><div className="rail-update-pop" role="dialog" aria-label={ask.service ? words.finish(ask.version) : words.to(ask.version)}>
           <UpdateConfirm ask={ask} lang={lang} onGo={update.confirm} onClose={close} />
         </div></ShellOverlay>
       )}

@@ -1,0 +1,210 @@
+// @vitest-environment jsdom
+// A botlingd left over from an older release (main/old-server.ts): which one the window replaces and when, what counts
+// as work, and what the sidebar and Settings say meanwhile. No window, no server process.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { olderVersion, OldServer, serverWork, type ServerWork } from "../../src/main/old-server";
+import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
+import type { OldServiceView } from "../../src/contract";
+
+const IDLE: ServerWork = { bots: 0, workers: 0, commands: 0 };
+
+function setup(server: string | null = "4.0.0", window = "4.0.1") {
+  const at = { server, work: IDLE as ServerWork | null, busy: false, fail: null as string | null };
+  const stops: string[] = [];
+  const old = new OldServer({
+    window,
+    attached: () => at.server,
+    busy: () => at.busy,
+    work: async () => at.work,
+    stop: async () => { if (at.fail) throw new Error(at.fail); stops.push(at.server!); at.server = null; },
+    note: () => {},
+  });
+  return { at, old, stops };
+}
+
+describe("which server is older", () => {
+  it("only a strictly older release; equal, newer and unreadable versions are not", () => {
+    expect(olderVersion("4.0.0", "4.0.1")).toBe(true);
+    expect(olderVersion("3.0.0-m1", "4.0.0")).toBe(true);
+    expect(olderVersion("4.0.1-rc.1", "4.0.1")).toBe(true);
+    expect(olderVersion("4.0.1", "4.0.1")).toBe(false);
+    expect(olderVersion("4.0.2", "4.0.1")).toBe(false);
+    expect(olderVersion("4.0.1", "4.0.1-rc.1")).toBe(false);
+    expect(olderVersion("", "4.0.1")).toBe(false);
+    expect(olderVersion("nightly", "4.0.1")).toBe(false);
+  });
+});
+
+describe("replacing an older botlingd", () => {
+  it("nothing at work: at once", async () => {
+    const { old, stops } = setup();
+    await old.check();
+    expect(stops).toEqual(["4.0.0"]);
+    expect(old.view()).toBeNull();
+  });
+
+  it("never a newer one, one of the same version, or none", async () => {
+    for (const server of ["4.0.1", "4.1.0", null]) {
+      const { old, stops } = setup(server);
+      await old.check();
+      await old.restart();
+      expect(stops).toEqual([]);
+      expect(old.view()).toBeNull();
+    }
+  });
+
+  it("work under way is not interrupted; once it is done, after two quiet looks, it restarts by itself", async () => {
+    const { at, old, stops } = setup();
+    at.work = { bots: 1, workers: 2, commands: 1 };
+    await old.check();
+    await old.check();
+    expect(stops).toEqual([]);
+    expect(old.view()).toEqual({ version: "4.0.0", work: at.work, auto: true, error: null });
+    at.work = IDLE;
+    await old.check();
+    expect(stops).toEqual([]);
+    await old.check();
+    expect(stops).toEqual(["4.0.0"]);
+  });
+
+  it("a gap between two turns does not count as done", async () => {
+    const { at, old, stops } = setup();
+    at.work = { ...IDLE, bots: 1 };
+    await old.check();
+    for (const work of [IDLE, { ...IDLE, bots: 1 }, IDLE]) { at.work = work; await old.check(); }
+    expect(stops).toEqual([]);
+  });
+
+  it("work that cannot be read is never taken for none", async () => {
+    const { at, old, stops } = setup();
+    at.work = null;
+    await old.check();
+    await old.check();
+    await old.check();
+    expect(stops).toEqual([]);
+    expect(old.view()).toEqual({ version: "4.0.0", work: null, auto: true, error: null });
+  });
+
+  it("the user's press restarts with work under way", async () => {
+    const { at, old, stops } = setup();
+    at.work = { ...IDLE, workers: 3 };
+    await old.check();
+    await old.restart();
+    expect(stops).toEqual(["4.0.0"]);
+    expect(old.view()).toBeNull();
+  });
+
+  it("by itself only once: an older botlingd that comes back waits for the user, so two windows cannot fight", async () => {
+    const { at, old, stops } = setup();
+    await old.check();
+    at.server = "4.0.0";
+    await old.check();
+    await old.check();
+    expect(stops).toEqual(["4.0.0"]);
+    expect(old.view()).toMatchObject({ auto: false });
+    await old.restart();
+    expect(stops).toEqual(["4.0.0", "4.0.0"]);
+  });
+
+  it("a stop that fails says why, is not tried again by itself, and the press can try again", async () => {
+    const { at, old, stops } = setup();
+    at.fail = "did not stop within 60 s";
+    await old.check();
+    await old.check();
+    expect(old.view()).toEqual({ version: "4.0.0", work: IDLE, auto: false, error: "did not stop within 60 s" });
+    await expect(old.restart()).rejects.toThrow("did not stop");
+    at.fail = null;
+    await old.restart();
+    expect(stops).toEqual(["4.0.0"]);
+  });
+
+  it("leaves it alone while a release is being installed", async () => {
+    const { at, old, stops } = setup();
+    at.busy = true;
+    await old.check();
+    expect(stops).toEqual([]);
+    at.busy = false;
+    await old.check();
+    expect(stops).toEqual(["4.0.0"]);
+  });
+});
+
+describe("what counts as work", () => {
+  const bot = (id: string, over: object = {}) => ({ id, phase: "awake", working: false, subagents: 0, subagentRows: [], ...over });
+
+  it("bots in a turn or writing notes, running workers, and background commands of bots and finished workers", async () => {
+    const asked: unknown[] = [];
+    const work = await serverWork(async (cmd) => {
+      asked.push(cmd);
+      if (cmd.type === "chat.snapshot") return { bots: [bot("A", { working: true, subagents: 1, subagentRows: [{ id: "w1", status: "running" }, { id: "w2", status: "completed" }, { id: "w3", status: "waiting" }] }), bot("B", { phase: "tidying" }), bot("C", { phase: "asleep" })] };
+      if (cmd.type === "waits.view" && cmd.botId === "A") return { waits: [
+        { id: "task:1", kind: "command", on: { type: "command" } },
+        { id: "w1", kind: "worker", on: { type: "command" } },
+        { id: "w2", kind: "worker", on: { type: "monitor" } },
+        { id: "w3", kind: "worker", on: { type: "check" } },
+      ] };
+      return { waits: [] };
+    }, "4.0.0");
+    expect(work).toEqual({ bots: 2, workers: 1, commands: 2 });
+    expect(asked).not.toContainEqual({ type: "waits.view", botId: "C", peek: true });
+  });
+
+  it("a 3.x server has no waits.view: its chats' running background tasks are counted", async () => {
+    const work = await serverWork(async (cmd) => {
+      if (cmd.type === "waits.view") throw new Error("an old server drops the link on this");
+      if (cmd.type === "chat.snapshot" && !cmd.botId) return { bots: [bot("A")] };
+      return { chat: { messages: [{ backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "2", kind: "command", status: "completed" }] }, { backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "3", kind: "monitor", status: "running" }, { id: "4", kind: "wakeup", status: "running" }] }] } };
+    }, "3.0.0-m1");
+    expect(work).toEqual({ bots: 0, workers: 0, commands: 2 });
+  });
+
+  it("no answer is unknown, not idle", async () => {
+    expect(await serverWork(async () => { throw new Error("no link"); }, "4.0.0")).toBeNull();
+  });
+});
+
+describe("the sidebar while an older botlingd waits for its work", () => {
+  let root: Root | null = null;
+  afterEach(async () => {
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("shows Restart, says what is at work, and Restart now restarts the service", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    let oldService: OldServiceView | null = null;
+    const sent: any[] = [];
+    const client = { request: async (cmd: any) => {
+      sent.push(cmd);
+      if (cmd.type === "updates.check") return { current: "4.0.1", enabled: true, newer: null, checkedAt: 1, error: null, oldService };
+      if (cmd.type === "devInstall.view") return { pending: null, installing: null, workers: 0, turns: 0 };
+      if (cmd.type === "updates.restart") { oldService = null; return { restarting: true }; }
+      throw new Error(cmd.type);
+    } } as never;
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(() => createElement(UpdateButton, { update: useUpdate(client), lang: "en" }))));
+    const button = () => host.querySelector<HTMLButtonElement>(".rail-update-button");
+    expect(button()).toBeNull();
+
+    // The window's main notices after the first answer: the next look shows it.
+    oldService = { version: "4.0.0", work: { bots: 1, workers: 2, commands: 1 }, auto: true, error: null };
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(button()!.textContent).toBe("Restart");
+    expect(sent.filter((cmd) => cmd.type === "updates.restart")).toEqual([]);
+    await act(async () => button()!.click());
+    const dialog = host.querySelector('[role="dialog"]')!;
+    for (const line of ["Finish updating to 4.0.1", "still 4.0.0", "1 bot is in a turn", "2 running workers will be interrupted", "1 background command will be stopped", "restarts by itself"]) {
+      expect(dialog.textContent).toContain(line);
+    }
+    await act(async () => dialog.querySelector<HTMLButtonElement>("button.go")!.click());
+    expect(sent.filter((cmd) => cmd.type === "updates.restart")).toEqual([{ type: "updates.restart", service: true }]);
+    expect(button()).toBeNull();
+  });
+});

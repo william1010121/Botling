@@ -51,7 +51,7 @@ export interface CoreClientOptions {
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
 import { offlineSource } from "./offline-snapshot";
-import { stopBotlingd } from "./stop-botlingd";
+import { botlingdHolder, stopBotlingd } from "./stop-botlingd";
 import { oldServerRefusal } from "./adapter-types";
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
@@ -387,6 +387,20 @@ export class ServerClient {
   }
 
   /**
+   * The version of this app's own botlingd this window is attached to; null when it is not attached, or cannot know
+   * whose it is (a socket set by hand may lead anywhere).
+   */
+  attachedBotlingd(): string | null {
+    if (this.options.env.BOTLING_SERVER_SOCKET || !this.link?.attached) return null;
+    return botlingdHolder(this.paths.serverDir)?.version ?? null;
+  }
+
+  /** A read asked of the server itself: nothing of what the page holds (`request`'s adapter) changes. */
+  ask(cmd: Command): Promise<unknown> {
+    return this.link ? this.link.request(cmd) : Promise.reject(new Error("The Botling server link is not open."));
+  }
+
+  /**
    * Stops this app's botlingd cleanly ahead of a release install and keeps this window from starting it again; the
    * returned function allows that again (the install did not happen). Throws, having allowed it, when botlingd is still
    * running.
@@ -403,7 +417,7 @@ export class ServerClient {
       allow();
       throw error;
     }
-    this.options.audit("botlingd stopped for a release install");
+    this.options.audit("botlingd stopped for an update");
     return allow;
   }
 

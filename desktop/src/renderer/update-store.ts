@@ -1,11 +1,11 @@
 // What this window knows about updates and every press on it, kept per client for as long as the window. The sidebar's
 // button (UpdateEntry.tsx) and Settings → Updates (Updates.tsx) read and press the same state, so they show the same
 // thing. A reloaded window starts empty and asks main again; nothing here restarts without a press in this window.
-import type { UpdateView } from "../contract";
+import type { OldServiceView, UpdateView } from "../contract";
 import type { DevInstallView, DevInstallWarning } from "../contract/dev-install";
 import type { Client } from "./client";
 import { why } from "./settings-controls";
-import { combinedEntry, needsConfirm, updateEntry, type UpdateEntry, type UpdateLocal } from "./update-entry";
+import { combinedEntry, needsConfirm, updateEntry, withService, type UpdateEntry, type UpdateLocal } from "./update-entry";
 
 /** Main checks at most every 6 hours (Updater.check); asking more often only reads what it saved. */
 const ASK_EVERY_MS = 30 * 60_000;
@@ -18,7 +18,9 @@ const RESTARTING_LIMIT_MS = 60_000;
 /** Where a press was made: its popover opens there. */
 export type Place = "rail" | "settings";
 /** `key`: the card the popover is about ("release" for a newer release). */
-export type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[]; unseen: boolean; place: Place };
+export type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[]; unseen: boolean; place: Place;
+  /** The question is about the older background service; its numbers are read as they are now. */
+  service?: OldServiceView };
 export interface UpdateState {
   view: UpdateView | null;
   dev: DevInstallView | null;
@@ -44,13 +46,13 @@ const START: UpdateState = { view: null, dev: null, devError: null, local: IDLE,
 /** The sidebar's one entry: a release, or a developer build whose install card waits. */
 export function railEntry(state: UpdateState): UpdateEntry {
   const { view, local, dev, devError, restarting } = state;
-  return combinedEntry(updateEntry(view, local), dev, devError && devError.cardId === dev?.pending?.cardId ? devError.message : null, restarting);
+  return withService(combinedEntry(updateEntry(view, local), dev, devError && devError.cardId === dev?.pending?.cardId ? devError.message : null, restarting), view);
 }
 
 /** Settings' entry is the release alone, and shows with the automatic check off too: the user looked. */
 export function settingsEntry(state: UpdateState): UpdateEntry {
   const { view, local, dev, restarting } = state;
-  return combinedEntry(updateEntry(view && { ...view, enabled: true }, local), dev && { ...dev, pending: null }, null, restarting);
+  return withService(combinedEntry(updateEntry(view && { ...view, enabled: true }, local), dev && { ...dev, pending: null }, null, restarting), view);
 }
 
 const entryAt = (state: UpdateState, place: Place) => (place === "rail" ? railEntry(state) : settingsEntry(state));
@@ -58,6 +60,7 @@ const entryAt = (state: UpdateState, place: Place) => (place === "rail" ? railEn
 function askable(state: UpdateState, entry: UpdateEntry): string | null {
   if (entry.kind === "build") return entry.cardId;
   if (entry.kind === "error" && entry.retry === "install") return state.dev?.pending?.cardId ?? null;
+  if (entry.kind === "service") return "service";
   return entry.kind === "ready" || (entry.kind === "error" && entry.retry === "restart") ? "release" : null;
 }
 
@@ -81,7 +84,7 @@ export class UpdateStore {
     if (this.watchers++ === 0) {
       this.refresh();
       void this.askBuild();
-      this.polls = [setInterval(() => this.refresh(), ASK_EVERY_MS), setInterval(() => void this.askBuild(), BUILD_EVERY_MS)];
+      this.polls = [setInterval(() => this.refresh(), ASK_EVERY_MS), setInterval(() => { void this.askBuild(); this.peek(); }, BUILD_EVERY_MS)];
       this.followProgress();
     }
     return () => {
@@ -98,6 +101,11 @@ export class UpdateStore {
       (view) => this.set({ view, checkFailed: null }),
       (failure) => { if (!this.state.view) this.set({ checkFailed: causeLine(failure) }); });
   };
+
+  /** Main notices an older background service on its own time: what it knows now, nothing fetched. */
+  private peek(): void {
+    void this.client.request({ type: "updates.check", manual: false, peek: true }).then((view) => { if (view) this.set({ view }); }, () => {});
+  }
 
   /** "Check for updates": looks now. It never downloads or installs. */
   readonly check = async (): Promise<void> => {
@@ -124,13 +132,19 @@ export class UpdateStore {
         if (place === "settings" && version && stillHere()) await this.restartPress(place, { kind: "ready", version }, null, stillHere);
       });
     } else if (entry.kind === "build" || entry.kind === "ready" || entry.kind === "error") this.once(() => this.restartPress(place, entry, null, stillHere));
+    // The sidebar's narrow button says what is at work before it restarts; Settings has it written beside the button.
+    else if (entry.kind === "service") {
+      if (place === "settings") this.once(() => this.restartService(entry.version));
+      else this.set({ ask: { key: "service", version: entry.version, workers: 0, turns: 0, warnings: [], unseen: false, place } });
+    }
   }
 
   readonly confirm = (): void => {
     const ask = this.state.ask;
     if (!ask) return;
     const entry = entryAt(this.state, ask.place);
-    if (entry.kind !== "none" && entry.kind !== "updating") this.once(() => this.restartPress(ask.place, entry, ask.key));
+    if (entry.kind === "service") this.once(() => this.restartService(entry.version));
+    else if (entry.kind !== "none" && entry.kind !== "updating") this.once(() => this.restartPress(ask.place, entry, ask.key));
   };
 
   readonly close = (): void => this.set({ ask: null, openFailed: null });
@@ -191,6 +205,16 @@ export class UpdateStore {
     this.restartLimit = setTimeout(() => this.set({ restarting: null }), RESTARTING_LIMIT_MS);
     try { await this.client.request({ type: "updates.restart" }); }
     catch (failure) { this.set({ restarting: null, local: { downloading: false, error: causeLine(failure), failedStep: "restart" } }); }
+  }
+
+  /** A failure is kept by main and comes back with the state. */
+  private async restartService(version: string): Promise<void> {
+    this.set({ ask: null, restarting: version });
+    try { await this.client.request({ type: "updates.restart", service: true }); }
+    catch { /* shown from `oldService.error` */ }
+    try { this.set({ view: await this.client.request({ type: "updates.check", manual: false, peek: true }) }); }
+    catch { /* the next look says */ }
+    this.set({ restarting: null });
   }
 
   private async install(cardId: string): Promise<void> {
