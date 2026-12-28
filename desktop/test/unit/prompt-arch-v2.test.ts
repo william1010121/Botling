@@ -971,20 +971,20 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("actions", sub)).not.toContain("<component name=");
   });
 
-  it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + <remove-bot>; never <card>, <show>, <component>, <plugin>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
+  it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + <remove-bot>; never <card>, <show>, <component>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
     const text = textOf("manager", { engine: "agy", slots: withPluginSlots([REPORT]) });
     for (const expected of [
       "app_handoff", "app_send_message", "task_id and run", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
       "Full permission", "In-turn steering of this head is unsupported", "app_routines", "app_note_*",
-      "@Name", "<install>", "<remove-bot",
+      "@Name", "<plugin>", "<install>", "<remove-bot",
       "Where Antigravity's own guidance differs from this text, this text applies", "Results stay local",
       "peer handoff tags are unavailable", "--acme-pages",
     ]) expect(text, `agy must have ${expected}`).toContain(expected);
 
     for (const forbidden of [
       "<card", "<show", "inline-report-block", "inline-chart", "app_component_usage",
-      "\"/design\"", "<component", "<suggest-component", "<plugin", "<whiteboard",
+      "\"/design\"", "<component", "<suggest-component", "<whiteboard",
       "app_monitor_", "monitor tick", "Grep", ".bot/card-scripts/", "where.mjs",
       "Claude Code auto mode classifier", "Codex's reviewer", "<sub-bot", "sub bot",
     ]) expect(text, `agy must NOT have ${forbidden}`).not.toContain(forbidden);
@@ -1027,6 +1027,8 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("work", sub)).not.toContain("(From the main bot)");
     expect(section("actions", sub)).not.toContain("<remove-bot");
     expect(section("actions", sub)).toContain("@Name");
+    expect(section("actions", sub)).toContain("<plugin>");
+    expect(section("actions", textOf("main", { engine: "agy" }))).toContain("<plugin>");
   });
 
   it("L-023 for Antigravity direct MCP mode (agyWorkerRuntimeEnabled() === false): exposes botling MCP tools and forbids worker tool names", () => {

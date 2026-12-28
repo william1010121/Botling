@@ -386,46 +386,30 @@ export const V2_FRAGMENTS: Fragment[] = [
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },
   { id: "v2.state-routines", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
   { id: "v2.state-slot", section: "state", when: (ctx) => slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
-  { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
+  { id: "v2.actions", section: "actions", when: isHeadKind,
     text: (ctx) => lines(
       ACTIONS_INTRO,
       ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
     ),
     why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
+      + "The same for every engine (L-023: each one's app does all of these; an Antigravity bot's <plugin> reaches Maintainer since 2026-12-29). "
       + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
   { id: "v2.actions-main", section: "actions", when: whenKind(["mainBot"]),
-    text: (ctx) => lines(
+    text: () => lines(
       ACTIONS_INTRO,
       ...[
         ...ACTIONS_MAIN_CORE,
-        ...(ctx.flags.agy ? [] : [ACTIONS_MAIN_PLUGIN]),
+        ACTIONS_MAIN_PLUGIN,
         ACTIONS_MAIN_INSTALL,
       ].map((line) => `- ${line}`),
     ),
-    why: "B13 / M8 / L-023: Main bot's actions; component tags live in botling.cards skill; Antigravity omits <plugin>, and only Claude has /design." },
+    why: "B13 / M8 / L-023: Main bot's actions, the same for every engine; component tags live in botling.cards skill." },
   { id: "v2.actions-maintainer", section: "actions", when: whenKind(["maintainer"]),
     text: (ctx) => lines(
       "The app does these when a reply asks for them. Component and library tag workflows are in the botling-maintainer skill; general app tags are in the app-actions skill (botling.note).",
       ...[...ACTIONS_MAINTAINER].map((line) => `- ${line}`),
     ),
     why: "B14 / M8 / L-023: Maintainer's library/component resolution tags; only Claude has /design." },
-  { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),
-    text: (ctx) => lines(
-      ACTIONS_INTRO,
-      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
-    ),
-    why: "M7 / L-023: Codex has plugin/install/remove-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
-  { id: "v2.actions-agy", section: "actions", when: (ctx) => isAgy(ctx) && isHeadKind(ctx),
-    text: (ctx) => lines(
-      ACTIONS_INTRO,
-      ...[
-        ...askBot(ctx),
-        ACTIONS_INSTALL,
-        ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []),
-      ].map((line) => `- ${line}`),
-    ),
-    why: "M7 / L-023: Antigravity refuses <plugin> (asksForPlugins, bot/decisions.ts) and has no /design; @Name, <install> and <remove-bot> stay. "
-      + "Its <component> reaches Maintainer (feedback F77E18F5); component tags live in botling.cards skill." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
   { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work unasked); a page is a local HTML file." },
   { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local." },
