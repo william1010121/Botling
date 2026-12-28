@@ -2,7 +2,7 @@
 // and tasks.json written from server.db in the 2.x format and place. The golden tests drive the same chat through 2.x's
 // FileBotStore and through DbBotStore + exports and compare the files; the timing tests use a fake clock (nothing
 // sleeps): debounce after commit, at once at turn end, and stale files rewritten at start.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
 import { setSlowPerfLog, slowPerf } from "../../src/core/perf-slow";
 import { runPromise } from "../../src/core/effect/runtime";
-import { DbBotStores, readCommittedBot } from "../../src/server/botstore";
+import { DbBotStores, readCommittedRows } from "../../src/server/botstore";
 import { BotlingdEngine } from "../../src/server/botlingd-engine";
 import { startContent } from "../../src/server/botlingd-start";
 import { makeLater } from "../../src/server/botlingd-start-context";
@@ -86,6 +86,12 @@ async function open(options: { wire?: boolean } = {}) {
   stores = new DbBotStores(server, options.wire === false ? {} : botExportCallbacks(opened, exports));
 }
 
+/** Lets `ms` pass and waits for the exports that started. */
+async function advance(ms: number) {
+  clock.advance(ms);
+  await exports.idle();
+}
+
 async function close() {
   exports.close();
   await stores.durable().catch(() => {});
@@ -141,7 +147,7 @@ it("does not recreate a retired directory on a pending export, late commit, or s
 
   store.saveMessages([line(2)]);
   await stores.settled(botId);
-  clock.advance(500);
+  await advance(500);
   expect(await exports.turnEnded(botId, directory)).toBeNull();
   expect(await exports.start([{ botId, directory }])).toEqual([]);
   expect(existsSync(directory)).toBe(false);
@@ -166,7 +172,7 @@ it("retires only the selected store and its second head while other stores still
 
   for (const store of [workflow, partner, other]) store.saveMessages([line(2)]);
   await stores.durable();
-  clock.advance(500);
+  await advance(500);
   expect(existsSync(directory)).toBe(false);
   expect(readSorted(join(otherDirectory, "chat.json"))).toBe(JSON.stringify(sorted([line(2)])));
   expect([...opened.keys()]).toEqual(["other"]);
@@ -224,20 +230,20 @@ describe("when exports are written", () => {
     store.saveMessages([line(1)]);
     await stores.durable();
     expect(exports.pending("bot-1")).toBe(true);
-    clock.advance(300);
+    await advance(300);
     store.saveMessages([line(1), line(2)]);
     await stores.durable();
     expect(clock.pending).toBe(1); // joined, not restarted
-    clock.advance(199);
+    await advance(199);
     expect(existsSync(join(dir, "chat.json"))).toBe(false);
-    clock.advance(1);
+    await advance(1);
     expect(results).toEqual([{ botId: "bot-1", written: ["chat.json"] }]);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
     // A later commit starts a new window.
     store.saveMessages([line(1), line(2), line(3)]);
     await stores.durable();
     expect(exports.pending("bot-1")).toBe(true);
-    clock.advance(500);
+    await advance(500);
     expect(results).toHaveLength(2);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toHaveLength(3);
   });
@@ -246,10 +252,13 @@ describe("when exports are written", () => {
     const dir = temp("botling-exports-3x-"), store = stores.open("bot-1", dir);
     store.saveMessages([line(1)]);
     expect(exports.pending("bot-1")).toBe(false); // submitted, not committed
-    exports.exportNow("bot-1", dir);
+    // `close` exports in one piece, so this one reads server.db before the write can commit.
+    const early = new BotExports({ openReader: () => server.openReader(), clock: new FakeClock() });
+    early.committed("bot-1", dir);
+    early.close();
     expect(existsSync(join(dir, "chat.json"))).toBe(false); // nothing committed yet
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1)]);
   });
 
@@ -258,11 +267,11 @@ describe("when exports are written", () => {
     store.saveMessages([line(1)]);
     store.saveList("pins.json", [{ id: "p" }]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(results.at(-1)?.written).toEqual(["chat.json", "pins.json"]);
     store.saveSetting("unread", 2);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(results.at(-1)?.written).toEqual([]);
   });
 
@@ -293,12 +302,12 @@ describe("when exports are written", () => {
     writeFileSync(dir, "a file where the folder should be");
     stores.open("bot-1", dir).saveMessages([line(1)]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(errors).toHaveLength(1);
     rmSync(dir);
     stores.open("bot-1", dir).saveMessages([line(1), line(2)]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toHaveLength(2);
   });
   it("dirty-part tracking skips untouched chat reads and retries a failed chat export on later commits", async () => {
@@ -306,13 +315,13 @@ describe("when exports are written", () => {
     store.saveMessages([line(1)]);
     store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "running", background: false, startedAt: 1 }]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(results.at(-1)?.written).toEqual(["chat.json", "subagents.json"]);
 
     // Filtered reader only loads the requested parts.
     const reader = server.openReader();
     try {
-      const partial = readCommittedBot(reader, "bot-1", new Set(["subagents.json"]));
+      const partial = readCommittedRows(reader, "bot-1", new Set(["subagents.json"]));
       expect(partial.chat).toBeNull();
       expect(partial.subagents).toHaveLength(1);
     } finally { reader.close(); }
@@ -320,7 +329,7 @@ describe("when exports are written", () => {
     // A subagent-only commit exports only subagents.json and leaves chat.json untouched.
     store.commitSubagents([{ id: "sa-1", description: "first", prompt: "", status: "completed", background: false, startedAt: 1, endedAt: 5 }]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(results.at(-1)?.written).toEqual(["subagents.json"]);
 
     // A failed chat export remains dirty and is retried even when the next commit only writes a non-exported setting.
@@ -329,12 +338,12 @@ describe("when exports are written", () => {
     const retryStore = stores.open("bot-retry", blocked);
     retryStore.saveMessages([line(10)]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(errors).toHaveLength(1);
     rmSync(blocked);
     retryStore.saveSetting("unread", 1);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(blocked, "chat.json"), "utf8"))).toEqual([line(10)]);
   });
   it("a store opened after start() repairs a damaged specs.json on its first commit", async () => {
@@ -354,7 +363,7 @@ describe("when exports are written", () => {
     const late = stores.open("bot-late", dir);
     late.saveMessages([line(1), line(2)]); // only marks chat.json dirty, not specs.json
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
     expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan", body: "keep me" }]);
   });
@@ -387,6 +396,7 @@ describe("when exports are written", () => {
       // Next commit touches only a non-exported setting (part = null), yet every file is still dirty and gets repaired.
       flaky.committed("bot-1", dir, null);
       clock.advance(500);
+      await flaky.idle();
       expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1)]);
       expect(JSON.parse(readFileSync(join(dir, "specs.json"), "utf8"))).toEqual([{ id: "spec-1", title: "Plan" }]);
     } finally { flaky.close(); }
@@ -398,12 +408,12 @@ describe("when exports are written", () => {
     store.saveMessages([line(1)]);
     store.saveList("pins.json", [{ id: "p1" }]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(results.at(-1)?.written).toEqual(["chat.json", "pins.json"]);
 
     // Folder change with part = null must still mark all files dirty and export them to the new folder.
     exports.committed("bot-1", dir2, null);
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1)]);
     expect(JSON.parse(readFileSync(join(dir2, "pins.json"), "utf8"))).toEqual([{ id: "p1" }]);
 
@@ -414,7 +424,7 @@ describe("when exports are written", () => {
       await unwired.durable();
     } finally { await unwired.close(); }
     exports.committed("bot-1", dir2);
-    clock.advance(500);
+    await advance(500);
     expect(JSON.parse(readFileSync(join(dir2, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
   });
 });
@@ -430,7 +440,7 @@ describe("while a turn runs", () => {
     expect(exports.feed(started("t-1"))).toBeNull();
     const save = async (n: number) => { store.saveMessages(Array.from({ length: n }, (_, i) => line(i + 1))); await stores.durable(); };
     await save(1);
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(1);
     return { dir, save };
   }
@@ -438,11 +448,11 @@ describe("while a turn runs", () => {
   it("the turn's first commit keeps the short window; later ones join a 5 s window", async () => {
     const { dir, save } = await midTurn();
     await save(2);
-    clock.advance(4_000);
+    await advance(4_000);
     await save(3);
-    clock.advance(999);
+    await advance(999);
     expect(texts(dir)).toBe(1);
-    clock.advance(1);
+    await advance(1);
     expect(texts(dir)).toBe(3);
     expect(results).toHaveLength(2);
   });
@@ -454,7 +464,7 @@ describe("while a turn runs", () => {
     expect(texts(dir)).toBe(2);
     expect(clock.pending).toBe(0);
     await save(3);
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(3);
   });
 
@@ -464,7 +474,7 @@ describe("while a turn runs", () => {
     exports.feed(started("t-1", "codex"));
     store.saveMessages([line(1)]);
     await stores.durable();
-    clock.advance(500);
+    await advance(500);
     expect(existsSync(join(partner, "chat.json"))).toBe(false); // mid-turn: the long window
     await exports.feed(finished("t-1"));
     await vi.waitFor(() => expect(texts(partner)).toBe(1));
@@ -474,10 +484,10 @@ describe("while a turn runs", () => {
     const { dir, save } = await midTurn();
     exports.feed(started("t-2"));
     await save(2); // the new turn's first commit
-    clock.advance(500);
+    await advance(500);
     await exports.feed(finished("t-2"));
     await save(3);
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(3);
   });
 
@@ -485,12 +495,12 @@ describe("while a turn runs", () => {
     const { dir, save } = await midTurn();
     exports.feed(started("t-2", "codex"));
     await save(2);
-    clock.advance(500);
+    await advance(500);
     await exports.feed(finished("t-2"));
     await save(3);
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(2);
-    clock.advance(4_500);
+    await advance(4_500);
     expect(texts(dir)).toBe(3);
   });
 
@@ -501,10 +511,10 @@ describe("while a turn runs", () => {
     await save(2);
     await engine.run({ type: "component.save", botId: "bot-1", messageId: uuid(2), index: 0, data: "{}" });
     expect(saving).toEqual(["bot-1"]);
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(2);
     await save(3); // the save's own commit
-    clock.advance(500);
+    await advance(500);
     expect(texts(dir)).toBe(3);
   });
 
@@ -520,7 +530,7 @@ describe("while a turn runs", () => {
     rmSync(dir, { recursive: true });
     writeFileSync(dir, "a file where the folder should be");
     await save(2);
-    clock.advance(5_000);
+    await advance(5_000);
     expect(errors).toHaveLength(1);
     rmSync(dir);
     await exports.feed(finished("t-1"));
@@ -532,7 +542,7 @@ describe("while a turn runs", () => {
     rmSync(dir, { recursive: true });
     writeFileSync(dir, "a file where the folder should be");
     await save(2);
-    clock.advance(5_000);
+    await advance(5_000);
     expect(errors).toHaveLength(1);
     expect(clock.pending).toBe(0);
     rmSync(dir);
@@ -594,24 +604,33 @@ describe("at start: stale exports are rewritten", () => {
     return bots;
   }
 
-  it("gives the event loop a turn between bots", async () => {
+  it("gives the event loop a turn between two exports, however small", async () => {
     const bots = await twoBots();
-    const files = bots.map((bot) => join(bot.directory, "chat.json"));
-    let atTurn: boolean[] | undefined;
-    // Queued before start() queues its own turn, so it runs between the first bot and the second.
-    setImmediate(() => { atTurn = files.map((file) => existsSync(file)); });
-    const results = await exports.start(bots);
-    expect(atTurn).toEqual([true, false]);
-    expect(results.map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
-    expect(files.map((file) => existsSync(file))).toEqual([true, true]);
-    expect(errors).toEqual([]);
+    const events: string[] = [];
+    let ticking = true;
+    const tick = () => { events.push("turn"); if (ticking) setImmediate(tick); };
+    // Never gives a turn inside an export: what is seen between the two is the turn before the second one starts.
+    const own = new BotExports({ openReader: () => server.openReader(), clock, sliceMs: Infinity, onExported: ({ botId }) => events.push(botId) });
+    const between = () => events.slice(events.indexOf("bot-1"), events.indexOf("bot-2"));
+    try {
+      setImmediate(tick);
+      for (const { botId, directory } of bots) own.committed(botId, directory);
+      clock.advance(500); // both timers fire at once
+      await own.idle();
+      expect(events.filter((event) => event !== "turn")).toEqual(["bot-1", "bot-2"]);
+      expect(between()).toContain("turn");
+      events.length = 0;
+      expect((await own.start(bots)).map((result) => result.botId)).toEqual(["bot-1", "bot-2"]);
+      expect(between()).toContain("turn");
+    } finally { ticking = false; own.close(); }
   });
 
-  it("closed between two bots, start() stops without an error", async () => {
+  it("closed during the first bot, start() stops without an error and that bot's files are written", async () => {
     const bots = await twoBots();
     const done = exports.start(bots);
     exports.close();
-    expect((await done).map((result) => result.botId)).toEqual(["bot-1"]);
+    expect(JSON.parse(readFileSync(join(bots[0]!.directory, "chat.json"), "utf8"))).toEqual([line(1)]);
+    expect(await done).toEqual([]);
     expect(existsSync(join(bots[1]!.directory, "chat.json"))).toBe(false);
     expect(errors).toEqual([]);
   });
@@ -669,5 +688,205 @@ describe("at start: stale exports are rewritten", () => {
     again.saveMessages([line(1), line(2)]);
     await exports.turnEnded("bot-1");
     expect(JSON.parse(readFileSync(join(dir, "chat.json"), "utf8"))).toEqual([line(1), line(2)]);
+  });
+});
+
+describe("an export done in slices", () => {
+  /** An exporter that gives the event loop a turn at every step, over the same store. */
+  async function sliced(lines = 4) {
+    await close();
+    await open({ wire: false });
+    const dir = temp("botling-exports-sliced-"), store = stores.open("bot-1", dir);
+    const chat = (tag: string) => Array.from({ length: lines }, (_, i) => line(i + 1, { text: `${tag} ${i}` }));
+    store.saveMessages(chat("old"));
+    await stores.durable();
+    const written: string[][] = [];
+    let opened = 0;
+    const own = new BotExports({
+      openReader: () => { opened++; return server.openReader(); }, clock, sliceMs: 0,
+      onError: (_botId, error) => errors.push(error),
+      onExported: (result) => written.push(result.written),
+    });
+    own.committed("bot-1", dir);
+    const file = join(dir, "chat.json");
+    const read = () => (JSON.parse(readFileSync(file, "utf8")) as Array<{ text: string }>)[0]!.text;
+    const save = async (tag: string) => { store.saveMessages(chat(tag)); await stores.durable(); own.committed("bot-1", dir, "chat.json"); };
+    const turns = async (count: number) => { for (let i = 0; i < count; i++) await new Promise((next) => setImmediate(next)); };
+    return { dir, file, own, written, read, save, turns, store, opens: () => opened };
+  }
+
+  /** `sliced`, with specs.json too and everything exported once: from here on a commit marks its own file only. */
+  async function exported() {
+    const made = await sliced();
+    made.store.saveList("specs.json", [{ id: "s" }]);
+    await stores.durable();
+    await made.own.turnEnded("bot-1");
+    return { ...made, specs: join(made.dir, "specs.json") };
+  }
+
+  /** Lets promises run and no turn of the event loop: an export asked for is then in the turn before it starts. */
+  const toTurnBefore = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+  it("writes the bytes the 2.x store writes when the file takes many pieces", async () => {
+    const twoX = temp("botling-exports-2x-"), three = temp("botling-exports-3x-");
+    const long = Array.from({ length: 40 }, (_, i) => line(i + 1, { text: `${"匯出 🙂 \"quoted\"\n".repeat(700)}${i}` }));
+    new FileBotStore(twoX).saveMessages(long);
+    stores.open("bot-1", three).saveMessages(long);
+    await exports.turnEnded("bot-1");
+    expectSameExports(twoX, three);
+  });
+
+  it("gives the event loop turns, and turnEnded resolves only when the file is there", async () => {
+    const { file, own, turns } = await sliced();
+    let done = false, seen = 0;
+    const ended = own.turnEnded("bot-1").then(() => { done = true; });
+    for (; !done && seen < 1_000; seen++) await turns(1);
+    await ended;
+    expect(seen).toBeGreaterThan(3);
+    expect(existsSync(file)).toBe(true);
+    own.close();
+  });
+
+  it("a commit while an export is under way is exported after it, never beside or before it", async () => {
+    const { own, written, read, save, turns, file } = await sliced();
+    const first = own.turnEnded("bot-1");
+    await turns(4); // read, not yet written
+    expect(existsSync(file)).toBe(false);
+    await save("new");
+    const second = own.turnEnded("bot-1");
+    expect((await first)?.written).toEqual(["chat.json"]);
+    expect(written).toHaveLength(1); // the second had not finished before the first
+    expect((await second)?.written).toEqual(["chat.json"]);
+    expect(read()).toBe("new 0");
+    own.close();
+  });
+
+  it("requests made while one waits for its turn join it", async () => {
+    const { own, written } = await sliced();
+    await Promise.all([own.turnEnded("bot-1"), own.turnEnded("bot-1"), own.turnEnded("bot-1")]);
+    expect(written).toHaveLength(1);
+    own.close();
+  });
+
+  it("close writes what is under way at once, and the export it overtook writes nothing more", async () => {
+    const { dir, file, own, read, turns, opens } = await sliced();
+    const ended = own.turnEnded("bot-1");
+    await turns(4);
+    expect(opens()).toBe(1); // read
+    expect(existsSync(file)).toBe(false);
+    own.close();
+    expect(read()).toBe("old 0"); // on disk when close returns
+    writeFileSync(file, "after close");
+    expect(await ended).toBeNull();
+    await own.idle();
+    expect(readFileSync(file, "utf8")).toBe("after close");
+    expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("close writes an export still waiting for its turn, and no read connection is opened after it", async () => {
+    const { own, read, turns, opens } = await sliced();
+    const ended = own.turnEnded("bot-1");
+    await toTurnBefore();
+    expect(opens()).toBe(0); // asked for, not started
+    own.close();
+    expect(read()).toBe("old 0");
+    expect(await ended).toBeNull();
+    await turns(3);
+    expect(opens()).toBe(1); // `close`'s own
+    expect(errors).toEqual([]);
+  });
+
+  it("a bot retired while its export waits is neither read nor written", async () => {
+    const { file, own, written, opens } = await sliced();
+    const ended = own.turnEnded("bot-1");
+    await toTurnBefore();
+    own.retire("bot-1");
+    expect(await ended).toBeNull();
+    expect(opens()).toBe(0);
+    expect(written).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+    own.close();
+  });
+
+  it("close writes the file a dirty-only export under way had read and not yet written", async () => {
+    const { own, read, save, turns } = await exported();
+    await save("new");
+    const ended = own.turnEnded("bot-1");
+    await turns(4); // read, not yet written
+    expect(read()).toBe("old 0");
+    own.close(); // nothing was committed since that read
+    expect(read()).toBe("new 0");
+    expect(await ended).toBeNull();
+  });
+
+  it("start() joining a dirty-only export that waits makes it compare every file", async () => {
+    const { dir, own, written, save, specs } = await exported();
+    writeFileSync(specs, "damaged");
+    await save("new");
+    const ended = own.turnEnded("bot-1");
+    await toTurnBefore();
+    const results = await own.start([{ botId: "bot-1", directory: dir }]);
+    expect(results).toEqual([{ botId: "bot-1", written: ["chat.json", "specs.json"] }]);
+    expect(await ended).toEqual(results[0]);
+    expect(written).toHaveLength(2); // the first export, then this one
+    expect(readFileSync(specs, "utf8")).toBe('[{"id":"s"}]');
+    own.close();
+  });
+
+  it("close while a full export waits writes every file, not only the marked ones", async () => {
+    const { dir, own, save, specs } = await exported();
+    await save("new"); // marks chat.json only
+    writeFileSync(specs, "damaged");
+    const started = own.start([{ botId: "bot-1", directory: dir }]);
+    await toTurnBefore();
+    own.close();
+    expect(readFileSync(specs, "utf8")).toBe('[{"id":"s"}]');
+    expect(await started).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a file with extra content at its end is not up to date", async () => {
+    const { dir, file, own } = await sliced();
+    await own.turnEnded("bot-1");
+    const good = readFileSync(file, "utf8");
+    writeFileSync(file, `${good}x`);
+    await own.start([{ botId: "bot-1", directory: dir }]);
+    expect(readFileSync(file, "utf8")).toBe(good);
+    own.close();
+  });
+
+  it("a write that fails leaves no temp file behind", async () => {
+    const { dir, file, own } = await sliced();
+    mkdirSync(file, { recursive: true }); // a folder where the file goes: the rename fails
+    expect(await own.turnEnded("bot-1")).toBeNull();
+    expect(errors).toHaveLength(1);
+    expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    rmSync(file, { recursive: true });
+    own.close();
+  });
+
+  it("a bot retired while its export is under way gets no file", async () => {
+    const { dir, own, turns, opens } = await sliced();
+    const ended = own.turnEnded("bot-1");
+    await turns(4);
+    expect(opens()).toBe(1); // read
+    own.retire("bot-1");
+    rmSync(dir, { recursive: true, force: true });
+    expect(await ended).toBeNull();
+    expect(existsSync(dir)).toBe(false);
+    own.close();
+  });
+
+  it("a slow export's log line says it ran on the main thread, and its longest stretch", async () => {
+    const { own } = await sliced();
+    const lines: string[] = [];
+    const unset = setSlowPerfLog((text) => lines.push(text));
+    let at = performance.now();
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => at += 30);
+    try { await own.turnEnded("bot-1"); } finally { spy.mockRestore(); unset(); }
+    const entry = JSON.parse(lines.find((text) => text.includes('"export"'))!.slice("perf slow ".length)) as Record<string, unknown>;
+    expect(entry).toMatchObject({ what: "export", botId: "bot-1", thread: "main", longestMs: 30 });
+    own.close();
   });
 });

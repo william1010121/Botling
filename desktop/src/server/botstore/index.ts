@@ -539,48 +539,49 @@ export class DbBotStore implements BotStore {
 
 // ── committed state, for the exports ─────────────────────────────────────────────────────────────────────────────────
 
-/** A bot's parts as committed in server.db, in the shape `FileBotStore` writes them; null: the part has no rows. */
-export interface CommittedBot {
-  /** chat.json's lines, oldest first. */
-  chat: unknown[] | null;
+/**
+ * A bot's parts as committed in server.db, read but not yet parsed (one reader a line or entry, so a caller can parse
+ * them a few at a time), in the shape `FileBotStore` writes them; null: the part has no rows.
+ */
+export interface CommittedRows {
+  /** chat.json's lines in no particular order (`seq` gives it). */
+  chat: Array<() => { seq: number; record: unknown }> | null;
   /** subagents.json's index entries, in their order. */
-  subagents: unknown[] | null;
-  /** pins.json, specs.json, tasks.json. */
-  lists: Record<"pins.json" | "specs.json" | "tasks.json", unknown[] | null>;
+  subagents: Array<() => unknown> | null;
+  lists: Record<"pins.json" | "specs.json" | "tasks.json", (() => unknown[]) | null>;
 }
 
 /**
  * Reads bot `botId`'s committed parts from `db` (a read connection, never the writer's) in one read transaction, so
- * they are one snapshot. What nothing has committed yet is not here: unlike the stores' caches, this is server.db.
+ * they are one snapshot, finished when this returns. What nothing has committed yet is not here: unlike the stores'
+ * caches, this is server.db. When `files` is given, only the named parts are queried (untouched parts are null and are
+ * skipped by the caller, CS-19).
  */
-/**
- * Reads bot `botId`'s committed parts from `db` in one read transaction. When `files` is given, only the named
- * parts are queried and parsed (untouched parts return null and are skipped by the caller, CS-19).
- */
-export function readCommittedBot(db: Db, botId: string, files?: ReadonlySet<string>): CommittedBot {
+export function readCommittedRows(db: Db, botId: string, files?: ReadonlySet<string>): CommittedRows {
   const want = (name: string) => !files || files.has(name);
   db.exec("BEGIN");
   try {
-    let chat: unknown[] | null = null;
+    let chat: CommittedRows["chat"] = null;
     if (want("chat.json")) {
-      const chatRows = db.prepare(SQL.rows).all(chatStream(botId)).map((row) => parse(`server.db chat line ${String(row.key)} of ${botId}`, String(row.body)) as { seq: number; record: unknown });
-      chatRows.sort((a, b) => a.seq - b.seq);
-      if (chatRows.length) chat = chatRows.map((row) => row.record);
+      const chatRows = db.prepare(SQL.rows).all(chatStream(botId));
+      if (chatRows.length) chat = chatRows.map((row) => () => parse(`server.db chat line ${String(row.key)} of ${botId}`, String(row.body)) as { seq: number; record: unknown });
     }
     const listText = (name: string) => { const row = db.prepare(SQL.list).get(botId, name); return typeof row?.body === "string" ? row.body : null; };
-    const list = (name: string): unknown[] | null => {
+    const list = (name: string): (() => unknown[]) | null => {
       const text = listText(name);
       if (text === null) return null;
-      const value = parse(`server.db list ${name} of ${botId}`, text);
-      return Array.isArray(value) ? value : [];
+      return () => {
+        const value = parse(`server.db list ${name} of ${botId}`, text);
+        return Array.isArray(value) ? value : [];
+      };
     };
-    let subagents: unknown[] | null = null;
+    let subagents: CommittedRows["subagents"] = null;
     if (want("subagents.json")) {
       const index = new Map<string, string>();
       for (const row of db.prepare(SQL.rows).all(subagentsStream(botId))) index.set(String(row.key), String(row.body));
-      const order = list(SUBAGENTS_ORDER);
+      const order = list(SUBAGENTS_ORDER)?.() ?? null;
       subagents = order === null && !index.size ? null
-        : (order ?? []).map(String).filter((id) => index.has(id)).map((id) => parse(`server.db subagent ${id} of ${botId}`, index.get(id)!));
+        : (order ?? []).map(String).filter((id) => index.has(id)).map((id) => () => parse(`server.db subagent ${id} of ${botId}`, index.get(id)!));
     }
     return {
       chat,
