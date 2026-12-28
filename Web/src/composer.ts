@@ -17,6 +17,9 @@ import { language, t } from "./i18n";
 import { isComposingEnter, isComposingKey, isSendEnter } from "./ime";
 import { EnterMode } from "./enter-mode";
 import type { AnswerWithView, ChatState, Draft } from "./types";
+import { EXTRA_ROWS, sigil, type Mention, type MentionSource } from "./composer-mentions";
+
+export { GRAPHIC_COMMAND, mentionsOf, slashItemsOf, type Mention, type MentionSource } from "./composer-mentions";
 
 /** How long after the last change a draft is saved (ms): typing does not write on every key. */
 export const draftDelay = 500;
@@ -734,61 +737,6 @@ export function answerPrefix(text: string, answer: AnswerWithView): { id: string
 
 /** How many rows the / list shows at most. */
 const SLASH_ROWS = 5;
-
-/** Something the list offers: a bot (after @), or a command or component (after /). */
-export interface Mention {
-  name: string;
-  kind: "bot" | "command" | "component" | "file" | "extra";
-  graphicMode?: boolean;
-  file?: ProjectFile;
-  /** A plugin's row (`extra`): the words that replace the "@…" typed when it is picked (default `@name `). */
-  insert?: string;
-  about?: string;
-  /** A plugin's command, run when picked (plugin-platform.md §3.3 `slash`). */
-  command?: string;
-  /** A component on the shared library's shelf, not on this bot's own list. */
-  library?: boolean;
-}
-
-function sigil(mention: Mention): string {
-  return mention.kind === "bot" || mention.kind === "extra" ? "@" : "/";
-}
-
-/** What a plugin offers after "@": the rows for what was typed (lower case, without the "@"). */
-export type MentionSource = (query: string) => { name: string; about?: string; insert?: string }[];
-
-/** The most rows plugins add to the "@" list. */
-const EXTRA_ROWS = 8;
-
-/** Each name once, in the order given (the first kind wins). */
-function unique(entries: Mention[]): Mention[] {
-  const seen = new Set<string>();
-  return entries.filter((entry) => {
-    const key = entry.name.toLowerCase();
-    if (!entry.name || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-/** Bots you can @ here, each once. */
-export function mentionsOf(names: string[] | undefined): Mention[] {
-  return unique((names ?? []).map((name) => ({ name, kind: "bot" })));
-}
-
-export const GRAPHIC_COMMAND = "show-me-only-chart";
-
-/** The app's commands first, then the bot's own components, then the rest of the library. */
-export function slashItemsOf(state: ChatState): Mention[] {
-  return unique([
-    ...(state.graphicMode !== undefined && !state.subagent
-      ? [{ name: GRAPHIC_COMMAND, kind: "command" as const, about: t("graphic.about"), graphicMode: state.graphicMode }]
-      : []),
-    ...(state.slashCommands ?? []).map(({ name, about, command }): Mention => ({ name, kind: "command", about, ...(command ? { command } : {}) })),
-    ...(state.slashComponents ?? []).map((name): Mention => ({ name, kind: "component" })),
-    ...(state.slashLibrary ?? []).map((name): Mention => ({ name, kind: "component", about: t("composer.library"), library: true })),
-  ]);
-}
 
 /** Reads a file in the page and hands it to Swift, which saves it and attaches it. */
 export function sendFile(file: File): void {

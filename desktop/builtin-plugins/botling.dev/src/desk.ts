@@ -3,7 +3,6 @@
 // What it needs of the app and the bots comes in `DevBuildDeps` (host.ts gives it the plugin api's `app`), so tests give fakes.
 import { existsSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { DevInstallMeta } from "../../../src/contract/dev-install";
 import { pruneBackups, pruneUpdateLeftovers } from "./prune";
 import {
   FAILURE_LIMIT, HEALTHY_AFTER_MS, HEALTH_WAIT_S, HEALTH_WAIT_S_V3, buildLabel, healthyFile, failures, failuresFile, finishInstall, installLog, installLogTail, installOutcome, installScriptRunning,
@@ -11,6 +10,9 @@ import {
 } from "./swap";
 
 /** What the desk needs of a bot. */
+/** What the card says about its build. The core checks it (contract/dev-install.ts `DevInstallMeta`); a plugin may not import that. */
+type DevInstallMeta = { version: string; warnings: ("bots" | "unknown" | "dirty")[] };
+
 export interface DeskBot {
   readonly id: string;
   readonly profile: { name: string; folder: string };

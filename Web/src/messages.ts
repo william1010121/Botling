@@ -1,4 +1,4 @@
-import { el, icon } from "./inline-card";
+import { addGlyph, el, icon } from "./inline-card";
 import { post } from "./bridge";
 import { t } from "./i18n";
 import { badChart } from "./html-render-card";
@@ -513,8 +513,8 @@ function replyButton(message: MessageView): HTMLElement {
 function rowQuote({ name, rows }: NonNullable<MessageView["quotedRow"]>): HTMLElement {
   const quote = document.createElement("button");
   quote.className = "quote";
-  quote.innerHTML = `${replyIcon}<span></span>`;
-  const words = quote.querySelector("span")!;
+  addGlyph(quote, replyIcon);
+  const words = quote.appendChild(document.createElement("span"));
   const short = `${name} · ${rows[0] ?? ""}`, full = [name, ...rows].join("\n");
   words.textContent = short;
   quote.title = full;

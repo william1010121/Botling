@@ -17,6 +17,7 @@ import { folderHash } from "../../src/core/plugins/catalog";
 import { saveProjectRow } from "../../src/core/projects";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const OPTIONS = { noFrontEndMs: 100, settleMs: 50, maxMs: 1_000 };
 
@@ -91,7 +92,7 @@ describe("which session commands wait for the held plugin rows", () => {
       send: (message: { ok: boolean }) => { sent.push(message); return true; },
       sendRes: (message: { ok: boolean }) => { sent.push(message); return true; },
     };
-    const commands = new SessionCommands(link as unknown as SessionLink);
+    const commands = new SessionCommands(foreign<SessionLink>(link));
     const req = (type: string) => commands.req({ t: "req", req: "r1", cmd: { type } } as never);
     const cmd = (type: string) => commands.cmd({ cmd: { type }, slot: { n: 1 } } as never);
     return { req, cmd, received, asked, sent, release };
@@ -190,7 +191,7 @@ describe("a plugin tool between listen and the first sync, after the plugin's co
     const daemon = await Botlingd.start({ ...options, deferAfterListen: { noFrontEndMs: 60_000, settleMs: 0, maxMs: 60_000 } });
     cleanups.push(() => daemon.stop());
     // No front end here, and the start is held: what botlingd does after a first snapshot, done by hand.
-    void daemon.core.startPlugins();
+    void daemon.core.corePluginWorld.startPlugins();
     await until(() => daemon.core.plugins.hostFor(PLUGIN).runs(PLUGIN), { what: "program part" });
     await expect(daemon.core.bots.get(OWNER)!.botTool("tab_progress_overview", {}, "worker")).resolves.toEqual({ answer: "new" });
     const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
@@ -325,25 +326,25 @@ describe("botlingd with held start-up work", () => {
   });
 
   it("counts a folder whose sync record cannot be read as never synced", () => {
-    const content = { hub: { reader: () => { throw new Error("closed"); } } } as unknown as Parameters<typeof rowsSyncedBefore>[0];
+    const content = foreign<Parameters<typeof rowsSyncedBefore>[0]>({ hub: { reader: () => { throw new Error("closed"); } } });
     expect(rowsSyncedBefore(content)).toBe(false);
   });
 
   it("logs a failed built-ins write instead of throwing", async () => {
     const log = vi.fn();
-    const content = {
+    const content = foreign<Parameters<typeof syncBuiltInRows>[0]>({
       paths: { dataDir: "unused" }, log, core: { plugins: { registry: { plugins: [] } } },
       runtime: { scope: { submit: () => Promise.reject(new Error("disk")) } },
-    } as unknown as Parameters<typeof syncBuiltInRows>[0];
+    });
     await expect(syncBuiltInRows(content)).resolves.toBeUndefined();
     expect(log).toHaveBeenCalledWith("built-in plugin rows: disk");
   });
 
   it("counts a built-in whose folder cannot be hashed as not current", () => {
-    const content = (builtIn: boolean) => ({
+    const content = (builtIn: boolean) => foreign<Parameters<typeof builtInRowsCurrent>[0]>({
       serverId: "s", hub: { reader: () => undefined },
       core: { plugins: { registry: { plugins: [{ builtIn, manifest: { name: "gone" }, folder: join(desktop, "no-such-plugin") }] } } },
-    }) as unknown as Parameters<typeof builtInRowsCurrent>[0];
+    });
     expect(builtInRowsCurrent(content(true))).toBe(false);
     expect(builtInRowsCurrent(content(false))).toBe(true);
   });
@@ -386,7 +387,7 @@ describe("botlingd with held start-up work", () => {
 
   it("a stop runs what is still held, and starts no plugin program only to end it", async () => {
     const { daemon, pluginRows } = await start();
-    const startPlugins = vi.spyOn(daemon.core, "startPlugins");
+    const startPlugins = vi.spyOn(daemon.core.corePluginWorld, "startPlugins");
     expect(pluginRows()).toBe(0);
     await daemon.stop();
     expect(startPlugins).not.toHaveBeenCalled();

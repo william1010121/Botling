@@ -2,12 +2,15 @@ name: CI
 
 # Answers one question: does it build, and do the fast, deterministic tests pass? The archived
 # Swift 1.x app was removed (see git history up to v1.20.0).
+#
+# Every job here must pass for a release (release.yml's plan job: release-check.mjs --ci-green). The macOS test jobs and the
+# Playwright e2e suite are in ci-mac.yml and do not block a release for the time being (user decision 2026-12-28).
 
 on:
   push:
     branches: [main]
   pull_request:
-  # Nightly: the full seed and crash-run counts and the Playwright e2e suite (the e2e job runs on schedule and manual runs only).
+  # Nightly: the full seed and crash-run counts.
   schedule:
     - cron: "30 18 * * *"
   workflow_dispatch:
@@ -19,7 +22,7 @@ concurrency:
 
 jobs:
   web:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
@@ -67,13 +70,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-latest]
-        # Unit-test shards: macOS 4, Ubuntu 2. The count per OS is in the unit step; keep it in
-        # step with the exclude list. Shard 1 also carries the checks that run once per OS (see the `matrix.shard == 1` steps).
-        shard: [1, 2, 3, 4]
-        exclude:
-          - { os: ubuntu-latest, shard: 3 }
-          - { os: ubuntu-latest, shard: 4 }
+        os: [ubuntu-latest]
+        # Unit-test shards: 2. The count is in the unit step; keep it in step with this list. Shard 1 also carries the checks
+        # that run once per OS (see the `matrix.shard == 1` steps).
+        shard: [1, 2]
     # Seeded property and crash loops: pull requests run fewer (the first seeds); main, nightly and manual runs keep the
     # tests' own full counts, written out here because an empty value would not mean "default" for every knob.
     env:
@@ -143,34 +143,3 @@ jobs:
           SHARD_COUNT: ${{ matrix.os == 'macos-26' && 4 || 2 }}
           MAX_WORKERS: ${{ matrix.os == 'ubuntu-latest' && 4 || 2 }}
         run: npm run test:unit -- --maxWorkers="$MAX_WORKERS" --shard="${{ matrix.shard }}/$SHARD_COUNT"
-
-  # The Playwright suite (test/e2e, 33 files, one worker) on macOS. Never on push or pull request (AGENTS.md: e2e is not run
-  # during development): the job exists on schedule and manual runs only.
-  e2e:
-    name: Playwright e2e (nightly)
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-26
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      # The core imports ../Web/src (see the desktop job).
-      - run: npm ci --no-audit --no-fund --prefix ../Web
-      # test:e2e builds out/ first, then runs `playwright test` (playwright.config.ts: one worker, 60 s per test).
-      - run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
-        if: ${{ failure() }}
-        with:
-          name: e2e-test-results
-          if-no-files-found: ignore
-          retention-days: 7
-          path: desktop/.tmp/test-results
-

@@ -10,7 +10,6 @@ import * as Scope from "effect/Scope";
 import { fromPromise } from "../core/effect/from-promise";
 import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
-import { closeShellStdin } from "../core/agent/shell-stdin";
 import { Core } from "../core/server";
 import type { Command } from "../contract";
 import { type StreamId } from "../protocol";
@@ -179,7 +178,8 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput
     return new SatelliteWorkersBridge({ serverId, log: (line) => log(`satellite workers: ${line}`) });
   });
   marks.lap("hub, live, exports, stores, shell, utility host");
-  closeShellStdin(paths.dataDir); // before any claude starts
+  // Before any claude starts.
+  yield* fromPromise(async () => (await import("../core/agent/shell-stdin")).closeShellStdin(paths.dataDir));
   const core = yield* lifetime.acquire("core", Effect.sync(() => new Core({
     phaseLog: log,
     ...coreProcessOptions({

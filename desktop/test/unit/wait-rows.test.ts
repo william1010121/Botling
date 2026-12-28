@@ -10,6 +10,7 @@ import type { WaitRow } from "../../src/contract/waits";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { BotWaits, type WaitsHost } from "../../src/core/bot/waiting-rows";
 import { rowProgress } from "../../src/core/live-sources/progress";
+import { foreign } from "../helpers/typed-fakes";
 import { STALL_MS } from "../../src/core/bot/running";
 import { SubagentBook } from "../../src/core/subagents";
 import { toSwiftDate } from "../../src/core/store/records";
@@ -30,12 +31,12 @@ const file = (name: string, text: string, modified = NOW) => {
 interface Row { id: string; title: string; status: string; startedAt: number; waitingOn?: object; wait?: object; subBot?: string }
 function host(rows: Row[], options: { files?: Record<string, string>; steps?: Record<string, string>; satellite?: string; records?: object[]; turn?: object[]; types?: Record<string, string>; notes?: Record<string, object> } = {}) {
   const records = new Map(rows.map(row => [row.id, { id: row.id, status: row.status, type: options.types?.[row.id], steps: options.steps?.[row.id] ? [{ title: options.steps[row.id] }] : [] }]));
-  return {
+  return foreign<WaitsHost>({
     records: options.records ?? [],
     subagentRowBook: { subagentRows: () => rows },
     members: [{ ...(options.turn ? { turn: { tasks: options.turn } } : {}), subagents: { get: (id: string) => records.get(id), waitOutputOf: (record: { id: string }) => options.files?.[record.id],
       satelliteOf: (id: string) => id === options.satellite ? { name: "box" } : undefined, notesOf: (id: string) => options.notes?.[id] } }],
-  } as unknown as WaitsHost;
+  });
 }
 const waiting = (id: string, more: object = {}): Row => ({ id, title: id, status: "running", startedAt: NOW - 3_600_000,
   waitingOn: { kind: "command", title: "npm run train", since: NOW - 600_000, queued: 0 }, ...more });
@@ -113,7 +114,7 @@ it("takes an Antigravity status file's change from its output, not from the head
 it("keeps the output file of a wait out of every view", () => {
   const book = new SubagentBook([]);
   const child = { id: "a", status: "running" };
-  const resolve = book as unknown as { resolve(id: string): unknown };
+  const resolve = foreign<{ resolve(id: string): unknown }>(book);
   resolve.resolve = () => child;
   book.waitingOn("a", { kind: "command", title: "t", since: 1, queued: 0, outputFile: "/tmp/x" });
   expect(book.waitOf(child as never)).toEqual({ kind: "command", title: "t", since: 1, queued: 0 });
