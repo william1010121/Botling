@@ -137,16 +137,13 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "plugins.tileImages": manage,
   "plugin.grant": manage,
 
-  // The roster and 2.x pairing (machines, skills, external MCP): only the desktop window on its own server (§4.3).
+  // The roster and 2.x pairing (machines, skills): only the desktop window on its own server (§4.3).
   "skills.view": admin,
-  "skills.setBot": admin,
   "skills.common": admin,
   "skills.apply": admin,
-  "externalMcp.view": admin,
   // What a bot may do without asking: only the user in this window reads or takes back an entry.
   "bot.alwaysAllowed": admin,
   "bot.alwaysAllowed.remove": admin,
-  "externalMcp.setBot": admin,
   // SSH satellites (R04): the local window only; botlingd answers them (src/server/satellites).
   // The user's words for every bot on a machine: only this window reads or writes them.
   "machinePrompts.get": admin,

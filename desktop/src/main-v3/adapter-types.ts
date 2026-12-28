@@ -78,7 +78,7 @@ export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.snapshot", "chat.open", "chat.meta", "chat.history", "chat.read", "chat.shown", "tabs.list", "chat.htmlRender", "chat.htmlData", "chat.search",
     "task.output", "waits.view", "subagent.view", "turn.await", "routines.list",
   "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "bot.alwaysAllowed", "engine.models", "codex.models",
-  "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",
+  "usage.view", "doctor.view", "doctor.run", "skills.view", "waiting.list", "plugins.list", "plugins.store",
   "plugins.panel", "plugins.web", "plugins.file", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice", "card.image", "devInstall.view", "machinePrompts.get",
   "project.files", "project.preview", "worker.cwd", "agent.targets", "agy.runtime.check", "component.detail", "slot.result",
   "satellites.list", "satellites.aliases", "satellites.content.read", "satellites.content.cancel",
@@ -155,10 +155,10 @@ export const IMMEDIATE_NOTICE: ReadonlySet<ConnectionState> = new Set(["history 
 /** The server commands added since 3.x: a 3.x botlingd drops the connection on a frame naming one. */
 const SINCE_4: ReadonlySet<CommandType> = new Set<CommandType>([
   "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "chat.badChart", "chat.htmlData", "chat.htmlRender", "chat.meta", "chat.open", "chat.search",
-  "devInstall.install", "devInstall.view", "externalMcp.setBot", "externalMcp.view", "machinePrompts.get", "machinePrompts.set",
+  "devInstall.install", "devInstall.view", "machinePrompts.get", "machinePrompts.set",
   "satellites.add", "satellites.aliases", "satellites.content.cancel", "satellites.content.read", "satellites.list", "satellites.remove",
   "satellites.rename", "satellites.retry", "satellites.setFolders", "satellites.setup", "satellites.wake", "skills.apply", "skills.common",
-  "skills.setBot", "skills.view", "subbot.discuss", "tabs.bind", "tabs.list", "tickets.pane", "waits.view",
+  "skills.view", "subbot.discuss", "tabs.bind", "tabs.list", "tickets.pane", "waits.view",
 ]);
 
 export const OLD_SERVER_COMMAND_MESSAGE = "Botling's background service is still an older version and cannot do this until it has restarted";

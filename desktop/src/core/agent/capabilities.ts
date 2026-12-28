@@ -21,8 +21,6 @@ export interface EngineCapabilities {
   workerAdapterSteers: boolean;
   /** Contract flag `effortLevels`: the effort levels the engine's own control takes (empty: no effort picker). Shared list, not a copy. */
   effortLevels: readonly EffortLevel[];
-  /** Contract flag `externalMcpOptIn`: a bot may opt in to the user's external MCP servers (`agent/external-mcp.ts`). */
-  externalMcpOptIn: boolean;
   /** Contract flag `quotaProbe`: a read-only subscription quota probe exists (`core/quota.ts`, `core/agy-quota-api.ts`). */
   quotaProbe: boolean;
   /** Contract flag `isolatedGit`: one request approves an isolated `bot/` worktree commit (`agent/isolated-git.ts`). */
@@ -60,7 +58,7 @@ export interface EngineCapabilities {
    * (Named `promptCacheWindow` until 2026-12-15, when it was Claude's only.)
    */
   idleSessionEnds: boolean;
-  /** The launch config carries the user's allow rules and external MCP servers (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
+  /** The launch config carries the user's allow rules (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
   launchCarriesUserRules: boolean;
   /** A restart can reconcile the workers that were at work (`bot/restart.ts:390`: Antigravity's cannot, so a restart with managed work pending is blocked). */
   restartReconcilesWorkers: boolean;
@@ -68,8 +66,6 @@ export interface EngineCapabilities {
   reportTurnFollowsTidy: boolean;
   /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
   keepsConversationRecord: boolean;
-  /** The bot's special skills are linked into its launch (`server/send.ts:205` `specialSkillsReady`, `prompt-arch/fragments/v2.ts:442` `v2.bot-skills`); only Claude takes them. */
-  specialSkills: boolean;
   /**
    * The session keeps its own conversation; the others are handed the recent chat as history. Every engine is handed
    * `memory.md` at a wake
@@ -98,7 +94,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     inTurnSteer: true, // claude-workers.ts:557 (ClaudeWorkers), prompts/delegation.ts:27 (steerWorkerRun)
     workerAdapterSteers: true, // claude-workers.ts:116 (ClaudeWorkerAdapter)
     effortLevels: EFFORTS_BY_ENGINE.claude, // contract/efforts.ts:6
-    externalMcpOptIn: true, // head.ts:173 (the only head that passes `externalMcp` through `safeExternalMcpForLaunch`)
     quotaProbe: true, // quota.ts:48 (readClaudeQuota)
     isolatedGit: false, // isolated-git.ts is wired only in codex-types / codex-session-turns / codex-thread
     toolResultImages: true, // Claude SDK MCP tool results accept image blocks
@@ -113,7 +108,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
-    specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
     readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
     imagePathAnyType: false, // core/model-picture.ts
     resumesAfterExit: false, // bot/head-events.ts:601, :613 are Antigravity's only
@@ -128,7 +122,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
     workerAdapterSteers: true, // codex-thread.ts:146 (CodexThreadAdapter)
     effortLevels: EFFORTS_BY_ENGINE.codex, // contract/efforts.ts:7
-    externalMcpOptIn: false, // no `externalMcp` in codex config (codex-types.ts)
     quotaProbe: true, // quota.ts:13 (QuotaRetriever "codex"), usage.ts codexRateLimits
     isolatedGit: true, // codex-types.ts:3, codex-session-turns.ts, codex-thread.ts
     toolResultImages: true, // codex-generated/v2/DynamicToolCallOutputContentItem.ts
@@ -143,7 +136,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
-    specialSkills: false, // server/send.ts:205
     readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
     imagePathAnyType: true, // core/model-picture.ts
     resumesAfterExit: false, // bot/head-events.ts:601, :613
@@ -159,7 +151,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
     workerAdapterSteers: true, // agy-workers.ts:72 (AgyAcpAdapter)
     effortLevels: EFFORTS_BY_ENGINE.agy, // contract/efforts.ts:8; agy-workers.ts:51 (AGY_WORKER_EFFORTS) is the same list
-    externalMcpOptIn: false, // head.ts:173 is Claude's launch; AgyMcpBridge mounts Botling's tools only
     quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp-protocol.ts (registerAntigravityQuotaReader)
     isolatedGit: false, // isolated-git.ts is Codex only
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
@@ -173,7 +164,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: false, // bot/restart.ts:390
     reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
-    specialSkills: false, // server/send.ts:205
     readsOwnMemory: false, // bot/decisions.ts:41
     imagePathAnyType: false, // core/model-picture.ts
     resumesAfterExit: true, // bot/head-events.ts:601, :613 ("agy resumes by its actual conversation ID")

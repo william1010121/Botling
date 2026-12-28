@@ -28,7 +28,7 @@ export class CoreSkills {
         return { ...entry, root: entry.claude ? entry.root : engineRoot, engineRoot };
       }),
       codex: options.skills?.codex,
-      // A bot looks at its stamp (the plugins', common and special skills): one that differs restarts once it is free, in the same session.
+      // A bot looks at its stamp (the plugins' and the common skills): one that differs restarts once it is free, in the same session.
       changed: () => { for (const bot of host.bots.values()) bot.reloadPlugins(); },
       log: (line) => host.log(line),
     });

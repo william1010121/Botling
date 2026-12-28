@@ -1571,269 +1571,11 @@
    "notDeleted": "The discussion is closed, but some of its files could not be deleted."
   }
  },
- "externalMcp": {
-  "en": {
-   "title": "External MCP",
-   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
-   "count": [
-    [
-     [
-      3,
-      3
-     ],
-     "3 / 3"
-    ],
-    [
-     [
-      2,
-      5
-     ],
-     "2 / 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 / 0"
-    ]
-   ],
-   "refresh": "Refresh external MCP servers",
-   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
-   "full": "This bot has reached its external MCP limit.",
-   "sourceLabel": {
-    "claude-user": "~/.claude.json",
-    "project": ".mcp.json"
-   },
-   "changedTag": "Changed",
-   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
-   "retrust": "Re-trust",
-   "missingTag": "Missing",
-   "missingHint": "Not currently found on disk — toggle off to remove.",
-   "envPrefix": "env",
-   "headersPrefix": "headers",
-   "toggle": [
-    [
-     [
-      "Alpha",
-      "Beta"
-     ],
-     "Enable external MCP Alpha (Beta) for this bot"
-    ],
-    [
-     [
-      "x {y}",
-      "$1 $&"
-     ],
-     "Enable external MCP x {y} ($1 $&) for this bot"
-    ],
-    [
-     [
-      "Claude",
-      "Workers’ model"
-     ],
-     "Enable external MCP Claude (Workers’ model) for this bot"
-    ]
-   ]
-  },
-  "zh-Hant": {
-   "title": "外部 MCP",
-   "note": "僅對此機器人啟用 ~/.claude.json 或專案 .mcp.json 的外部 MCP（Botling 3 適用於 Claude；Botling 4 將升級三引擎共用代理）。變更會於下一則訊息自動套用。",
-   "count": [
-    [
-     [
-      3,
-      3
-     ],
-     "3 / 3"
-    ],
-    [
-     [
-      2,
-      5
-     ],
-     "2 / 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 / 0"
-    ]
-   ],
-   "refresh": "重新整理外部 MCP 清單",
-   "none": "在 ~/.claude.json 或 .mcp.json 找不到外部 MCP 伺服器。",
-   "full": "此機器人的外部 MCP 數量已達上限。",
-   "sourceLabel": {
-    "claude-user": "~/.claude.json",
-    "project": ".mcp.json"
-   },
-   "changedTag": "設定已變更",
-   "changedHint": "磁碟上的設定已變動，已暫停載入；請確認後重新信任。",
-   "retrust": "重新信任",
-   "missingTag": "找不到",
-   "missingHint": "目前在磁碟上找不到此設定，可關閉開關移除。",
-   "envPrefix": "env",
-   "headersPrefix": "headers",
-   "toggle": [
-    [
-     [
-      "Alpha",
-      "Beta"
-     ],
-     "對此機器人啟用外部 MCP Alpha（Beta）"
-    ],
-    [
-     [
-      "x {y}",
-      "$1 $&"
-     ],
-     "對此機器人啟用外部 MCP x {y}（$1 $&）"
-    ],
-    [
-     [
-      "Claude",
-      "Workers’ model"
-     ],
-     "對此機器人啟用外部 MCP Claude（Workers’ model）"
-    ]
-   ]
-  },
-  "null": {
-   "title": "External MCP",
-   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
-   "count": [
-    [
-     [
-      3,
-      3
-     ],
-     "3 / 3"
-    ],
-    [
-     [
-      2,
-      5
-     ],
-     "2 / 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 / 0"
-    ]
-   ],
-   "refresh": "Refresh external MCP servers",
-   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
-   "full": "This bot has reached its external MCP limit.",
-   "sourceLabel": {
-    "claude-user": "~/.claude.json",
-    "project": ".mcp.json"
-   },
-   "changedTag": "Changed",
-   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
-   "retrust": "Re-trust",
-   "missingTag": "Missing",
-   "missingHint": "Not currently found on disk — toggle off to remove.",
-   "envPrefix": "env",
-   "headersPrefix": "headers",
-   "toggle": [
-    [
-     [
-      "Alpha",
-      "Beta"
-     ],
-     "Enable external MCP Alpha (Beta) for this bot"
-    ],
-    [
-     [
-      "x {y}",
-      "$1 $&"
-     ],
-     "Enable external MCP x {y} ($1 $&) for this bot"
-    ],
-    [
-     [
-      "Claude",
-      "Workers’ model"
-     ],
-     "Enable external MCP Claude (Workers’ model) for this bot"
-    ]
-   ]
-  },
-  "fr": {
-   "title": "External MCP",
-   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
-   "count": [
-    [
-     [
-      3,
-      3
-     ],
-     "3 / 3"
-    ],
-    [
-     [
-      2,
-      5
-     ],
-     "2 / 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 / 0"
-    ]
-   ],
-   "refresh": "Refresh external MCP servers",
-   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
-   "full": "This bot has reached its external MCP limit.",
-   "sourceLabel": {
-    "claude-user": "~/.claude.json",
-    "project": ".mcp.json"
-   },
-   "changedTag": "Changed",
-   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
-   "retrust": "Re-trust",
-   "missingTag": "Missing",
-   "missingHint": "Not currently found on disk — toggle off to remove.",
-   "envPrefix": "env",
-   "headersPrefix": "headers",
-   "toggle": [
-    [
-     [
-      "Alpha",
-      "Beta"
-     ],
-     "Enable external MCP Alpha (Beta) for this bot"
-    ],
-    [
-     [
-      "x {y}",
-      "$1 $&"
-     ],
-     "Enable external MCP x {y} ($1 $&) for this bot"
-    ],
-    [
-     [
-      "Claude",
-      "Workers’ model"
-     ],
-     "Enable external MCP Claude (Workers’ model) for this bot"
-    ]
-   ]
-  }
- },
  "skills": {
   "en": {
    "title": "Skills",
    "loading": "Loading skills…",
-   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied.",
    "unavailable": "Skills are not available here.",
    "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
    "categories": {
@@ -1967,32 +1709,11 @@
     ]
    ],
    "dismiss": "Dismiss",
-   "botTitle": "Skills",
-   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
-   "botCount": [
-    [
-     [
-      1,
-      5
-     ],
-     "1 of 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 of 0"
-    ]
-   ],
-   "botFull": "This bot has the most special skills it can have.",
-   "sharedByAll": "Every bot has",
-   "sharedByAllNone": "No shared skills yet.",
    "lib": {
     "views": "Skills view",
     "all": "All skills",
     "sharedList": "Sharing",
-    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing.",
     "search": "Search skills",
     "count": [
      [
@@ -2035,7 +1756,7 @@
        "Plugin · a {n} $& b {name}"
       ]
      ],
-     "folder": "Botling’s special-skills folder"
+     "folder": "Botling’s own skills folder"
     },
     "matrix": {
      "skill": "Skill",
@@ -2047,46 +1768,14 @@
      "yes": "Can use it",
      "no": "Cannot use it",
      "unknown": "Availability unknown",
-     "codexUnknown": "Codex availability could not be checked.",
-     "given": [
-      [
-       [
-        "Alpha"
-       ],
-       "Claude · Alpha"
-      ],
-      [
-       [
-        "a {n} $& b {name}"
-       ],
-       "Claude · a {n} $& b {name}"
-      ]
-     ]
+     "codexUnknown": "Codex availability could not be checked."
     }
-   },
-   "missing": "not installed",
-   "editShared": "Change the shared skills in Settings → Skills",
-   "nextStart": "Takes effect at the bot’s next start.",
-   "botToggle": [
-    [
-     [
-      "Alpha"
-     ],
-     "Give Alpha to this bot"
-    ],
-    [
-     [
-      "a {n} $& b {name}"
-     ],
-     "Give a {n} $& b {name} to this bot"
-    ]
-   ],
-   "noneToGive": "No other skills to give."
+   }
   },
   "zh-Hant": {
    "title": "技能",
    "loading": "正在讀取技能…",
-   "note": "共用技能會出現在每個機器人的技能清單中。修改共用清單會改變每個機器人的提示詞，所以修改會先標示為「待套用」，等到可以套用時才生效。只有某個機器人需要的技能，請在該機器人自己的設定中給它。",
+   "note": "共用技能會出現在每個機器人的技能清單中。修改共用清單會改變每個機器人的提示詞，所以修改會先標示為「待套用」，等到可以套用時才生效。",
    "unavailable": "這裡無法使用技能。",
    "none": "找不到技能。技能是含有 SKILL.md 的資料夾，放在 ~/.claude/skills、~/.agents/skills 或應用程式的 special-skills 資料夾。",
    "categories": {
@@ -2220,32 +1909,11 @@
     ]
    ],
    "dismiss": "關閉",
-   "botTitle": "技能",
-   "botNote": "只有這個機器人擁有的特殊技能，另外還有共用技能。它們放在指示的最後幾行，所以其餘的提示詞仍保持快取。機器人下次啟動時讀取。",
-   "botCount": [
-    [
-     [
-      1,
-      5
-     ],
-     "1 / 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 / 0"
-    ]
-   ],
-   "botFull": "這個機器人的特殊技能已達上限。",
-   "sharedByAll": "所有機器人都有",
-   "sharedByAllNone": "尚無共用技能。",
    "lib": {
     "views": "技能檢視",
     "all": "全部技能",
     "sharedList": "共用設定",
-    "lead": "技能是機器人的做事說明書。打勾表示引擎下次啟動時可以載入。Claude 的個人技能須透過 Botling 共用或指定給個別機器人。",
+    "lead": "技能是機器人的做事說明書。打勾表示引擎下次啟動時可以載入。Claude 的個人技能須透過 Botling 共用。",
     "search": "搜尋技能",
     "count": [
      [
@@ -2288,7 +1956,7 @@
        "外掛 · a {n} $& b {name}"
       ]
      ],
-     "folder": "Botling 的特殊技能資料夾"
+     "folder": "Botling 自己的技能資料夾"
     },
     "matrix": {
      "skill": "技能",
@@ -2300,46 +1968,14 @@
      "yes": "可以用",
      "no": "不能用",
      "unknown": "可用狀態未確認",
-     "codexUnknown": "目前無法確認 Codex 可以載入哪些技能。",
-     "given": [
-      [
-       [
-        "Alpha"
-       ],
-       "Claude · Alpha"
-      ],
-      [
-       [
-        "a {n} $& b {name}"
-       ],
-       "Claude · a {n} $& b {name}"
-      ]
-     ]
+     "codexUnknown": "目前無法確認 Codex 可以載入哪些技能。"
     }
-   },
-   "missing": "未安裝",
-   "editShared": "到「設定 → 技能」修改共用技能",
-   "nextStart": "機器人下次啟動時生效。",
-   "botToggle": [
-    [
-     [
-      "Alpha"
-     ],
-     "把 Alpha 給這個機器人"
-    ],
-    [
-     [
-      "a {n} $& b {name}"
-     ],
-     "把 a {n} $& b {name} 給這個機器人"
-    ]
-   ],
-   "noneToGive": "沒有其他技能可以給。"
+   }
   },
   "null": {
    "title": "Skills",
    "loading": "Loading skills…",
-   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied.",
    "unavailable": "Skills are not available here.",
    "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
    "categories": {
@@ -2473,32 +2109,11 @@
     ]
    ],
    "dismiss": "Dismiss",
-   "botTitle": "Skills",
-   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
-   "botCount": [
-    [
-     [
-      1,
-      5
-     ],
-     "1 of 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 of 0"
-    ]
-   ],
-   "botFull": "This bot has the most special skills it can have.",
-   "sharedByAll": "Every bot has",
-   "sharedByAllNone": "No shared skills yet.",
    "lib": {
     "views": "Skills view",
     "all": "All skills",
     "sharedList": "Sharing",
-    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing.",
     "search": "Search skills",
     "count": [
      [
@@ -2541,7 +2156,7 @@
        "Plugin · a {n} $& b {name}"
       ]
      ],
-     "folder": "Botling’s special-skills folder"
+     "folder": "Botling’s own skills folder"
     },
     "matrix": {
      "skill": "Skill",
@@ -2553,46 +2168,14 @@
      "yes": "Can use it",
      "no": "Cannot use it",
      "unknown": "Availability unknown",
-     "codexUnknown": "Codex availability could not be checked.",
-     "given": [
-      [
-       [
-        "Alpha"
-       ],
-       "Claude · Alpha"
-      ],
-      [
-       [
-        "a {n} $& b {name}"
-       ],
-       "Claude · a {n} $& b {name}"
-      ]
-     ]
+     "codexUnknown": "Codex availability could not be checked."
     }
-   },
-   "missing": "not installed",
-   "editShared": "Change the shared skills in Settings → Skills",
-   "nextStart": "Takes effect at the bot’s next start.",
-   "botToggle": [
-    [
-     [
-      "Alpha"
-     ],
-     "Give Alpha to this bot"
-    ],
-    [
-     [
-      "a {n} $& b {name}"
-     ],
-     "Give a {n} $& b {name} to this bot"
-    ]
-   ],
-   "noneToGive": "No other skills to give."
+   }
   },
   "fr": {
    "title": "Skills",
    "loading": "Loading skills…",
-   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied.",
    "unavailable": "Skills are not available here.",
    "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
    "categories": {
@@ -2726,32 +2309,11 @@
     ]
    ],
    "dismiss": "Dismiss",
-   "botTitle": "Skills",
-   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
-   "botCount": [
-    [
-     [
-      1,
-      5
-     ],
-     "1 of 5"
-    ],
-    [
-     [
-      0,
-      0
-     ],
-     "0 of 0"
-    ]
-   ],
-   "botFull": "This bot has the most special skills it can have.",
-   "sharedByAll": "Every bot has",
-   "sharedByAllNone": "No shared skills yet.",
    "lib": {
     "views": "Skills view",
     "all": "All skills",
     "sharedList": "Sharing",
-    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing.",
     "search": "Search skills",
     "count": [
      [
@@ -2794,7 +2356,7 @@
        "Plugin · a {n} $& b {name}"
       ]
      ],
-     "folder": "Botling’s special-skills folder"
+     "folder": "Botling’s own skills folder"
     },
     "matrix": {
      "skill": "Skill",
@@ -2806,41 +2368,9 @@
      "yes": "Can use it",
      "no": "Cannot use it",
      "unknown": "Availability unknown",
-     "codexUnknown": "Codex availability could not be checked.",
-     "given": [
-      [
-       [
-        "Alpha"
-       ],
-       "Claude · Alpha"
-      ],
-      [
-       [
-        "a {n} $& b {name}"
-       ],
-       "Claude · a {n} $& b {name}"
-      ]
-     ]
+     "codexUnknown": "Codex availability could not be checked."
     }
-   },
-   "missing": "not installed",
-   "editShared": "Change the shared skills in Settings → Skills",
-   "nextStart": "Takes effect at the bot’s next start.",
-   "botToggle": [
-    [
-     [
-      "Alpha"
-     ],
-     "Give Alpha to this bot"
-    ],
-    [
-     [
-      "a {n} $& b {name}"
-     ],
-     "Give a {n} $& b {name} to this bot"
-    ]
-   ],
-   "noneToGive": "No other skills to give."
+   }
   }
  },
  "workerLimit": {

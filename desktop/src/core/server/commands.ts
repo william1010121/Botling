@@ -32,9 +32,6 @@ import { storageItems } from "../storage";
 import { usageView } from "../usage";
 import { Layout } from "../store/workspace";
 import { type ShownChat } from "../workspace";
-import { ExternalMcpService } from "../external-mcp-service";
-import { agentContributions } from "../plugins/agent-contributions";
-import { pluginMcpServers } from "../agent/engine-layer";
 import { OutsideMcpService } from "../outside-mcp/service";
 
 /** A folder the user typed for the Gemini app connection: absolute and an existing folder, else refused before saving. */
@@ -131,15 +128,6 @@ export class CoreCommands {
   }
   /** Botling quits: stop listening and remove html-mcp.json (nothing when it was never made). */
   closeOutsideMcp(): Promise<void> { return this.madeOutsideMcp?.close() ?? Promise.resolve(); }
-  private madeExternalMcp?: ExternalMcpService;
-  private get externalMcp(): ExternalMcpService {
-    return (this.madeExternalMcp ??= new ExternalMcpService({
-      settingsFile: Layout.settings(this.host.options.dataDir),
-      bots: () => [...this.host.bots.values()].map((bot) => ({ id: bot.profile.id, folder: bot.profile.folder })),
-      pluginMcp: () => pluginMcpServers(agentContributions(this.host.plugins.registry).claude),
-      changed: (botId) => { this.host.bots.get(botId)?.reloadPlugins(); },
-    }));
-  }
 
   private readonly chatSearch = new ChatSearch();
 
@@ -271,11 +259,8 @@ export class CoreCommands {
       case "bot.alwaysAllowed": return { entries: this.host.bot(cmd.botId).alwaysAllowedEntries };
       case "bot.alwaysAllowed.remove": return { entries: this.host.bot(cmd.botId).removeAlwaysAllowed(cmd.entry) };
       case "skills.view": return this.host.skills.readView();
-      case "skills.setBot": this.host.checkBot(cmd.botId); return this.host.skills.readView(this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on));
       case "skills.common": return this.host.skills.readView(this.host.skills.common(cmd.skill, cmd.op));
       case "skills.apply": return this.host.skills.readView(this.host.skills.apply(cmd.mode, cmd.seen));
-      case "externalMcp.view": this.host.checkBot(cmd.botId); return this.externalMcp.view(cmd.botId);
-      case "externalMcp.setBot": this.host.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
       case "tickets.pane": {
         const bot = this.host.bot(cmd.botId), done = await ticketsOf(bot).pane(cmd);
         // The pane's arrow: the project's 研究工單 tab, which reads the ticket to show from what `pane` left.

@@ -1,4 +1,4 @@
-// The shell's seven *-text.ts files keep every word they showed before their words moved into the one dictionary (Web/src/locales):
+// The shell's six *-text.ts files keep every word they showed before their words moved into the one dictionary (Web/src/locales):
 // each export, in each language (and the ones that fall back to English), gives the same text for the same samples. The golden was
 // made from the files as they were before the move (test/helpers/shell-text-collect.ts says how it is collected).
 import { readFileSync } from "node:fs";
@@ -9,8 +9,8 @@ const golden = JSON.parse(readFileSync(new URL("../fixtures/shell-text-golden.js
 const outputs = shellTextOutputs();
 
 describe("shell text files", () => {
-  it("cover the seven files", () => {
-    expect(Object.keys(outputs).sort()).toEqual(["approval", "botSettings", "chrome", "discuss", "externalMcp", "skills", "workerLimit"]);
+  it("cover the six files", () => {
+    expect(Object.keys(outputs).sort()).toEqual(["approval", "botSettings", "chrome", "discuss", "skills", "workerLimit"]);
     expect(Object.keys(golden).sort()).toEqual(Object.keys(outputs).sort());
   });
 

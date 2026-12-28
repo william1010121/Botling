@@ -67,7 +67,6 @@ function setup(optionsExtra: object = {}) {
     projectRequests: (_bot: unknown, requests: unknown) => requests,
     prompts: () => ({ prompts: true }),
     replied: vi.fn(),
-    specialSkills: () => [],
     corePluginWorld: { tabs: { reference: () => undefined, tools: { stamp: () => undefined, forBot: () => [] } } },
     usage: { record: calls.record, note: calls.note },
     workerNoted: calls.workerNoted,

@@ -1,7 +1,6 @@
-// Settings › Skills: the skills the app can give a bot, in categories, and the shared list (the skills every bot has). A switch on a skill
+// Settings › Skills: the skills the app found, in categories, and the shared list (the skills every bot has). A switch on a skill
 // marks the shared list changed ("Pending"); the change applies by itself when no bot is running, and when one is the page asks: apply now
-// (naming who runs), when idle, or cancel. The core does the work (skills-service.ts); this shows what it says. Which bot has which special
-// skill is that bot's own settings (BotSkills in BotPanelSettings).
+// (naming who runs), when idle, or cancel. The core does the work (skills-service.ts); this shows what it says.
 import { useEffect, useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";

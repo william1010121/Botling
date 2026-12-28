@@ -7,9 +7,7 @@ import { CLAUDE_MODEL_HINT } from "../contract/claude-model";
 import { defaultWorkerModel, effectiveWorkerRoute } from "../contract/worker-default-model";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
-import { BotSkills, useSkillsView } from "./BotSkills";
 import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
-import { BotExternalMcp, useExternalMcp } from "./BotExternalMcp";
 import { Kept, useLastAnswer } from "./last-answer";
 import { AlwaysAllowed } from "./AlwaysAllowed";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortChoices, effortInModel, modelEfforts, why } from "./settings-controls";
@@ -18,17 +16,17 @@ import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, t
 
 const isBotSettings = (value: unknown): value is BotSettingsView => Array.isArray((value as Partial<BotSettingsView> | null)?.engines);
 
-export function BotSettings({ client, bot, settings = null, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
+export function BotSettings({ client, bot, settings = null, onOpenAppSettings }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <>
       {problem && <p className="settings-problem" role="alert">{problem}</p>}
-      <ThisBot key={bot.id} client={client} bot={bot} appSettings={settings} onProblem={setProblem} onOpenAppSettings={onOpenAppSettings} onOpenSkills={onOpenSkills} />
+      <ThisBot key={bot.id} client={client} bot={bot} appSettings={settings} onProblem={setProblem} onOpenAppSettings={onOpenAppSettings} />
     </>
   );
 }
 
-function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; appSettings: SettingsView | null; onProblem: (problem: string | null) => void; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
+function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings }: { client: Client; bot: BotView; appSettings: SettingsView | null; onProblem: (problem: string | null) => void; onOpenAppSettings?: () => void }) {
   // The last view of this bot is drawn at once; its controls wait for this opening's own answer.
   const answer = useLastAnswer(client, `bot.settings:${bot.id}`, () => client.request({ type: "bot.settings", botId: bot.id }), isBotSettings,
     { again: bot.heads.length, onError: (failure) => { if (failure !== null) onProblem(why(failure)); } });
@@ -45,9 +43,6 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     codex: useModelDiscovery(client, bot.id, "codex", discovers("codex")),
     agy: useModelDiscovery(client, bot.id, "agy", discovers("agy")),
   };
-  // Asked beside the settings, not after them: the panel's parts arrive together.
-  const skills = useSkillsView(client, engines.includes("claude"), onProblem);
-  const externalMcp = useExternalMcp(client, bot.id, engines.includes("claude"), onProblem);
   useEffect(() => { if (!appSettings) void client.request({ type: "settings.get" }).then(setFetched, () => {}); }, [client, appSettings]);
   const changed = (request: Promise<unknown>) => {
     void request.then((next) => { if (!answer.take(next)) void answer.refresh(); }, (failure) => { onProblem(why(failure)); void answer.refresh(); });
@@ -200,8 +195,6 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       })}
       </Kept>
       <AlwaysAllowed client={client} botId={bot.id} phase={bot.phase} lang={lang ?? null} />
-      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} answer={skills} />}
-      {view.engines.includes("claude") && skills.settled && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} answer={externalMcp} />}
       {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>{words.openDefaults}</button></p>}
     </>
   );

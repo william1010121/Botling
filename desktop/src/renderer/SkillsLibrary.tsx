@@ -1,5 +1,5 @@
 // Settings › Skills › All skills, version B: one table. A row is a skill (what it is, what it does); the next columns say where it comes from and,
-// per engine, whether the bots on that engine can use it (a check) or not (a dash). A skill given to chosen bots names them under its words.
+// per engine, whether the bots on that engine can use it (a check) or not (a dash).
 import { useMemo, useState } from "react";
 import type { SkillsView } from "../contract";
 import { ENGINES, matches } from "./skills-library";
@@ -37,14 +37,12 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
           </thead>
           <tbody>
             {rows.map((skill) => {
-              const given = view.bots.filter(bot => skill.claudeBots?.includes(bot.id)).map(bot => bot.name);
               const sources = [...new Set([skill.where, ...ENGINES.flatMap(engine => skill.availableFrom?.[engine] ?? [])])];
               return (
                 <tr key={skill.name}>
                   <td className="skill-cell-skill">
                     <span className="skill-name">{skill.name}</span>
                     {skill.description && <span className="settings-hint" title={skill.description}>{skill.description}</span>}
-                    {given.length > 0 && <span className="skill-given">{words.matrix.given(given.join(words.sep))}</span>}
                   </td>
                   <td className="skill-cell-from">{sources.map(where => (
                     <div className="skill-origin" key={where}>

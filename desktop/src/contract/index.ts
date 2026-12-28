@@ -21,8 +21,7 @@ export {
   ImportView, ReleaseView, RoutineView, RunningView, SettingsChange, SettingsView, UpdateView, OldServiceView, UsageView,
 } from "./views-settings";
 export type { RunView } from "./views-settings";
-export { SKILL_CATEGORIES, SkillCategory, SkillEngine, SkillName, SkillSource, SkillView, SkillsBotView, SkillsView } from "./skills";
-export { ExternalMcpHash, ExternalMcpName, ExternalMcpServerView, ExternalMcpSource, ExternalMcpTransport, ExternalMcpTrustState, ExternalMcpView } from "./external-mcp";
+export { SKILL_CATEGORIES, SkillCategory, SkillEngine, SkillName, SkillSource, SkillView, SkillsView } from "./skills";
 export { CLAUDE_MODEL_ALIASES, CLAUDE_MODEL_HINT, claudeModelOrNull, isClaudeModel } from "./claude-model";
 export * from "./commands";
 export { MACHINE_PROMPT_MAX, type MachinePromptsView } from "./machine-prompts";

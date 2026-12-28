@@ -80,7 +80,7 @@ export function commonSkillsRoot(folder: string): string | null {
 }
 
 /**
- * What a head's launch compares to know the shared set changed (the same stamp as the plugins' and the special skills'; Settings → Skills applies an
+ * What a head's launch compares to know the shared set changed (the same stamp as the plugins'; Settings → Skills applies an
  * edit and every bot restarts once it is free): `common:<name>=<real folder>` for each skill of `<data>/common-skills`, empty without any. Names only
  * and the real folder, never the files' contents: a skill edited in place is read by the engine itself.
  */

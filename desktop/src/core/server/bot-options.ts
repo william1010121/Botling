@@ -10,10 +10,7 @@ import { Bot } from "../bot";
 import { botName } from "../projects";
 import { launchSettings, readSettings, satellitesSwitchOn, settingsView } from "../settings";
 import { Layout, type BotProfile } from "../store/workspace";
-import { agentContributions, agentStamp } from "../plugins/agent-contributions";
-import { pluginMcpServers } from "../agent/engine-layer";
-import { externalMcpStamp } from "../agent/external-mcp";
-import { specialSkillsStamp } from "../special-skills";
+import { agentStamp } from "../plugins/agent-contributions";
 import { commonSkillsStamp } from "../plugins/engine-skills";
 import { siteToolsFolder } from "../site-tools-guard";
 import { graphicReplyRule } from "../prompt-arch/prompt-overrides";
@@ -53,7 +50,6 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "codexWorkerPrompt"
   | "orchestrationRules"
   | "prompts"
-  | "specialSkills"
   // plugin side (CorePluginSide)
   | "botInfo"
   | "replied"
@@ -177,7 +173,6 @@ export class CoreBotOptions {
       pluginTags: (bot, tags) => this.host.plugins.replyTags(this.host.botInfo(bot), tags),
       plugins: () => this.host.agentWiring(profile),
       pluginsPending: () => this.host.plugins.startPending(),
-      // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
       // app_settings rides with the tab tools: listed at the head's start while allowed, and in their stamp, so turning developer
       // mode on or off (or moving the developer project) reloads this head before its next message (`changeSetting`).
       tabTools: () => withAppSettings(this.host.corePluginWorld.tabs.tools.forBot(profile.id), settingsToolOn()),
@@ -189,8 +184,6 @@ export class CoreBotOptions {
         ...[tabToolStamp()].filter((stamp): stamp is string => !!stamp),
         ...agentStamp(this.host.plugins.registry),
         ...commonSkillsStamp(join(this.host.options.dataDir, "common-skills")),
-        ...specialSkillsStamp(this.host.specialSkills(profile)),
-        ...externalMcpStamp(readSettings(Layout.settings(this.host.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.host.plugins.registry).claude) }),
         ...machinePromptStamp(this.host.options.dataDir),
       ],
       machinePrompt: (satelliteId) => machinePromptFor(this.host.options.dataDir, satelliteId),

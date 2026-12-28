@@ -52,58 +52,47 @@ const kept = (el: Element, inside: string) => {
 };
 const press = async (el: Element | null) => { await act(async () => { (el as HTMLElement).click(); }); };
 /** jsdom does not honour `inert`, so these reach the handlers: they hold on their own. */
-const CHANGES = /^(bot\.configure|heads\.set|skills\.(setBot|common|apply)|externalMcp\.setBot|plugins\.(storeInstall|storeDismiss))$/;
+const CHANGES = /^(bot\.configure|heads\.set|skills\.(common|apply)|plugins\.(storeInstall|storeDismiss))$/;
 const changes = (sent: string[]) => sent.filter((type) => CHANGES.test(type));
-const mcpView = { botId: "math", max: 16, servers: [{ name: "docs", source: "user", transport: "stdio", summary: "docs", envKeys: [], headerKeys: [],
-  enabled: false, trustState: "new", configHash: "a".repeat(64) }] };
 
 const bot = fake<BotView>({ id: "math", name: "Math", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "star", subagentRows: [] });
 const botView = (engines: string[]) => ({ botId: "math", engines, primary: null, primaryEffective: "claude", model: null, effort: null, efforts: {}, subagentModel: null,
   subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null });
 const skillsView = (shared: boolean) => ({
   skills: [{ name: "colab-ops", source: shared ? "common" : "user", where: "~/.claude/skills", description: "Colab", category: "cloud" }],
-  common: shared ? ["colab-ops"] : [], bots: [{ id: "math", name: "Math", special: [], running: false }], max: 8, running: [],
+  common: shared ? ["colab-ops"] : [], running: [],
   pending: { add: [], remove: [], whenIdle: false }, lastApplied: null,
 });
 
 describe("a bot's panel opened again", () => {
   const props = (client: unknown) => ({ client, bot, settings: settingsView({}, "en"), onOpenAppSettings() {} });
   const head = (el: HTMLElement, name: string) => el.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
-  const SKILL = ".bot-skills-category input", MCP = ".bot-external-mcp input[role=switch]", CODEX = 'input[aria-label="Codex"]';
+  const CODEX = 'input[aria-label="Codex"]';
   const effort = async (el: HTMLElement) => {
     const select = [...el.querySelectorAll("select")].find((one) => !one.disabled && [...one.options].some((option) => option.value === "high"))!;
     await act(async () => { select.value = "high"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   };
-  const answerAll = async (core: ReturnType<typeof held>, engines: string[]) => {
-    await core.answer("skills.view", skillsView(false));
-    await core.answer("externalMcp.view", mcpView);
-    await core.answer("bot.settings", botView(engines));
-  };
-
   it("draws the last view at once, takes no press until it is read again, and looks off only when that is late", async () => {
     const core = held();
     const first = await mount(BotSettings, props(core.client));
-    // The skills and the MCP list are asked for before the settings answer.
-    await answerAll(core, ["claude", "codex"]);
-    for (const control of [CODEX, SKILL, MCP]) expect(kept(first.el, control)).toBe("open");
+    await core.answer("bot.settings", botView(["claude", "codex"]));
+    expect(kept(first.el, CODEX)).toBe("open");
     await first.done();
 
     vi.useFakeTimers();
     const second = await mount(BotSettings, props(core.client));
     expect(head(second.el, "Codex")!.checked).toBe(true);
-    for (const control of [CODEX, SKILL, MCP]) expect(kept(second.el, control)).toBe("held");
+    expect(kept(second.el, CODEX)).toBe("held");
     const before = changes(core.sent).length;
     await press(head(second.el, "Codex"));
-    await press(second.el.querySelector(SKILL));
-    await press(second.el.querySelector(MCP));
     await effort(second.el);
     expect(changes(core.sent).slice(before)).toEqual([]);
     await act(async () => { vi.advanceTimersByTime(KEPT_LATE_MS); });
-    for (const control of [CODEX, SKILL, MCP]) expect(kept(second.el, control)).toBe("off");
+    expect(kept(second.el, CODEX)).toBe("off");
     // It changed meanwhile (another window): the fresh answer replaces what was kept, and only then may it be changed.
-    await answerAll(core, ["claude"]);
+    await core.answer("bot.settings", botView(["claude"]));
     expect(head(second.el, "Codex")!.checked).toBe(false);
-    for (const control of [CODEX, SKILL, MCP]) expect(kept(second.el, control)).toBe("open");
+    expect(kept(second.el, CODEX)).toBe("open");
     await effort(second.el);
     expect(changes(core.sent).slice(before)).toEqual(["bot.configure"]);
     await second.done();

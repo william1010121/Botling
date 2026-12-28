@@ -106,8 +106,8 @@ export function engineSkillOverrides(cwd: string, worker = false): Record<string
 
 const readText = (file: string): string | null => { try { return readFileSync(file, "utf8"); } catch { return null; } };
 
-/** The Claude plugin folders of skills a worker uses: the chart skill, the app's common set, the bot's special skills and Maintainer's procedures. */
-const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "botling-common", "botling-special", "botling-maintainer"]);
+/** The Claude plugin folders of skills a worker uses: the chart skill, the app's common set and Maintainer's procedures. */
+const WORKER_SKILL_PLUGINS: ReadonlySet<string> = new Set(["botling-bundled", "botling-common", "botling-maintainer"]);
 /** Keys of a Claude plugin's manifest that declare a part with no folder of its own (inline hooks or servers, other paths). */
 const MANIFEST_PARTS = ["agents", "commands", "hooks", "mcpServers", "lspServers"] as const;
 
