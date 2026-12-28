@@ -125,6 +125,30 @@ describe.skipIf(process.platform === "win32")("how an engine program was install
     expect(inspectInstall("claude", formula, { home })).toMatchObject({ block: null, run: { file: brew, args: ["upgrade", "claude-code"] } });
   });
 
+  it.each([["mise", "bin/mise"], ["volta", "bin/volta-shim"]])("upgrades nothing for an engine that is a shim of Homebrew's %s", (formula, program) => {
+    for (const tool of ["claude", "codex"] as const) {
+      const home = newHome(`shim-${formula}`), held = join(home, "brew/Cellar", formula, "2026.12.5", program), shim = join(home, "shims", tool);
+      script(held, "echo 1.0.0");
+      script(join(home, "brew/bin/brew"), "exit 0");
+      link(held, shim);
+      // No command, and the newest version is the engine's own package's, never the keg's.
+      expect(inspectInstall(tool, shim, { home })).toMatchObject({ block: "other", run: null, copy: null, again: null, latest: { from: "npm" } });
+    }
+  });
+
+  it("takes an @ variant of the engine's own cask as the engine", () => {
+    const home = newHome("brew-variant"), cask = join(home, "brew/Caskroom/claude-code@latest/2.0.0/claude"), brew = join(home, "brew/bin/brew");
+    script(cask, "echo 2.0.0");
+    script(brew, "exit 0");
+    expect(inspectInstall("claude", cask, { home })).toMatchObject({ block: null, run: { file: brew, args: ["upgrade", "--cask", "claude-code@latest"] }, latest: { from: "brew", name: "claude-code@latest", cask: true } });
+  });
+
+  it("keeps a global package of a prefix under PNPM_HOME as npm's", () => {
+    const home = newHome("pnpm-npm"), entry = join(home, "Library/pnpm/lib/node_modules/@openai/codex/bin/codex.js");
+    script(entry, "echo 1.0.0");
+    expect(inspectInstall("codex", entry, { home, npm: () => "/x/npm" })).toMatchObject({ block: null, lockKey: `npm:${join(home, "Library/pnpm")}` });
+  });
+
   it("leaves a global package of Homebrew's Node to npm", () => {
     const home = newHome("brew-node"), entry = join(home, "brew/Cellar/node@24/24.0.0/lib/node_modules/@openai/codex/bin/codex.js");
     script(entry, "echo 1.0.0");
@@ -165,7 +189,11 @@ describe.skipIf(process.platform === "win32")("how an engine program was install
     const at = (path: string) => { const full = join(home, path); script(full, "echo 1.0.0"); return full; };
     const own = at(".local/share/claude/versions/2.0.0"), npm = at("prefix/lib/node_modules/@anthropic-ai/claude-code/cli.js"), wrapper = at("bin/claude");
     const local = at(".claude/local/node_modules/@anthropic-ai/claude-code/cli.js");
-    expect(inspectInstall("claude", local, { home })).toMatchObject({ block: null, replaces: true, run: { file: local, args: ["update"] } });
+    // What installs it again with the program gone: npm for both npm installs, nothing for the native installer.
+    expect(inspectInstall("claude", local, { home })).toMatchObject({ block: null, replaces: true, run: { file: local, args: ["update"] },
+      again: `npm i --prefix '${join(home, ".claude/local")}' @anthropic-ai/claude-code@latest` });
+    expect(inspectInstall("claude", npm, { home }).again).toBe(`npm i -g --prefix '${join(home, "prefix")}' @anthropic-ai/claude-code@latest`);
+    expect(inspectInstall("claude", own, { home }).again).toBeNull();
     expect(inspectInstall("claude", own, { home })).toMatchObject({ block: null, replaces: false, run: { file: own, args: ["update"] } });
     expect(inspectInstall("claude", npm, { home })).toMatchObject({ block: null, replaces: true, lockKey: `npm:${join(home, "prefix")}`, run: { file: npm, args: ["update"] } });
     expect(inspectInstall("claude", wrapper, { home })).toMatchObject({ block: "other", run: null, copy: null });
@@ -319,6 +347,19 @@ describe.skipIf(process.platform === "win32")("running the update", () => {
     await vi.waitFor(() => expect(model.view().updates?.codex?.state).toBe("failed"));
     expect(model.view().checks[0]!.fix).toBe(command);
     expect(DoctorView.parse(model.view())).toEqual(model.view());
+  }, 20_000);
+
+  it("after a stopped `claude update` keeps a command that works without the program", async () => {
+    const home = newHome("claude-npm-timeout"), prefix = join(home, ".npm-global"), bin = join(prefix, "bin/claude");
+    const entry = join(prefix, "lib/node_modules/@anthropic-ai/claude-code/cli.js");
+    script(entry, `if [ "$1" = update ]; then rm '${bin}'; exec sleep 60; fi; echo 1.0.0`);
+    link(entry, bin);
+    expect(await update("claude", { locate: () => bin, home, timeoutMs: 1_000 }))
+      .toMatchObject({ reason: "timeout", command: `npm i -g --prefix '${prefix}' @anthropic-ai/claude-code@latest` });
+    const own = native(() => "exec sleep 60");
+    const stopped = await own.updater(1_000)("claude");
+    expect(stopped.reason).toBe("timeout");
+    expect(stopped.command).toBeUndefined();
   }, 20_000);
 
   it("fails an npm update that changed nothing, was refused the folder, or ran too long", async () => {
@@ -506,6 +547,22 @@ describe("the Doctor model's updates", () => {
     expect(rows[1]!.updateBlocked).toBeUndefined();
   });
 
+  it.skipIf(process.platform === "win32")("offers no `update` of a Claude that does not start to repair it", async () => {
+    const fake = native(() => "echo updated");
+    const run: Run = async () => ({ output: "Error: broken", exitCode: 1, timedOut: false });
+    const rows = await new Doctor({ locate: tool => tool === "claude" ? fake.link : null, run, latest: async () => "1.1.0", home: fake.home }).check(true);
+    expect(rows[0]).toMatchObject({ tool: "claude", version: null, latest: "1.1.0", fix: null });
+  });
+
+  it("reads no version from an agy whose `--version` fails", async () => {
+    const home = newHome("doctor-agy-broken"), own = join(home, ".local/bin/agy");
+    script(own, "exit 1");
+    const agy = () => ({ saved: own, override: null, effective: own, valid: true, message: "Verified." });
+    const run: Run = async () => ({ output: "1.6.0\n", exitCode: 1, timedOut: false });
+    const rows = await new Doctor({ locate: () => null, run, latest: async () => "1.6.4", home, agy }).check(true);
+    expect(rows[2]).toMatchObject({ tool: "antigravity", version: null });
+  });
+
   it("shows the standalone agy's own version and the newest one, and pins the 1.4.3 runtime", async () => {
     const home = newHome("doctor-agy"), own = join(home, ".local/bin/agy");
     script(own, "echo 1.6.0");
@@ -573,6 +630,20 @@ describe.skipIf(process.platform === "win32")("the app's own wiring of updates",
       await vi.waitFor(() => expect(core.doctor.view().updates?.codex).toMatchObject({ state: "confirm", workers: 0, turns: 1 }));
       expect(existsSync(fake.ran)).toBe(false);
     } finally { core.bots.delete("busy"); }
+  });
+
+  it("tells the restart question about an update under way", async () => {
+    const home = newHome("core-restart"), go = join(home, "go");
+    const fake = npmCodex(`while [ ! -f '${go}' ]; do sleep 0.05; done; write 0.180.0`, home);
+    vi.stubEnv("HOME", fake.home);
+    vi.stubEnv("BOTLING_CODEX_PATH", fake.bin);
+    const core = open();
+    const asked = () => core.handle({ type: "devInstall.view" }, new AbortController().signal);
+    core.doctor.update("codex");
+    try { expect(await asked()).toMatchObject({ workers: 1, turns: 0 }); }
+    finally { writeFileSync(go, ""); }
+    await vi.waitFor(() => expect(core.doctor.view().updates?.codex?.state).toBe("done"), { timeout: 5_000 });
+    expect(await asked()).toMatchObject({ workers: 0, turns: 0 });
   });
 
   it("checks the new agy the way the app checks the one it starts", async () => {

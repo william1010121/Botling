@@ -55,12 +55,17 @@ export interface Install {
   run: { file: string; args: string[]; env?: Record<string, string | undefined> } | null;
   /** The command the user can run instead. */
   copy: string | null;
+  /** What installs it again with the program gone: kept after an update that was stopped half way. */
+  again: string | null;
   /** Installs with one key are updated one at a time. */
   lockKey: string;
   /** The update removes or overwrites files a running process may still open: ask before it while work is under way. */
   replaces: boolean;
   latest: LatestSource | null;
 }
+
+/** The Homebrew formulae and casks that are the engine itself. A keg of anything else (mise, volta) only holds a shim. */
+const KEGS = { claude: /^claude-code(@.+)?$/, codex: /^codex(@.+)?$/ };
 
 const isExecutable = (path: string) => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
 
@@ -76,8 +81,9 @@ function npmPrefix(path: string, name: string): string | null {
 export function inspectInstall(tool: Tool, path: string, options: { home?: string; npm?: () => string | null } = {}): Install {
   const home = options.home ?? homedir();
   const channel: LatestSource | null = tool === "antigravity" ? null : { from: "npm", name: PACKAGES[tool] };
-  const refused = (block: UpdateBlock, copy: string | null, latest: LatestSource | null = channel): Install => ({ block, run: null, copy, lockKey: `refused:${tool}`, replaces: false, latest });
-  const runs = (run: NonNullable<Install["run"]>, rest: Pick<Install, "copy" | "lockKey" | "replaces" | "latest">): Install => ({ block: null, run, ...rest });
+  const refused = (block: UpdateBlock, copy: string | null, latest: LatestSource | null = channel): Install =>
+    ({ block, run: null, copy, again: null, lockKey: `refused:${tool}`, replaces: false, latest });
+  const runs = (run: NonNullable<Install["run"]>, rest: Omit<Install, "block" | "run">): Install => ({ block: null, run, ...rest });
   const own = `${quoted(path)} update`;
   let real: string, realHome: string;
   try { real = realpathSync.native(path); realHome = realpathSync.native(home); }
@@ -88,7 +94,7 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
     if (!isAgy15Command(path)) return refused("pinned", null, null);
     const latest: LatestSource = { from: "agyManifest" };
     if (real !== join(realHome, ".local/bin/agy")) return refused("other", null, latest);
-    return runs({ file: path, args: ["update"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: undefined } }, { copy: own, lockKey: "native:antigravity", replaces: true, latest });
+    return runs({ file: path, args: ["update"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: undefined } }, { copy: own, again: null, lockKey: "native:antigravity", replaces: true, latest });
   }
 
   const slash = real.replaceAll("\\", "/"), name = PACKAGES[tool];
@@ -96,10 +102,11 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
   // Global packages of a Homebrew Node are npm's, not that keg's.
   if (keg && !/^node(@\d+)?$/.test(keg[3]!)) {
     const [, root, kind, formula] = keg as unknown as [string, string, string, string];
+    if (!KEGS[tool].test(formula)) return refused("other", null);
     const cask = kind.toLowerCase() === "caskroom", brew = join(root, "bin/brew");
     const args = cask ? ["upgrade", "--cask", formula] : ["upgrade", formula], copy = `brew ${args.join(" ")}`;
     if (!isExecutable(brew)) return refused("homebrew", copy);
-    return runs({ file: brew, args }, { copy, lockKey: `brew:${root}`, replaces: true, latest: { from: "brew", brew, name: formula, cask } });
+    return runs({ file: brew, args }, { copy, again: copy, lockKey: `brew:${root}`, replaces: true, latest: { from: "brew", brew, name: formula, cask } });
   }
   const prefix = npmPrefix(slash, name);
   // A prefix under PNPM_HOME is npm's own; otherwise these two are refused with their own command.
@@ -116,21 +123,24 @@ export function inspectInstall(tool: Tool, path: string, options: { home?: strin
     const local = real.startsWith(join(realHome, ".claude/local") + sep) && slash.includes(`/node_modules/${name}/`);
     const npm = prefix !== null || local;
     if (!native && !npm) return refused("other", null);
-    return runs({ file: path, args: ["update"] }, { copy: own, lockKey: native ? "native:claude" : `npm:${prefix ?? real}`, replaces: npm, latest: channel });
+    // `claude update` is that very program; npm puts either npm install back without it. The native installer has no such command here.
+    const again = prefix ? `npm i -g --prefix ${quoted(prefix)} ${name}@latest`
+      : local ? `npm i --prefix ${quoted(join(realHome, ".claude/local"))} ${name}@latest` : null;
+    return runs({ file: path, args: ["update"] }, { copy: own, again, lockKey: native ? "native:claude" : `npm:${prefix ?? real}`, replaces: npm, latest: channel });
   };
   const codex = (): Install => {
     // Codex's own installer keeps releases that are in use.
     const standalone = /^(.*)\/packages\/standalone\//i.exec(slash)?.[1];
     if (standalone !== undefined) {
       const run = { file: path, args: ["update"], env: { CODEX_HOME: standalone || "/" } };
-      return runs(run, { copy: own, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
+      return runs(run, { copy: own, again: null, lockKey: "native:codex", replaces: false, latest: { from: "codexChannel" } });
     }
     if (!prefix) return refused("other", null);
     const beside = join(prefix, "bin/npm");
     const npm = isExecutable(beside) ? beside : (options.npm ?? (() => locateExecutable("npm")))();
     const copy = `npm i -g --prefix ${quoted(prefix)} ${name}@latest`;
     if (!npm) return refused("noNpm", copy);
-    return runs({ file: npm, args: ["install", "-g", "--prefix", prefix, `${name}@latest`] }, { copy, lockKey: `npm:${prefix}`, replaces: true, latest: channel });
+    return runs({ file: npm, args: ["install", "-g", "--prefix", prefix, `${name}@latest`] }, { copy, again: copy, lockKey: `npm:${prefix}`, replaces: true, latest: channel });
   };
   return { claude, codex }[tool]();
 }
@@ -271,7 +281,7 @@ export function providerUpdater(options: UpdaterOptions = {}): (tool: Tool, conf
     if (!ended) {
       const tree: TreeHandle = { terminate: graceMs => proc.terminate(graceMs === undefined ? {} : { graceMs }), gone: () => proc.gone?.() };
       if (!(await endTree(tree))) stuck.set(key, tree);
-      return { ...failed("timeout", outputLines(output).at(-1) ?? null), ...(install.copy ? { command: install.copy } : {}) };
+      return { ...failed("timeout", outputLines(output).at(-1) ?? null), ...(install.again ? { command: install.again } : {}) };
     }
     if ("error" in ended) return failed("exit", clean(ended.error.message));
     if (ended.code !== 0) { const why = failure(output); return failed(why.reason, why.detail); }
