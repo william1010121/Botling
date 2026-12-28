@@ -249,6 +249,8 @@ describe("the window's preparing", () => {
 
   it("the hidden page fetches the picture under way from its own partition; the bytes are in no script", async () => {
     const script = file(tempDir("model-page"), "page.js", "/* page */");
+    electron.handlers.clear(); // the app has one of these; the test above made another
+    electron.handled = 0;
     const tools = pictureTools(script);
     const ask = (path: string) => electron.handlers.get("model-picture")!({ url: `botling-picture://shrink/${path}` });
     const picture = Buffer.from(Array.from({ length: 70_000 }, (_, index) => index % 256));
