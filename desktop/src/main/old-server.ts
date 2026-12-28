@@ -29,11 +29,13 @@ export async function serverWork(ask: (cmd: Command) => Promise<unknown>, versio
     const { bots } = await ask({ type: "chat.snapshot" }) as { bots: BotView[] };
     const work = { bots: 0, workers: 0, commands: 0 };
     for (const bot of bots) {
-      if (bot.working || BUSY_PHASES.has(bot.phase)) work.bots += 1;
+      // A turn the network cut off is carried on from memory alone (`outage`): a restart would lose it.
+      if (bot.working || bot.connection || BUSY_PHASES.has(bot.phase)) work.bots += 1;
       work.workers += bot.subagents;
-      // Asleep: its processes are gone, and its background commands with them.
-      if (bot.phase === "asleep") continue;
-      work.commands += olderVersion(version, WAITS_SINCE) ? await chatCommands(ask, bot.id) : await waitingCommands(ask, bot);
+      // A Claude worker that has reported keeps its process while its background command runs, also when the bot sleeps.
+      // The look reads what is there and wakes nothing. 3.x: only an awake bot's chat says what runs.
+      if (!olderVersion(version, WAITS_SINCE)) work.commands += await waitingCommands(ask, bot);
+      else if (bot.phase !== "asleep") work.commands += await chatCommands(ask, bot.id);
     }
     return work;
   } catch { return null; }

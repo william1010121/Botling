@@ -31,8 +31,7 @@ afterEach(async () => {
 });
 
 /** A data folder whose lock a live botlingd of `version` holds. */
-function dataDirHeldBy(version: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "blold-"));
+function dataDirHeldBy(version: string, dir = mkdtempSync(join(tmpdir(), "blold-"))): string {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   cleanups.push(() => { child.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }); });
   expect(new DataDirLock(dir, { pid: child.pid!, app: "botlingd", version }).claim()).toEqual({ ok: true });
@@ -42,16 +41,17 @@ function dataDirHeldBy(version: string): string {
 async function open(views: Record<string, number>, storage: FeStorage = new MemoryFeStorage(), dir = "/app-data", env: Record<string, string> = {}) {
   const server = new FakeServer();
   server.views = views;
+  const clock = new FakeClock();
   const client = new ServerClient(
     { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: dir, ...(dir === "/app-data" ? {} : { BOTLING_SERVER_DATA_DIR: dir }), ...env }, onEvent: () => {}, audit: () => {} },
-    { dial: server.dial, storage: () => storage, clock: new FakeClock(), readToken: () => "t".repeat(32), feVersion: "3.0.0" },
+    { dial: server.dial, storage: () => storage, clock, readToken: () => "t".repeat(32), feVersion: "3.0.0" },
   );
   clients.push(client);
   client.start();
   await client.ready();
   await flush();
   const filesAdds = () => server.received.flatMap((m) => (m.t === "cmd" && m.cmd.type === "files.add" ? [m.cmd] : []));
-  return { server, client, filesAdds };
+  return { server, client, filesAdds, clock };
 }
 
 const stored = async (storage: FeStorage) => (await storage.load()).items;
@@ -114,6 +114,7 @@ it("asks a 3.x server nothing it would drop the connection for, and still asks i
   const asked = () => server.received.flatMap((m) => (m.t === "req" || m.t === "cmd" ? [m.cmd.type] : []));
   for (const cmd of [{ type: "devInstall.view" }, { type: "waits.view", botId: "b1", peek: true }] as Command[]) {
     await expect(client.request(cmd)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
+    await expect(client.ask(cmd)).rejects.toThrow(OLD_SERVER_COMMAND_MESSAGE);
     expect(asked()).not.toContain(cmd.type);
   }
   void client.request({ type: "settings.get" });
@@ -126,6 +127,49 @@ it("asks a server of this release as before, also one whose welcome names no vie
   void client.request({ type: "devInstall.view" });
   await flush();
   expect(server.received.some((m) => m.t === "req" && m.cmd.type === "devInstall.view")).toBe(true);
+});
+
+const peek: Command = { type: "waits.view", botId: "b1", peek: true };
+
+it("asks `waits.view` no more of a release that ended the link on it, and asks the next release again", async () => {
+  const dir = dataDirHeldBy("4.0.0");
+  const { client, server, clock } = await open(OLD, new MemoryFeStorage(), dir);
+  let knowsWaits = false;
+  server.onMessage = (m) => {
+    if (m.t !== "req") return;
+    // A 4.0.0 built before `waits.view`: it cannot read the frame, says bye and closes.
+    if (m.cmd.type === "waits.view" && !knowsWaits) server.send({ t: "bye", reason: "malformed", detail: "cmd" });
+    else server.send({ t: "res", req: m.req, ok: true, result: { waits: [] } });
+  };
+  const reattach = async () => { await flush(); clock.advance(10_000); await flush(); };
+  await expect(client.ask(peek)).rejects.toThrow("the session ended");
+  await reattach();
+  expect(client.attachedBotlingd()).toBe("4.0.0");
+  await expect(client.ask(peek)).rejects.toThrow(OLD_SERVER_COMMAND_MESSAGE);
+  // The right pane's own look is held back too.
+  await expect(client.request(peek)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
+  expect(types(server).filter((type) => type === "waits.view")).toHaveLength(1);
+
+  rmSync(join(dir, "core.lock"), { recursive: true, force: true });
+  dataDirHeldBy("4.0.1", dir);
+  knowsWaits = true;
+  await expect(client.ask(peek)).resolves.toEqual({ waits: [] });
+});
+
+it("goes on asking `waits.view` after a refusal that was answered, or a link another question ended", async () => {
+  const { client, server, clock } = await open(OLD, new MemoryFeStorage(), dataDirHeldBy("4.0.0"));
+  server.onMessage = (m) => {
+    if (m.t !== "req") return;
+    if (m.cmd.type === "settings.get") server.send({ t: "bye", reason: "closing" });
+    else server.send({ t: "res", req: m.req, ok: false, error: { code: "conflict", message: "not yet" } });
+  };
+  await expect(client.ask(peek)).rejects.toThrow("not yet");
+  await expect(client.ask({ type: "settings.get" })).rejects.toThrow("the session ended");
+  await flush();
+  clock.advance(10_000);
+  await flush();
+  await expect(client.ask(peek)).rejects.toThrow("not yet");
+  expect(types(server).filter((type) => type === "waits.view")).toHaveLength(2);
 });
 
 /** A command added since 3.x that takes a slot. */

@@ -54,7 +54,7 @@ describe("stopBotlingd", () => {
 
   it("gives up after its time limit and leaves the process running: never SIGKILL", async () => {
     const { child, signals } = await holder("");
-    await expect(stopBotlingd(dir, 500)).rejects.toThrow(/did not stop within 1 s, so nothing was installed/);
+    await expect(stopBotlingd(dir, 500)).rejects.toThrow(/did not stop within 1 s, so nothing was changed/);
     expect(signals()).toContain("SIGTERM");
     expect(child.exitCode).toBeNull();
     expect(child.signalCode).toBeNull();

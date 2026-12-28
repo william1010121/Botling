@@ -11,6 +11,9 @@ import { SETTLED_KEPT, TURN_END, UNSETTLED_STOP_AFTER, type ContentAnswer, type 
 import type { ResolveResult } from "./outbox";
 import type { OutboxItem, RetiredLog, StoredCursor } from "./storage";
 
+/** What a question still out rejects with when its session ends. */
+export const SESSION_ENDED = "fe-link: the session ended";
+
 export class LinkStreams {
   constructor(private readonly host: LinkHost) {}
   private readonly sentUnder = new Map<string, LogId>();
@@ -429,7 +432,7 @@ export class LinkStreams {
   finishRequests(session: Session): void {
     for (const [req, pending] of session.requests) {
       this.finishRequest(session, req);
-      pending.reject(new Error("fe-link: the session ended"));
+      pending.reject(new Error(SESSION_ENDED));
     }
     session.resParts.drop();
   }

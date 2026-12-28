@@ -198,7 +198,23 @@ describe("what counts as work", () => {
       return { waits: [] };
     }, "4.0.0");
     expect(work).toEqual({ bots: 2, workers: 1, commands: 2 });
-    expect(asked).not.toContainEqual({ type: "waits.view", botId: "C", peek: true });
+    // The sleeping one too: a worker of its own may have left a command running.
+    expect(asked).toContainEqual({ type: "waits.view", botId: "C", peek: true });
+  });
+
+  it("a command a reported worker left running counts while its bot sleeps", async () => {
+    const work = await serverWork(async (cmd) => {
+      if (cmd.type === "chat.snapshot") return { bots: [bot("C", { phase: "asleep", subagentRows: [{ id: "w1", status: "completed" }] })] };
+      return { waits: [{ id: "w1", kind: "worker", on: { type: "command" } }] };
+    }, "4.0.0");
+    expect(work).toEqual({ bots: 0, workers: 0, commands: 1 });
+  });
+
+  it("a turn the network cut off is at work, waiting or trying again", async () => {
+    const work = await serverWork(async (cmd) => cmd.type === "chat.snapshot"
+      ? { bots: [bot("A", { connection: "disconnected" }), bot("B", { connection: "retrying" }), bot("C", { connection: null })] }
+      : { waits: [] }, "4.0.0");
+    expect(work).toEqual({ bots: 2, workers: 0, commands: 0 });
   });
 
   it("a 3.x server has no waits.view: its chats' running background tasks are counted", async () => {
@@ -208,6 +224,17 @@ describe("what counts as work", () => {
       return { chat: { messages: [{ backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "2", kind: "command", status: "completed" }] }, { backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "3", kind: "monitor", status: "running" }, { id: "4", kind: "wakeup", status: "running" }] }] } };
     }, "3.0.0-m1");
     expect(work).toEqual({ bots: 0, workers: 0, commands: 2 });
+  });
+
+  it("a 3.x server: a sleeping bot's chat is not read, a turn the network cut off still counts", async () => {
+    const asked: unknown[] = [];
+    const work = await serverWork(async (cmd) => {
+      asked.push(cmd);
+      if (cmd.type === "chat.snapshot" && !cmd.botId) return { bots: [bot("A", { phase: "asleep", connection: "disconnected" })] };
+      return { chat: null };
+    }, "3.0.0-m1");
+    expect(work).toEqual({ bots: 1, workers: 0, commands: 0 });
+    expect(asked).toEqual([{ type: "chat.snapshot" }]);
   });
 
   it("a bot that is starting or handing over is at work; a worker waiting for its job is not held for", async () => {
@@ -264,5 +291,26 @@ describe("the sidebar while an older botlingd waits for its work", () => {
     await act(async () => dialog.querySelector<HTMLButtonElement>("button.go")!.click());
     expect(sent.filter((cmd) => cmd.type === "updates.restart")).toEqual([{ type: "updates.restart", service: true }]);
     expect(button()).toBeNull();
+  });
+
+  it.each([["replaced", false], ["still there", true]] as const)("after Restart with no look to be had: the old service %s", async (_, fails) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    let restarted = false;
+    const client = { request: async (cmd: Command) => {
+      if (cmd.type === "devInstall.view") return { pending: null, installing: null, workers: 0, turns: 0 };
+      if (cmd.type === "updates.restart") { restarted = true; if (fails) throw new Error("still running"); return { restarting: true }; }
+      // The new service is starting: nothing answers yet.
+      if (restarted) throw new Error("not attached");
+      return { current: "4.0.1", enabled: true, newer: null, checkedAt: 1, error: null, oldService: { version: "4.0.0", work: null, auto: false, error: null } };
+    } } as never;
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(() => createElement(UpdateButton, { update: useUpdate(client), lang: "en" }))));
+    const button = () => host.querySelector<HTMLButtonElement>(".rail-update-button");
+    await act(async () => button()!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="dialog"] button.go')!.click());
+    expect(button()?.textContent ?? null).toBe(fails ? "Restart" : null);
   });
 });

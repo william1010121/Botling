@@ -210,8 +210,11 @@ export class UpdateStore {
   /** A failure is kept by main and comes back with the state. */
   private async restartService(version: string): Promise<void> {
     this.set({ ask: null, restarting: version });
-    try { await this.client.request({ type: "updates.restart", service: true }); }
-    catch { /* shown from `oldService.error` */ }
+    try {
+      await this.client.request({ type: "updates.restart", service: true });
+      // Replaced: gone at once, also when the look below cannot be made while the new one starts.
+      if (this.state.view) this.set({ view: { ...this.state.view, oldService: null } });
+    } catch { /* shown from `oldService.error` */ }
     try { this.set({ view: await this.client.request({ type: "updates.check", manual: false, peek: true }) }); }
     catch { /* the next look says */ }
     this.set({ restarting: null });
