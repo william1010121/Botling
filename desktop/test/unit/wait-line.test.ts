@@ -4,8 +4,9 @@
 import { beforeAll, expect, it } from "vitest";
 import type { BotView } from "../../src/contract";
 import { chatState } from "../../src/renderer/payload";
+import { foreign } from "../helpers/typed-fakes";
 
-globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver ??= foreign<typeof ResizeObserver>(class { observe() {} unobserve() {} disconnect() {} });
 const bot: BotView = { id: "B", name: "Main", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 1, problem: null, heads: ["claude"], job: null,
   subagentRows: [{ id: "w", title: "Trainer", status: "running", head: "claude", startedAt: 0, endedAt: null, unsettledAt: null, settled: false, prompt: "" }] };
 beforeAll(async () => {

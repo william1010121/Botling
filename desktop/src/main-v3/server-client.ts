@@ -282,7 +282,8 @@ export class ServerClient {
       ? this.deps.bundles(port)
       : localBundleFetcher(this.paths.serverDir);
     const offline = offlineSource(this.paths.serverDir, join(dirname(this.paths.feStorage), "last-shown.json"), this.options.env.BOTLING_LANGUAGES);
-    const adapter = new RendererAdapter({ offline, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
+    const adapter = new RendererAdapter({ offline, link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit,
+      ...(bundles ? { bundles } : {}), ...(this.options.milestone ? { milestone: (name) => this.milestone(name) } : {}) });
     yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
     const scope = yield* Effect.scope;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());

@@ -155,7 +155,8 @@ const PEEK_GRACE_MS = 200;
  */
 export function RailStrip({ bots, pinned, idle = [], look, shown, waiting, onSelect, onMenu, onExpand, onAddProject, onNewBot, settingsControl, updateControl = null }: {
   bots: BotView[]; pinned: string[]; idle?: string[]; look: "original" | "cute"; shown: string | null; waiting: (id: string) => boolean;
-  onSelect: (id: string) => void; onMenu: (bot: BotView, x: number, y: number) => void; onExpand: () => void; onAddProject: () => void; onNewBot: () => void; settingsControl: ReactNode; updateControl?: ReactNode;
+  onSelect: (id: string) => void; onMenu: (bot: BotView, x: number, y: number) => void; onExpand: () => void; onAddProject: () => void; onNewBot: () => void;
+  settingsControl: ReactNode; updateControl?: ReactNode;
 }) {
   const [tip, setTip] = useState<{ botId: string; top: number } | null>(null);
   const [adding, setAdding] = useState(false);

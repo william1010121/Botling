@@ -196,7 +196,7 @@ export class Botlingd {
       let stopping = false;
       yield* lifetime.finalize("afterListen", "held start-up work", () => { stopping = true; return afterListen.now(); });
       afterListen.hold(async () => {
-        const plugins = stopping ? undefined : s.core.startPlugins();
+        const plugins = stopping ? undefined : s.core.corePluginWorld.startPlugins();
         if (early !== "all") await runPromise(rest);
         await plugins;
       }, () => s.server.open.length, log);

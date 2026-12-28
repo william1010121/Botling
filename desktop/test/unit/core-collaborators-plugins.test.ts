@@ -151,6 +151,7 @@ describe("CorePluginWorld on PluginWorldHost", () => {
     };
     const plugins = new Map<string, Bot>();
     const host = hostOf<PluginWorldHost>({
+      activated: false,
       activePluginWriter: calls.activePluginWriter,
       botInfo: (bot: Bot) => ({ id: `out-${bot.id}` }),
       bots,
@@ -158,7 +159,8 @@ describe("CorePluginWorld on PluginWorldHost", () => {
       components: { library: { rescan: calls.rescan }, images: {} },
       componentsTick: calls.componentsTick,
       createPluginBot: vi.fn(),
-      developerProject: () => null, devInstall: { offer: vi.fn(), answered: vi.fn(), stopped: vi.fn() },
+      developerProject: () => null,
+      doctor: {},
       epoch: "epoch-1",
       event: calls.event,
       followClaudeParts: calls.followClaudeParts,

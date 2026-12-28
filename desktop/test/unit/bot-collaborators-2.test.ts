@@ -81,7 +81,7 @@ describe("BotRoutines over a RoutinesHost", () => {
       waitingTask: () => null,
       add: (record) => { added.push(record); },
       deliverTo: () => { throw new Error("not used here"); },
-      waitingWorker: () => "gone", waitingWorkers: () => [], wakeWorker: async () => "gone", endWorkerWait: async () => false, workerWaitChecked() {}, workerJobFull: () => false,
+      waitingWorker: () => "gone", waitingWorkers: () => [], wakeWorker: async () => "gone", endWorkerWait: async () => false, workerWaitChecked() {}, workers: { workerJobFull: () => false },
       group: { prepareDelivery: (_head, text, _user, options) => { woke.push({ text, options }); return () => { dispatched.push(text); }; } },
       ...over,
     };

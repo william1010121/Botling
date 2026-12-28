@@ -460,7 +460,6 @@ export class Bot {
   wakeWorker(...args: Parameters<BotWorkers["wakeWorker"]>) { return this.workers.wakeWorker(...args); }
   endWorkerWait(...args: Parameters<BotWorkers["endWorkerWait"]>) { return this.workers.endWorkerWait(...args); }
   workerWaitChecked(...args: Parameters<BotWorkers["workerWaitChecked"]>) { this.workers.workerWaitChecked(...args); }
-  workerJobFull(...args: Parameters<BotWorkers["workerJobFull"]>) { return this.workers.workerJobFull(...args); }
 
   private projectWorker(record: WorkerLedgerRecord, atStart?: boolean) { this.workers.projectWorker(record, atStart); }
 

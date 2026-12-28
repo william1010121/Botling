@@ -197,6 +197,30 @@ test('release.yml: the publish job never makes a release Latest or public, and c
   assert.doesNotMatch(publish, /v3-mac\.yml/);
 });
 
+// The CI gate reads ci.yml only. User decision 2026-12-28: the macOS test jobs live in ci-mac.yml and do not block a release for now.
+const ciFile = name => readFileSync(join(here, '../../.github/workflows', name), 'utf8');
+/** The desktop job from its env to the next job: what both files must run the same way (LESSONS L-025). */
+const desktopSteps = text => { const from = text.indexOf('\n    env:\n', text.indexOf('\n  desktop:\n')); const rest = text.slice(from); const next = rest.search(/\n(  #[^\n]*\n)*  [a-z0-9]+:\n/); return (next < 0 ? rest : rest.slice(0, next)).trimEnd(); };
+
+test('ci.yml holds what a release needs (Ubuntu shards, web, budgets), no Mac runner and no e2e; ci-mac.yml holds those', () => {
+  const ci = ciFile('ci.yml'), mac = ciFile('ci-mac.yml');
+  assert.match(workflow, /--workflow ci\.yml --commit "\$SHA"/);
+  assert.doesNotMatch(workflow, /ci-mac\.yml/);
+  assert.doesNotMatch(ci, /runs-on: macos|os: \[[^\]]*macos|test:e2e/);
+  for (const name of ['web', 'perf', 'desktop']) assert.match(ci, new RegExp(`\\n  ${name}:\\n`), `job ${name}`);
+  assert.match(ci, /os: \[ubuntu-latest\][\s\S]*shard: \[1, 2\]\n/);
+  assert.match(mac, /os: \[macos-26\][\s\S]*shard: \[1, 2, 3, 4\]\n/);
+  assert.match(mac, /npm run test:e2e/);
+  for (const text of [ci, mac]) assert.match(text, /\n  push:\n    branches: \[main\]\n[\s\S]*\n  schedule:\n/);
+  assert.match(mac, /group: ci-mac-/);
+});
+
+test('ci-mac.yml runs the desktop checks and unit suite exactly as ci.yml does', () => {
+  const steps = desktopSteps(ciFile('ci.yml'));
+  assert.match(steps, /npm run typecheck[\s\S]*npm run test:unit/);
+  assert.equal(desktopSteps(ciFile('ci-mac.yml')), steps);
+});
+
 const mkRoot = (pkgJson, lockJson) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'release-root-')));
   mkdirSync(join(root, 'scripts'));

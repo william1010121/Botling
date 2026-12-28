@@ -114,7 +114,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
     wakeWorker: (...args) => (hooks.wake ?? workers.wakeWorker.bind(workers))(...args),
     endWorkerWait: (...args) => (hooks.end ?? workers.endWorkerWait.bind(workers))(...args),
     workerWaitChecked: (...args) => { waitChecked.push(args); workers.workerWaitChecked(...args); },
-    workerJobFull: (...args) => workers.workerJobFull(...args),
+    workers: { workerJobFull: (...args) => workers.workerJobFull(...args) },
   };
   routines = new BotRoutines(host, ctx({
     options: { deferStartup: true, ledger: { record() {}, forget() {} } },

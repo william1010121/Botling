@@ -48,7 +48,6 @@ import { PluginStore } from "./plugin-store";
 import { INDEX_URL_SETTING } from "./plugins/catalog";
 import type { ChatRecord } from "./store/records";
 import { ReleaseNotices, confirmHealthyWhen, trackDevInstallVerification } from "./self-update";
-import { DevInstallRequest } from "./server/dev-install";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
@@ -84,8 +83,6 @@ export class Core {
   buildTally?: PhaseTally;
   /** What the bots used and the subscriptions' limits (spending.json, rate-limits.json, codex-rate-limits.json; Phase 5c). */
   readonly usage: UsageBook;
-  /** The install card the sidebar's Update button offers (dev-install.ts). */
-  readonly devInstall = new DevInstallRequest();
   get imported() { return this.coreProjects.imported; }
   // The collaborators (core/server/*.ts) are made on first use, not in the constructor: a core made without its constructor, as
   // tests make one (`Object.create(Core.prototype)`), reads and writes the moved fields through them too.
@@ -384,32 +381,12 @@ export class Core {
     if (!options.deferStartup) this.activate();
   }
 
-  private pluginsStarting: Promise<void> | null = null;
-  private pluginsWanted = false;
-
-  /** Opens the sealed secrets and starts the plugin programs, once (`deferPluginStart` holds it, and the start's Doctor check, until this call). */
-  startPlugins(): Promise<void> {
-    // An update candidate that is not committed yet runs no plugin program: `activate` starts them then.
-    if (!this.activated) { this.pluginsWanted = true; return Promise.resolve(); }
-    if (!this.pluginsStarting) {
-      // Held with the plugin programs: the start check verifies signatures synchronously, and is only a status view.
-      if (this.options.deferPluginStart) this.checkAtStart();
-      this.pluginsStarting = this.plugins.start().catch((error) => this.log(`plugins: ${(error as Error).message}`));
-    }
-    return this.pluginsStarting;
-  }
-
-  private checkAtStart() {
-    if (this.options.doctor) void this.doctor.run(false).catch(() => this.log("Doctor check failed."));
-  }
-
   activate() {
     if (this.activated) return;
     this.activated = true;
     // Held before anything here can begin a turn (restart recovery does): such a turn waits for the start (`startPending`).
-    if (this.options.deferPluginStart) this.plugins.holdStart(() => void this.startPlugins());
+    this.corePluginWorld.holdOrCheck();
     const marks = new PhaseMarks(this.options.phaseLog, "core activate");
-    if (!this.options.deferPluginStart) this.checkAtStart();
     const slowestBots = new Slowest(5);
     for (const bot of this.bots.values()) {
       const began = performance.now();
@@ -443,7 +420,7 @@ export class Core {
     // Botling 3: only once a window stayed attached to this botlingd (`windowHeld`).
     try { confirmHealthyWhen(options.dataDir, options.app?.windowHeld, undefined, (line) => this.log(line)); } catch (error) { this.log(`self-update: ${(error as Error).message}`); }
     marks.lap("self-update check");
-    if (!this.options.deferPluginStart || this.pluginsWanted) void this.startPlugins();
+    this.corePluginWorld.startIfDue();
     marks.lap("plugins.start call");
     if (options.pluginCatalog?.autoRefresh) this.pluginStore.startup();
     // Checking a wall-clock time every 15 s (rather than sleeping until it) survives the computer

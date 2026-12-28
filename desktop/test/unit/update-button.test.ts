@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
+import type { Command } from "../../src/contract";
 import type { DevInstallView } from "../../src/contract/dev-install";
 
 let dev: DevInstallView;
@@ -12,9 +13,9 @@ let dev: DevInstallView;
 let release: unknown = null;
 let unreadable = false;
 let failInstall = false;
-const sent: any[] = [];
+const sent: Command[] = [];
 const client = {
-  request: async (cmd: any) => {
+  request: async (cmd: Command) => {
     sent.push(cmd);
     if (cmd.type === "updates.check") return release;
     if (cmd.type === "updates.restart") return { restarting: true };
