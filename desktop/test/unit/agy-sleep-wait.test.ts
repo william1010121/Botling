@@ -249,8 +249,8 @@ async function answers(id: string, turn: number, run: number, words: string) {
 const reportOf = (bot: Bot, id: string) => bot.workers.workerViews.get(id)?.report.state;
 const shown = (bot: Bot) => bot.records.filter((record) => record.role === "bot").map((record) => record.text);
 
-// 2026-12-29 (review of 9c7d8b69c): an ordinary worker's report went out too as the tidy's hidden turn: "The sales report is ready: 42." was
-// acknowledged and never shown.
+// 2026-12-29 (review of 9c7d8b69c): an ordinary worker's report went out as the tidy's hidden turn too:
+// "The sales report is ready: 42." was acknowledged and never shown.
 describe("a worker the tidy did not start", () => {
   /** A quit with that worker at work, its tidy turn under way. */
   async function quitting(quitTidyMs: number) {
@@ -318,10 +318,11 @@ describe("a worker the tidy did not start", () => {
       expect(await ask()).toMatchObject({ ok: true });
     }
     const followUp = fixture.workers.at(-1)!;
-    await slept;
-    expect(script.inside.running).toBe(true); expect(bot.tidying).toBe(false);
+    await settled();
     followUp.handlers.onItem(result("MARCH RESULT: 7"));
     await answers(worker.id, 4, 2, "March added: 7.");
+    await slept;
+    expect(script.inside.running).toBe(true); expect(bot.tidying).toBe(false);
     expect(shown(bot)).toContain("March added: 7.");
     expect(reportOf(bot, worker.id)).toBe("acknowledged");
   });
