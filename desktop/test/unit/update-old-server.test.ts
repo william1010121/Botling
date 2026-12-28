@@ -138,7 +138,7 @@ describe("what counts as work", () => {
     const asked: unknown[] = [];
     const work = await serverWork(async (cmd) => {
       asked.push(cmd);
-      if (cmd.type === "chat.snapshot") return { bots: [bot("A", { working: true, subagents: 1, subagentRows: [{ id: "w1", status: "running" }, { id: "w2", status: "completed" }, { id: "w3", status: "waiting" }] }), bot("B", { phase: "tidying" }), bot("C", { phase: "asleep" })] };
+      if (cmd.type === "chat.snapshot") return { bots: [bot("A", { working: true, subagents: 1, subagentRows: [{ id: "w1", status: "running" }, { id: "w2", status: "completed" }, { id: "w3", status: "completed", wait: {} }] }), bot("B", { phase: "tidying" }), bot("C", { phase: "asleep" })] };
       if (cmd.type === "waits.view" && cmd.botId === "A") return { waits: [
         { id: "task:1", kind: "command", on: { type: "command" } },
         { id: "w1", kind: "worker", on: { type: "command" } },

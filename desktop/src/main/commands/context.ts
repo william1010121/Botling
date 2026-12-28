@@ -32,7 +32,7 @@ export interface MainCommandContext {
   appDark(): boolean;
   /** botling.tickets' report drawing script (ticket-report-page.ts). */
   reportPageScript(): string;
-  readonly updater: Pick<Updater, "check" | "download" | "releasePage">;
+  readonly updater: Pick<Updater, "check" | "peek" | "download" | "releasePage">;
   announce(view: UpdateView): UpdateView;
   /** One install request at a time (a release's download and restart). */
   withInstallRequest<T>(action: () => Promise<T>): Promise<T>;

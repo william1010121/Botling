@@ -92,7 +92,7 @@ async function updaterWith(events: string[], quit: () => void = () => {}) {
     on: ((event: string, listener: (value: never) => void) => { listeners.set(event, listener); }) as UpdaterLike["on"],
   };
   let saved: { checkedAt: number; newer: ReturnType<Updater["view"]>["newer"] } | null = null;
-  const updater = new Updater({ current: "4.0.0", updater: fake, unavailable: () => null, enabled: async () => true, load: () => saved, save: (state) => { saved = state; } });
+  const updater = new Updater({ current: "4.0.0", updater: fake, by: "app", enabled: async () => true, load: () => saved, save: (state) => { saved = state; } });
   await updater.check(true);
   return { updater, download: () => updater.download(), fail: (message: string) => listeners.get("error")?.(new Error(message) as never) };
 }

@@ -41,7 +41,8 @@ export async function serverWork(ask: (cmd: Command) => Promise<unknown>, versio
 /** The bot's own running commands, and those a worker that has reported left running (running workers are counted). */
 async function waitingCommands(ask: (cmd: Command) => Promise<unknown>, bot: BotView): Promise<number> {
   const { waits } = await ask({ type: "waits.view", botId: bot.id, peek: true }) as { waits: { id: string; kind: string; on: { type: string } }[] };
-  const counted = new Set(bot.subagentRows.filter((row) => row.status === "running" || row.status === "waiting").map((row) => row.id));
+  // A worker waiting for its job (app_wait) goes on waiting after a restart: not work to hold it for.
+  const counted = new Set(bot.subagentRows.filter((row) => row.status === "running" || row.wait).map((row) => row.id));
   return waits.filter((row) => row.kind === "command" || (COMMANDS.has(row.on.type) && !counted.has(row.id))).length;
 }
 
