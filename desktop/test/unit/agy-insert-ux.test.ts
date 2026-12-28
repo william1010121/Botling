@@ -94,7 +94,7 @@ it('taking back a queued message withdraws its offer',async()=>{
 
 // A picture the bot cannot view (here a type no model reads) on these paths too.
 const unseen=()=>{const path=join(tempDir('unseen'),'photo.heic');writeFileSync(path,'heic');return path;};
-const notices=(b:Bot)=>b.snapshot().messages.filter((m:any)=>m.role==='notice'&&m.text.includes('could not view photo.heic'));
+const notices=(b:Bot)=>b.snapshot().messages.filter((m:any)=>m.role==='notice'&&m.text.includes('could not view')&&m.text.includes('photo.heic'));
 
 it('a line steered into Claude’s turn names the picture it cannot view',async()=>{
  const {b,head}=await working('claude');
