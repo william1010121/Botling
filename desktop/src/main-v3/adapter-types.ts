@@ -7,7 +7,7 @@ import {
 import {
   slotKey, REFUSE_REASON_TEXT, ProtocolEntryEvent,
   type ConnectionState, type Cursor, type MessageOf, type Outcome, type Slot, type StreamId, type Target, type Via,
-  WELCOME_CLIPBOARD_FILES,
+  WELCOME_CLIPBOARD_FILES, WELCOME_ENGINE_UPDATES,
 } from "../protocol";
 import { OLD_SERVICE_MESSAGE } from "../contract/clipboard-image";
 import type { Clock, ConnModel, FeLinkEvent, OutboxItem, PendingView, StoredCursor } from "../fe-link";
@@ -155,7 +155,7 @@ export const IMMEDIATE_NOTICE: ReadonlySet<ConnectionState> = new Set(["history 
 /** The server commands added since 3.x: a 3.x botlingd drops the connection on a frame naming one. */
 const SINCE_4: ReadonlySet<CommandType> = new Set<CommandType>([
   "bot.alwaysAllowed", "bot.alwaysAllowed.remove", "chat.badChart", "chat.htmlData", "chat.htmlRender", "chat.meta", "chat.open", "chat.search",
-  "devInstall.install", "devInstall.view", "doctor.updateClaude", "externalMcp.setBot", "externalMcp.view", "machinePrompts.get", "machinePrompts.set",
+  "devInstall.install", "devInstall.view", "externalMcp.setBot", "externalMcp.view", "machinePrompts.get", "machinePrompts.set",
   "satellites.add", "satellites.aliases", "satellites.content.cancel", "satellites.content.read", "satellites.list", "satellites.remove",
   "satellites.rename", "satellites.retry", "satellites.setFolders", "satellites.setup", "satellites.wake", "skills.apply", "skills.common",
   "skills.setBot", "skills.view", "subbot.discuss", "tabs.bind", "tabs.list", "tickets.pane", "waits.view",
@@ -169,6 +169,7 @@ export const OLD_SERVER_COMMAND_MESSAGE = "Botling's background service is still
  */
 export function oldServerRefusal(cmd: Command, views: Readonly<Record<string, unknown>> | null | undefined, release?: () => string | null): string | null {
   if (views && SINCE_4.has(cmd.type) && Object.keys(views).length === 0 && release?.()?.startsWith("3.")) return OLD_SERVER_COMMAND_MESSAGE;
+  if (cmd.type === "doctor.update" && views?.[WELCOME_ENGINE_UPDATES] !== 1) return OLD_SERVER_COMMAND_MESSAGE;
   return cmd.type === "files.add" && cmd.clipboard && views?.[WELCOME_CLIPBOARD_FILES] !== 1 ? OLD_SERVICE_MESSAGE : null;
 }
 

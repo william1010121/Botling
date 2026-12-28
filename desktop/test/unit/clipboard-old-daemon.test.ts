@@ -14,7 +14,7 @@ import { OLD_SERVER_COMMAND_MESSAGE, oldServerRefusal } from "../../src/main-v3/
 import { ServerClient } from "../../src/main-v3/server-client";
 import { DataDirLock } from "../../src/core/store/data-dir-lock";
 import { attachAnswer } from "../../src/main/editor-host";
-import { decodeFrame, encodeFrame, WELCOME_CLIPBOARD_FILES, type Message } from "../../src/protocol";
+import { decodeFrame, encodeFrame, WELCOME_CLIPBOARD_FILES, WELCOME_ENGINE_UPDATES, type Message } from "../../src/protocol";
 import { FakeClock, FakeServer, flush, react, SERVER_ID, SRV_STREAM } from "./fe-link-harness";
 
 /** `files.add` as the botlingd before staged files checks it (main's contract/commands.ts, frozen). */
@@ -127,6 +127,18 @@ it("asks a server of this release as before, also one whose welcome names no vie
   void client.request({ type: "devInstall.view" });
   await flush();
   expect(server.received.some((m) => m.t === "req" && m.cmd.type === "devInstall.view")).toBe(true);
+});
+
+it("asks only a server that says it knows `doctor.update`, and keeps none for later: 4.0.0 would end the link on it after every reconnect", async () => {
+  const update: Command = { type: "doctor.update", tool: "claude" };
+  const storage = new MemoryFeStorage();
+  const old = await open({ ...NEW, uploads: 1 }, storage, dataDirHeldBy("4.0.0"));
+  await expect(old.client.request(update)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
+  expect(old.server.received.some((m) => m.t === "cmd" && m.cmd.type === "doctor.update")).toBe(false);
+  expect(await stored(storage)).toEqual([]);
+  const now = await open({ [WELCOME_ENGINE_UPDATES]: 1 });
+  await expect(now.client.request(update)).resolves.toMatchObject({ ok: true });
+  expect(now.server.applied.map((a) => (a.cmd as Command).type)).toEqual(["doctor.update"]);
 });
 
 const peek: Command = { type: "waits.view", botId: "b1", peek: true };

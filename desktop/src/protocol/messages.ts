@@ -119,6 +119,8 @@ export const WELCOME_CLIPBOARD_FILES = "clipboardFiles";
  * for it (value: 1; core/model-picture.ts). A window tells the user when a picture needs one and the server lacks it.
  */
 export const WELCOME_MODEL_PICTURES = "modelPictures";
+/** The same for `doctor.update` (value: 1): 4.0.0 has only the command it replaced, and ends the link on this one. */
+export const WELCOME_ENGINE_UPDATES = "engineUpdates";
 
 export const Welcome = msg("welcome", {
   serverId: ServerId,
