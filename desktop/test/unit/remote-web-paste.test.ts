@@ -378,8 +378,8 @@ describe("a long paste on the phone page", () => {
     // One too old to go by itself: the tap says why, and nothing goes.
     m.store.addUnconfirmed({ key: "old-long-0001", hostId: "H1", botId: "B1", op: "chat.send", text: long, at: Date.now() - 30 * 24 * 3_600_000, unknown: true });
     m.host.options.onState?.("live");
-    await until(() => m.get('[data-out="old-long-0001"] .out-btn[title="Send again"]') !== null);
-    click(m.get('[data-out="old-long-0001"] .out-btn[title="Send again"]'));
+    await until(() => m.get('[data-out="old-long-0001"] .out-btn[title="Send again (same request)"]') !== null);
+    click(m.get('[data-out="old-long-0001"] .out-btn[title="Send again (same request)"]'));
     await until(() => m.get(".notice")!.textContent!.includes("8,000 at most"));
     expect(m.host.sends()).toHaveLength(1);
     // Removing the computer forgets what it said.
