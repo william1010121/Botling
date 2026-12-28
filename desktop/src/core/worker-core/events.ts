@@ -62,6 +62,8 @@ export interface RunEnd {
   error: string | null;
   /** Engine code for logs only: claude subtype, Codex turn.status, ACP stopReason. classifyRun never reads it. */
   detail: string;
+  /** The run was to go on in its saved conversation, and it ended before that conversation was open again: nothing reached it. */
+  unopened?: true;
 }
 
 /** What an adapter is handed for one run. Events from a stale handle (an older run, or after the run ended) are ignored. */

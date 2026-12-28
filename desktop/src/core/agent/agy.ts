@@ -27,7 +27,8 @@ export interface AgyConfig {
   /** The app's language now, for words this engine shows the user; absent: English. Its workers inherit it. */
   language?: () => string;
   processStarted?: (pid: number) => void;
-  canStartReport?: () => boolean;
+  /** Whether the report of worker `taskId` may go out in a turn of its own now. */
+  canStartReport?: (taskId: string) => boolean;
   /**
    * Graphic mode for a turn this head starts itself (a worker's report, which never passes the bot's `Delivery.compose`):
    * the graphic reply rule as a note while the bot's graphic mode is on and this head can render HTML, null while off.

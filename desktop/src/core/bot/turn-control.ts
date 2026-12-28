@@ -126,7 +126,7 @@ export class TurnControl {
 
   // ---- TurnBook transitions: the only places `turn` and `queue` are assigned (M7-S54) ----
   /** `turn` waits behind the turn under way (or the tidy): last in line. */
-  enqueue(turn: Turn) { this.queue.push(turn); }
+  enqueue(turn: Turn) { this.queue.push(turn); this.host.headRun.tidyLooksAgain(); }
   /** A message that waits for this head's own work before a model/effort restart goes first in line (`holdForSettings`). */
   enqueueFirst(turn: Turn) { this.queue.unshift(turn); }
   /**

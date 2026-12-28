@@ -1,3 +1,4 @@
+import { ignore } from "../error-text";
 import { reportTag } from "../worker-core";
 import { MARK_ENV } from "../process/leftovers";
 import * as Effect from "effect/Effect";
@@ -85,10 +86,11 @@ export class AgyAcpHead implements HeadAdapter {
   running = false;
   /**
    * `tree`: where its process is spawned (a recorder's tee around the real one); default processTreeAdapter().
-   * `workers`: its bot's member core and worker entry (absent: a core of its own, its items through `onItem`).
+   * `wiring`: its bot's member core and worker entry (absent: a core of its own, its items through `onItem`). `restart`: an
+   * explicit restart's time; its workers go on once this conversation is open, which `taken` tells (until then the next head has it).
    */
   constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: HeadItem): void }, private tree?: ProcessTreeAdapter,
-    private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void } = {}) {}
+    private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void; restart?: { since: number; taken(): void } } = {}) {}
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
   /** Its workers' core, for a plugin's worker (`pluginWorkerPort`); none before it starts or without app workers. */
   get session() { return this.workers; }
@@ -288,11 +290,19 @@ export class AgyAcpHead implements HeadAdapter {
       updateAgyPermissions(this, {sessionId:item.sessionId});
     }
     this.handlers.onItem(item);
+    if (item.kind === "init" && this.workers && this.wiring.restart) {
+      this.wiring.restart.taken();
+      void this.workers.resumeRestarted().catch((error: unknown) => ignore("agy-acp: resuming the workers a restart cut", error));
+    }
+  }
+  /** A restart now would leave a worker's report neither read nor unread. */
+  get restartBlocker(): string | undefined {
+    return this.workers?.showingReport ? "Worker report delivery is uncertain. Inspect the original coordinator conversation before any retry." : undefined;
   }
   private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {
     if (!this.config.worker && agyWorkerRuntimeEnabled()) this.workers = new AgyWorkers(this.config, this.wiring.sink ?? this.handlers.onItem,
       (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); queueMicrotask(() => { void this.drain(); }); },
-      (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
+      (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core, this.wiring.restart?.since);
     this.bridge = new AgyMcpBridge(
       cwd,
       home,
@@ -323,14 +333,16 @@ export class AgyAcpHead implements HeadAdapter {
   }
   private async drain() {
     if (this.sending || this.stopped || this.awaitingSpawn || !this.protocol) return;
-    const request = this.queue[0]; if (!request) return;
-    if (request.taskId && this.config.canStartReport && !this.config.canStartReport()) {
+    if (!this.queue.length) return;
+    // A report that must wait keeps none behind it back (the tidy takes only its own worker's).
+    const request = this.queue.find(q => this.mayGo(q));
+    if (!request) {
       clearTimeout(this.reportTimer);
       this.reportTimer = setTimeout(() => { this.reportTimer = undefined; void this.drain(); }, 100);
       return;
     }
     clearTimeout(this.reportTimer); this.reportTimer = undefined;
-    this.queue.shift();
+    this.queue.splice(this.queue.indexOf(request), 1);
     const reports = request.taskId && request.taskRun !== undefined
       ? this.workers?.beginReportBatch(request.taskId, request.taskRun, this.waitingReports()) ?? [] : [];
     // A stale report is dropped; the bot may be holding its line for it (`reportsWaiting`), so it hears.
@@ -389,10 +401,12 @@ export class AgyAcpHead implements HeadAdapter {
   reportsWaiting(): boolean {
     return !this.stopped && this.queue.some(q => !!q.taskId && q.taskRun !== undefined && !!this.workers?.canReport(q.taskId, q.taskRun));
   }
+  private mayGo({ taskId }: { taskId?: string }): boolean { return !taskId || (this.config.canStartReport?.(taskId) ?? true); }
   private waitingReports() {
     const waiting = new Map<string, number>();
     for (const request of this.queue) {
       if (!request.taskId || request.taskRun === undefined) break;
+      if (!this.mayGo(request)) continue;
       waiting.set(request.taskId, request.taskRun);
     }
     return waiting;

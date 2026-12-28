@@ -94,6 +94,7 @@ export const NOTE_KINDS_BUT_LEADS = {
   NOTE_ADOPTED_RUN: "restart",
   NOTE_CONTINUE: "restart",
   NOTE_RESTART: "restart",
+  NOTE_RESTART_LAST_TOOL: "restart",
   nativeChildRecovery: "restart",
   nativeChildrenLost: "restart",
   restartInterruptedWorkers: "restart",

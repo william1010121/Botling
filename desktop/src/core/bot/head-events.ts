@@ -147,12 +147,13 @@ export class HeadEvents {
 
   // ---- Moved from `Bot` ----
   /** Claude started a turn of its own (a background subagent told it something; `app`: the other head's words it answers). */
-  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background", taskId?: string | null, graphicMode = false): Turn {
-    // While tidying, the app's own turns (a Codex worker's report on the memory file) are the tidy's.
-    const turn = this.newTurn(this.tidying ? "tidy" : origin, "", null);
+  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background", taskId?: string | null, graphicMode = false, hidden = this.tidying): Turn {
+    // While tidying, the app's own turns are the tidy's; a worker's report only if the tidy started that worker, and then always.
+    const turn = this.newTurn(hidden ? "tidy" : origin, "", null);
     // The head gave a report turn graphic mode's rule (it never passes Delivery.compose): its reply is marked the same way.
     if (graphicMode) turn.graphicMode = true;
-    if (this.tidying) turn.onReply = (text) => this.tidyFollowUp?.(text);
+    if (hidden) turn.onReply = (text) => this.tidyFollowUp?.(text);
+    else if (this.tidying) void turn.done.then(() => this.host.headRun.tidyLooksAgain());
     Object.assign(turn, this.host.workers.pluginBehind(taskId));
     turn.head = head;
     turn.sent = true;
@@ -211,7 +212,8 @@ export class HeadEvents {
     if (item.kind === "backgroundTurn") {
       // A Codex worker's report: the app's own turn on the coordinator, which claude-style turns start on their first line.
       if (!this.turn && !this.ignoreResults) {
-        const turn = this.backgroundTurn(head, "background", item.taskId, item.graphicMode === true);
+        const hidden = item.taskId ? [item.taskId, ...(item.otherTaskIds ?? [])].every((id) => this.host.headRun.isTidyWorker(id)) : undefined;
+        const turn = this.backgroundTurn(head, "background", item.taskId, item.graphicMode === true, hidden);
         if (item.taskId) this.host.turns.reportBegan();
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId, ...(item.otherTaskIds ?? []));
@@ -480,7 +482,9 @@ export class HeadEvents {
       turn.onReply?.(status === "done" ? turn.reply.text : "");
       this.turns.settle(turn, status);
       this.settleTurnApprovals();
-      return; // sleep() goes on from here.
+      // sleep() goes on from here; after it (its worker reported late), whatever waits does.
+      if (!this.tidying && turn.reportOf) this.next();
+      return;
     }
     if (status === "done" && turn.catchUp?.length) this.host.recordsBook.markSeen(turn.catchUp, this.engine);
     const raw = turn.reply.text;

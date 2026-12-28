@@ -126,6 +126,11 @@ export interface WorkerAdapter {
   /** What a run under way needs to go on after an explicit restart (kept in its engineData before it is interrupted). */
   restartData?(record: Readonly<WorkerLedgerRecord>): Record<string, unknown>;
   /**
+   * A run an explicit restart cut goes on in its saved conversation from a new process, whatever it was doing
+   * (`WorkerCore.resumeInterrupted`); its `end` says `unopened` when that conversation could not be opened.
+   */
+  readonly resumesAfterRestart?: boolean;
+  /**
    * Its runs go on without this app (a satellite's worker): one found interrupted at load is taken up again as the
    * same run (`WorkerCore.reattach`), never started anew.
    */

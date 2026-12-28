@@ -71,7 +71,7 @@ export class BotWorkers extends BotWorkerWaits {
   /** Codex: workers at work or their reports waiting (the bot stays awake). */
   managedPending = false;
   /** The head's process is gone: nothing it managed is pending. */
-  managedEnded() { this.managedPending = false; }
+  managedEnded() { this.managedPending = false; this.host.headRun.tidyLooksAgain(); }
   /** Subagents whose last line was claude's connection error (1.x's `cutOffByNetwork`). */
   cutOffByNetwork = new Set<string>();
   /** The connection of subagent `id` was lost: the network is what cut it off. */
@@ -488,7 +488,9 @@ export class BotWorkers extends BotWorkerWaits {
    * never the coordinator's turn. Their state is the ledger's (`projectWorker`).
    */
   onWorkerOutput(item: HeadItem) {
-    if (this.shuttingDown && item.kind !== "subagentEnded" && item.kind !== "permissionCancelled") return;
+    if (item.kind === "subagentStarted") this.host.headRun.workerStarted(item.id, item.execution?.run, !!this.workerViews.get(item.id)?.startedBy);
+    // Quitting still tells the tidy of the worker it waits for (`managedPending`).
+    if (this.shuttingDown && item.kind !== "subagentEnded" && item.kind !== "permissionCancelled" && item.kind !== "managedPending") return;
     switch (item.kind) {
       // Each usage's own spend (the core's), never a running total.
       case "usage": if (item.totalCost > 0 || totalTokens(item.tokens) > 0) this.options.usage?.(this.owner.profile.name, item.totalCost, item.tokens); return;
@@ -543,6 +545,7 @@ export class BotWorkers extends BotWorkerWaits {
   /** Whether a Codex or Antigravity head keeps work it must stay awake for (its workers, a report turn to come). */
   onItemPending(pending: boolean) {
     this.managedPending = pending;
+    if (!pending) this.host.headRun.tidyLooksAgain();
     // A line held for a report that will not come goes on.
     if (!this.turn && this.queue.length) this.host.next();
     if (!pending && !this.turn && !this.queue.length) this.scheduleIdle();
@@ -556,6 +559,7 @@ export class BotWorkers extends BotWorkerWaits {
    */
   projectWorker(record: WorkerLedgerRecord, atStart = false) {
     this.workerViews.set(record.id, record);
+    if (!atStart) this.host.headRun.tidyLooksAgain();
     // A chip still in the turn under way (not yet in a reply) is the newest.
     const pending = this.turn?.tasks?.some((task) => task.id === record.id) ? { backgroundTasks: this.turn.tasks } as unknown as ChatRecord : null;
     const projected = projectWorker(this.subagents, pending ? [...this.records, pending] : this.records, record);
@@ -693,7 +697,9 @@ export class BotWorkers extends BotWorkerWaits {
     // No await from here to the send.
     const refused = action.resumeRun === undefined ? null : resumeRefusal(host.listWorkers().find((w) => w.id === nativeId), action.resumeRun);
     if (refused) return { ok: false, reason: refused };
-    return await host.sendToWorker(nativeId, action.text);
+    const sent = await host.sendToWorker(nativeId, action.text);
+    if (sent.ok) holder.headRun.workerFollowedUp(nativeId);
+    return sent;
   }
 
   /** The run a Resume continues (null: none). */

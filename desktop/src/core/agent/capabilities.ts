@@ -39,6 +39,7 @@ export interface EngineCapabilities {
    * Where the app-managed workers of a coordinator on this engine run: `"own-process"` (Claude: one `claude` process per
    * worker, `ClaudeWorkers`, started by the bot) or `"head"` (the Codex thread / Antigravity ACP head hosts them, and the
    * bot reads them through `head.workerHost`). Read from `bot/workers.ts` `workerHost` getter (claude → claudeWorkerHost, else the head).
+   * `"head"` also means a tidy or a handoff waits for the worker it started and its report turn (`bot/head.ts` `maintenance`).
    */
   workersRunIn: "own-process" | "head";
   /** The engine has its own subagent tool whose records the bot tracks (`Task` subagents with `agentID`, restart checkpoints). Codex and Antigravity only have app workers. */
@@ -60,10 +61,8 @@ export interface EngineCapabilities {
   idleSessionEnds: boolean;
   /** The launch config carries the user's allow rules (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
   launchCarriesUserRules: boolean;
-  /** A restart can reconcile the workers that were at work (`bot/restart.ts:390`: Antigravity's cannot, so a restart with managed work pending is blocked). */
+  /** After a restart the workers that were at work go on, or are told to the coordinator (`bot/restart.ts` `restartEntries`; false: managed work pending blocks the restart). */
   restartReconcilesWorkers: boolean;
-  /** A tidy turn stays open while the head still owes a worker report turn (`bot/head.ts:396-404`, Codex's report turns follow on the same thread). */
-  reportTurnFollowsTidy: boolean;
   /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
   keepsConversationRecord: boolean;
   /**
@@ -105,8 +104,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: true, // bot/head.ts:190 (only claude is told apart)
     idleSessionEnds: true, // bot/head.ts cacheCold
     launchCarriesUserRules: true, // bot/workers.ts:324
-    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
-    reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
+    restartReconcilesWorkers: true,
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
     readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
     imagePathAnyType: false, // core/model-picture.ts
@@ -133,8 +131,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: false, // bot/head.ts:186 "Codex refreshes its instructions on resume"
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
-    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
-    reportTurnFollowsTidy: true, // bot/head.ts:404
+    restartReconcilesWorkers: true,
     keepsConversationRecord: false, // bot/head.ts:329
     readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
     imagePathAnyType: true, // core/model-picture.ts
@@ -161,8 +158,7 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     launchPromptFixed: false, // bot/head.ts:187 "agy is given them again on session/load"
     idleSessionEnds: true, // bot/head.ts cacheCold (user decision 2026-12-15: the same as Claude)
     launchCarriesUserRules: false, // bot/workers.ts:324
-    restartReconcilesWorkers: false, // bot/restart.ts:390
-    reportTurnFollowsTidy: false, // bot/head.ts:404
+    restartReconcilesWorkers: true, // each in its own conversation (session/load): worker-core `resumeInterrupted`
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
     readsOwnMemory: false, // bot/decisions.ts:41
     imagePathAnyType: false, // core/model-picture.ts

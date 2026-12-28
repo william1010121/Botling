@@ -18,7 +18,7 @@ import { restartInterruptedAppWorkers, restartInterruptedWorkers } from "../prom
 import { claudeConfigFolder } from "../claude-files";
 import { capabilitiesOf } from "../agent/capabilities";
 import { HEAD_CAPABILITIES } from "../agent/head-adapter";
-import { ownProcessWorker } from "../agent/workers";
+import { isWorkerType, ownProcessWorker } from "../agent/workers";
 import type { Bot } from "../bot";
 import { fromPromise } from "../effect/from-promise";
 import { endTree, type TreeHandle } from "../process/tree";
@@ -168,7 +168,7 @@ export class BotRestart {
   restartRecovery = false;
   restartProviderTurn?: string;
   restartWorkerRecords?: import('../agent/codex').WorkerRecord[];
-  /** The restart's time: its next Codex head checks and resumes the workers its ledger says that restart interrupted. */
+  /** The restart's time: its next Codex or Antigravity head resumes the workers its ledger says that restart interrupted. */
   restartWorkersSince?: number;
   /** The restart's recovery is on: a lost resume starts no new session. */
   recoveryStarted() { this.restartRecovery = true; }
@@ -526,15 +526,20 @@ export class BotRestart {
         prompt:child.prompt,description:child.description,type:child.type})):undefined;
       // Own-process Claude workers end as interrupted by the restart (their ledger says so); the coordinator is told their ids then.
       const claudeWorkers=capabilitiesOf(bot.engine).workersRunIn==="own-process"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
+      // A head that names no workers of its own here: the ledger does, and the next head resumes them.
+      const resumesWorkers=!!bot.head&&!workers&&capabilitiesOf(bot.engine).workersRunIn==="head"&&capabilitiesOf(bot.engine).restartReconcilesWorkers;
       const nativeConfig=bot.head?.nativeConfig;
       const active = !!turn?.open && turn.origin !== "tidy";
       const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy")
         .map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
-      if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
+      // An earlier restart whose workers no head has taken up yet (its coordinator's conversation is not open): handed on with that
+      // restart's own time, so the next app still finds them. Never a Claude bot, which keeps the time for good (`sessionHoldsWork`).
+      const untaken = bot.restartWorkersSince !== undefined && bot.headRun.sessionHoldsWork() ? bot.restartWorkersSince : undefined;
+      if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length && untaken === undefined) return [];
       const blocked = bot.readOnly ? "The conversation store is read-only."
         : bot.settings?.retiringHead ? "The previous head's process tree had not finished. Reconcile the handoff before continuing."
         : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
-        : !capabilitiesOf(bot.engine).restartReconcilesWorkers && bot.managedPending ? "Antigravity worker execution reconciliation is not supported; original worker identities are retained."
+        : !capabilitiesOf(bot.engine).restartReconcilesWorkers && bot.managedPending ? "This engine's workers cannot go on after a restart; original worker identities are retained."
         : bot.head?.restartBlocker ? bot.head.restartBlocker
         : active && bot.head?.capabilities.confirmsRestartTurn && !bot.head.restartTurn ? "Coordinator turn delivery is unconfirmed; reconcile the original thread."
         : workers?.some(w=>w.reportDispatching) ? "Worker report delivery is uncertain. Inspect the original coordinator conversation before any retry."
@@ -542,13 +547,14 @@ export class BotRestart {
         : bot.turn?.steps.some(step=>step.kind==="tool"&&!step.done) ? "A tool call had no confirmed result. Reconcile its outcome before continuing."
         : bot.deferred || bot.paused || bot.claimHold ? "Paused or deferred work needs explicit reconciliation."
         : nativeChildren?.some(child=>!child.agentId) ? "Native child lacks an observed agent ID. Original assignment remains in subagent history; no replacement was started."
-        : bot.subagents.running.some(child=>!ownProcessWorker(child.type)) && !workers?.length && !nativeChildren?.length ? "This child transport has no safe restart contract."
+        : bot.subagents.running.some(child=>!ownProcessWorker(child.type) && !(resumesWorkers && isWorkerType(child.type)))
+          && !workers?.length && !nativeChildren?.length ? "This child transport has no safe restart contract."
         : active && !bot.session.started ? "Provider session creation was not confirmed." : undefined;
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
         continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),...(turn?.report?{report:true as const}:{}),...ticketOf(turn?.ticket),
         ...(active ? chartSnapshot(turn) : {}),
-        blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
+        blocked,restartedAt:untaken ?? Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
   }
 
@@ -680,8 +686,9 @@ export class BotRestart {
     }
     for (const turn of pending) bot.queue.push(turn);
     if (bot.queue.length) bot.next();
-    // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).
-    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (capabilitiesOf(bot.engine).workersRunIn === "head" && restarted.length)) bot.ensureHead();
+    // A Codex or Antigravity head's workers live in it: it starts to check and resume them, and to hand over reports they still owe
+    // (`sessionHoldsWork`: also when a finished worker's report is all that is left).
+    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (headRun && restarted.length) || bot.headRun.sessionHoldsWork()) bot.ensureHead();
   }
 
   /** At the new core's start: go on in the sessions the old core handed over (`--resume`), then what waited. */

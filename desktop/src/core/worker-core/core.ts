@@ -40,6 +40,7 @@ import type {
   CheckpointArgs, CheckpointResult, ChoiceReceipt, HandoffResult, MessageArgs, MessageResult, NotifyResult, ReconcileArgs, ReconcileResult, WorkerCoreOptions,
 } from "./core-types";
 import { MAX_WORDS } from "./core-types";
+import { resumeWords, unresumedReport } from "./resume-interrupted";
 import { settleAtLoad, withWake } from "./settle-at-load";
 
 // Allow Antigravity's 1.5 s graceful stop and 2 s forced stop, plus time to verify the process group.
@@ -276,6 +277,41 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       beforeLaunch?.();
       return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);
+  }
+
+  /**
+   * After an explicit restart, once the coordinator's conversation is open again: each run that restart (at or after
+   * `since`) cut goes on as the same run in its own conversation. One that cannot is reported to its owner as interrupted,
+   * never started over. Then the reports still owed go out; one that already says a run ended is never resumed over.
+   */
+  async resumeInterrupted(since: number): Promise<void> {
+    const cut = [...this.records.values()].filter((r) => r.interruptedBy === "restart" && (r.endedAt ?? 0) >= since
+      && this.adapterOf(r)?.resumesAfterRestart && this.cutUntold(r));
+    await Promise.all(cut.map((r) => this.resumeOrTell(r)));
+    this.redeliver();
+  }
+
+  /** Interrupted, not stopped by anyone since, and its owner has not been told. */
+  private cutUntold(r: WorkerLedgerRecord): boolean {
+    return r.status === "interrupted" && r.engineData.stopped !== true
+      && (r.report.state === "none" || (r.report.state === "pending" && r.report.status === "interrupted"));
+  }
+
+  private async resumeOrTell(r: WorkerLedgerRecord): Promise<void> {
+    const run = r.run;
+    const sent: WorkerSendResult = !r.conversationId ? { ok: false, reason: "It has no saved conversation." }
+      : !this.visible(r) ? { ok: false, reason: "The conversation that started it was replaced." }
+        : await this.resumeRun(r.id, resumeWords(r));
+    if (sent.ok) return;
+    await this.ops.exclusive(r.id, () => {
+      if (this.closed || this.records.get(r.id) !== r || r.run !== run || !this.cutUntold(r)) return;
+      this.options.log(`worker ${r.id} run ${run}: not resumed after the restart (${sent.reason})`);
+      // Still owed to the bot, whichever conversation asks for it (`visible`).
+      r.engineData.outlivedWait = true;
+      r.report = { state: "pending", text: unresumedReport(sent.reason, r.report.text), status: "interrupted", attempts: 0 };
+      this.save();
+      this.deliver(r);
+    }, "wait");
   }
 
   /** R12: an interrupted run whose adapter `reattaches` (a satellite's) takes its events again as the same run (nothing started twice). */

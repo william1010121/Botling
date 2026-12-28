@@ -57,6 +57,8 @@ interface AgyRun {
   offered:Map<string,string>;
   /** A prompt is under way; `text`: the last text block so far (`closed`: the next delta starts another). */
   turn:boolean;text:string;closed:boolean;
+  /** Its conversation is open (ACP named it): before that, nothing has reached it. */
+  opened?:boolean;
   /** Set once the run is held for its background commands; `limit`: the timer of the oldest one still running. */
   held?:boolean;limit?:ReturnType<typeof setTimeout>;
   /** Its model's worker cache window (null: no limit), and when its last turn ended. */
@@ -99,6 +101,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
   get engine(){return this.config.workerEngine ?? 'agy';}
   /** Words go into a run at its next tool result (AgyAcpHead.offerInsert); what it ends before reading opens its next run. */
   readonly steersRunning=true;
+  /** ACP loads a saved conversation in a new process (session/load; a Codex worker: thread/resume). */
+  readonly resumesAfterRestart=true;
   private runs=new Map<string,AgyRun>();
   /** Per worker: words its last run ended before reading. */
   private carried=new Map<string,string[]>();
@@ -205,12 +209,13 @@ export class AgyAcpAdapter implements WorkerAdapter {
       if(waits)this.handOn(record,live.late.splice(0));else this.watch(record.id);
       // Unread words go to its next run (a stopped run's go nowhere: stop() ends it without this).
       if(live.offered.size){this.carried.set(record.id,[...this.carried.get(record.id)??[],...live.offered.values()]);live.offered.clear();}
+      if(record.conversationId&&!live.opened&&(end.how==='exited'||end.how==='error'))end={...end,unopened:true};
       handle.emit({type:'end',end});};
     live.finish=end;
     // An earlier run's waiting line (events after Stop are dropped); a row without one does not change.
     handle.emit({type:'waitingOn',on:null});
-    const carried=this.carried.get(record.id);this.carried.delete(record.id);
-    if(carried?.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
+    const carried=[...this.unread(record),...this.carried.get(record.id)??[]];this.carried.delete(record.id);
+    if(carried.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
     const notify=this.notify, wait=this.wait;
     // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
@@ -344,6 +349,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
       case 'init':
         // A resumed worker must come back in its own conversation.
         if(record.conversationId&&record.conversationId!==item.sessionId)return end({how:'error',finalText:null,error:'Worker changed its saved conversation identity.',detail:'init'});
+        live.opened=true;
+        if(record.engineData.unread!==undefined)live.handle.setEngineData({unread:undefined});
         {const named=!record.conversationId;
         emit({type:'session',conversationId:item.sessionId});
         // A run on Antigravity's default model ("Same as head", no head model): ACP named it just now.
@@ -424,6 +431,16 @@ export class AgyAcpAdapter implements WorkerAdapter {
     this.afterExit(record);
     return {state:'clean'};
   }
+  /** Words an earlier run had not read when a restart cut it (kept until its conversation is open again). */
+  private unread(record:Readonly<WorkerLedgerRecord>):string[]{
+    const unread=record.engineData.unread;
+    return Array.isArray(unread)?unread.filter((words):words is string=>typeof words==='string'):[];
+  }
+  /** Words steered into the run and not read when the restart cuts it: its next start opens with them. */
+  restartData(record:Readonly<WorkerLedgerRecord>):Record<string,unknown>{
+    const unread=[...this.unread(record),...this.carried.get(record.id)??[],...this.runs.get(record.id)?.offered.values()??[]];
+    return unread.length?{unread}:{};
+  }
   private gone(processes:readonly ProcessIdentity[]):boolean {
     if(!processes.length)return false;
     return processes.every(({pid,started})=>{
@@ -468,8 +485,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
 export class AgyWorkers {
   readonly core:WorkerCore;
   private adapter:AgyAcpAdapter;
-  /** `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers. */
-  constructor(config:AgyConfig,emit:(i:HeadItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){
+  /**
+   * `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers.
+   * `restartedAt`: an explicit restart's time; what it cut, and the reports owed, wait for `resumeRestarted`.
+   */
+  constructor(config:AgyConfig,emit:(i:HeadItem)=>void,report:(id:string,text:string,run:number)=>void,
+    factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory,private restartedAt?:number){
     this.adapter=new AgyAcpAdapter(config,factory,{item:emit});
     const acpHome=config.acpHome!;
     // ACP names a new conversation at its start (config.sessionId changes once): the journal always carries the current one.
@@ -483,8 +504,15 @@ export class AgyWorkers {
     this.adapter.wait=(id,args,ask,tool)=>tool?this.core.registerProgress(id,args,{ask}):this.core.registerWait(id,args,{ask});
     this.adapter.host=this.core;
     this.adapter.notify=(id,args)=>({...this.core.notifyOwner(id,args),message:'Sent to your owner. Keep working; an answer, if any, reaches this run at your next tool call.'});
-    this.core.redeliver();
+    if(restartedAt===undefined)this.core.redeliver();
   }
+  /** The coordinator's conversation is open: the workers the restart cut go on in theirs, once. */
+  async resumeRestarted():Promise<void>{
+    const since=this.restartedAt;this.restartedAt=undefined;
+    if(since!==undefined)await this.core.resumeInterrupted(since);
+  }
+  /** A report is being shown in a turn under way: whether the coordinator has read it is not known until that turn ends. */
+  get showingReport():boolean{return this.core.hostedLive.some(id=>this.core.get(id)?.report.state==='dispatching');}
   get hostedLive(){return this.core.hostedLive;}
   get completionDependencies(){return this.core.completionDependencies;}
   /** Workers whose processes are at work, being cleaned up, or failed to be. */

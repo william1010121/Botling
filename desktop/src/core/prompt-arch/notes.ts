@@ -455,6 +455,10 @@ export function monitorUnconfirmed(ids: string): string {
 export const NOTE_RESTART = "(App: The user explicitly approved restarting Botling while work was in progress. Resume only the unfinished authorized work in this same conversation. Preserve the original task scope, research-only boundaries, permissions and cancellations. Do not repeat completed actions or retry any command whose outcome is uncertain. Reconcile existing results first; if evidence is insufficient, report the exact blocker.)";
 
 /** kind: restart */
+export const NOTE_RESTART_LAST_TOOL = "(App: Your last tool call before the restart may or may not have taken effect, and its result may not have reached you. "
+  + "Check the actual state (files, processes, job lists) before you go on. Commands you had left running in the background may have ended with the app.)";
+
+/** kind: restart */
 export const NOTE_CONTINUE = "(App: Botling replaced its core process while you were working, so your last turn was stopped between tool calls. This is the same conversation and your context is intact. Continue exactly where you stopped; do not repeat steps that already finished.)";
 
 /** kind: restart */

@@ -459,7 +459,7 @@ describe("M6 Antigravity execution worker", () => {
         };
       },
     );
-    const record = fake<WorkerLedgerRecord>({ id: "w-1", engine: "agy", conversationId: null });
+    const record = fake<WorkerLedgerRecord>({ id: "w-1", engine: "agy", conversationId: null, engineData: {} });
     adapter.start(record, "Check files.", { workerId: "w-1", run: 1, emit() {}, setEngineData() {} });
     expect(receivedRules).toBe(customRules);
     expect(received[0]).toBe("<role>\nM14_LOOKUP\n</role>");

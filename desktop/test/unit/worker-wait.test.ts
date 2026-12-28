@@ -76,7 +76,7 @@ function app(folder = tempDir("worker-wait"), store = new MemoryStore(), session
   // The real notes of a worker's row (what its check and its app_progress last said), on a stub row.
   const rows = new SubagentBook();
   const row = (id: string) => ({ id, type: "claude-worker", wait: { routine: core?.get(id)?.wait?.routine } });
-  const bot = { engine: "claude" as const, subagents: { get: row, checked: rows.checked.bind(rows), progressed: rows.progressed.bind(rows), notesOf: rows.notesOf.bind(rows) }, workerHostFor: () => core } as Record<string, unknown>;
+  const bot = { engine: "claude" as const, subagents: { get: row, checked: rows.checked.bind(rows), progressed: rows.progressed.bind(rows), notesOf: rows.notesOf.bind(rows) }, workerHostFor: () => core, headRun: { workerFollowedUp() {} } } as Record<string, unknown>;
   const ctx = (parts: Record<string, unknown>): BotContext =>
     Object.create(BotContext.prototype, Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, { value }])));
   const workers = new BotWorkers({} as never, ctx({ members: [bot], log: () => {} }));
