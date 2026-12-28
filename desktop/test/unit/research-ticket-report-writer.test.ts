@@ -15,6 +15,7 @@ import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { CodexSession, type CodexOutput } from "../../src/core/agent/codex";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
+import { workerCacheWindowMs } from "../../src/contract/worker-cache-window";
 import { tempDir, until } from "../helpers";
 
 type Engine = "claude" | "codex" | "agy";
@@ -151,6 +152,24 @@ it("continues the project's writer within the hour, and starts a new one after i
   const fresh = await handoff(writerJob("T-03 Q1"));
   expect(fresh.task_id).not.toBe(first.task_id);
   expect(fresh.continued).toBeUndefined();
+});
+
+// The writer is resumed only while its prompt cache is likely warm, by the follow-up check's window (user decision 2026-12-28).
+it.each([
+  ["continues it 49 minutes after its job by default", {}, 49, true],
+  ["starts fresh 55 minutes after, past the 50-minute default", {}, 55, false],
+  ["starts fresh 11 minutes after, past a saved 10", { "agy/gemini-4-neon": 600 }, 11, false],
+  ["continues it 55 minutes after with No limit saved", { "agy/gemini-4-neon-low": "none" }, 55, true],
+  ["starts fresh 61 minutes after even with No limit saved", { "agy/gemini-4-neon-low": "none" }, 61, false],
+] as const)("report writer and the worker cache window: %s", async (_name, saved, minutes, continued) => {
+  const { adapters, handoff, later } = setup({ ...DEFAULT_REPORT_WRITER }, "none", "taken", { cacheWindowMs: (engine, model) => workerCacheWindowMs(saved, engine, model) });
+  const first = await handoff(writerJob("one"));
+  adapters.agy.end(first.task_id);
+  later(minutes * 60_000);
+  const next = await handoff(writerJob("two"));
+  expect(next.continued ?? false).toBe(continued);
+  expect(adapters.agy.runs.at(-1)).toMatchObject({ id: next.task_id, run: continued ? 2 : 1, words: "two" });
+  expect(next.task_id === first.task_id).toBe(continued);
 });
 
 it("starts a new writer when the setting's engine changed or the last report is not settled", async () => {
