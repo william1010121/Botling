@@ -16,7 +16,7 @@ import { effortForModel } from "../../contract/efforts";
 import { agyChartSelector, AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, checkAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { ACP_TOOLS, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, agyUnsupportedFailure, json, obj, str, type Obj } from "./agy-acp-wire";
+import { ACP_TOOLS, agyUnnamedAction, AGY_CONVERSATION_GONE, AGY_SIGN_IN_FAILURE, agyUnsupportedFailure, json, obj, str, type Obj } from "./agy-acp-wire";
 import { JsonRpcPeer, JsonRpcTimeoutError } from "./jsonrpc-peer";
 import { ignore } from "../error-text";
 
@@ -80,6 +80,8 @@ export class AgyAcpProtocol {
       mcpServers?: Promise<Obj[]>;
       onAllow?: (title: string, args: Obj) => void;
       chartPermission?: (name: string, args: Obj) => boolean | undefined;
+      /** The name "Always allow" rules know this Botling call by; undefined: asked each time (`AgyMcpBridge.ruleTool`). */
+      ruleTool?: (name: string, args: Obj) => string | undefined;
       onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void;
       revoke?: () => void;
     } = {},
@@ -489,7 +491,10 @@ export class AgyAcpProtocol {
     if (str(tool.toolCallId)) { const at = Date.now(); if (this.turnClock?.toolOpened(str(tool.toolCallId), at)) this.liveSpeed(at); }
     const title = bName ? `botling_${bName}` : toolTitle;
     this.approvals.set(requestId, { id: message.id, allow: allow.optionId, deny: deny.optionId, title, input: args });
-    this.emit({ kind: "permission", requestId, tool: str(tool.kind) || "Antigravity tool", summary: title + "\n" + json(input), input: args });
+    // A rule needs the tool ACP itself names (a title can hold the model's words) and the arguments the card shows.
+    const named = toolName && args === input && (toolName !== "call_mcp_tool" || raw.ServerName === "botling");
+    const ruleTool = named ? this.transport.ruleTool?.(chartTool, args) : undefined;
+    this.emit({ kind: "permission", requestId, tool: ruleTool ?? agyUnnamedAction(str(tool.kind)), summary: title + "\n" + json(input), input: args, ...(ruleTool ? {} : { noAlways: true }) });
   }
   answer(requestId: string, allow: boolean) {
     const pending = this.approvals.get(requestId); if (!pending || this.closed) return;

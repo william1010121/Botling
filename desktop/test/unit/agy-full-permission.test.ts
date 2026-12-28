@@ -37,7 +37,7 @@ it('default exact grant still rejects changed arguments and is consumed once',as
 it('full shell uses OS shell, default uses sandbox; cancellation terminates the tracked stub process',async()=>{
  const spawned:any[]=[];
  vi.spyOn(tree,'processTreeAdapter').mockReturnValue({platform:'darwin',verified:true,spawn:(file,args,options)=>{
-  const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()});
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()});
   const terminate=vi.fn(async()=>{queueMicrotask(()=>child.emit('close',0));return {killed:[],forced:false};});spawned.push({file,args,options,child,terminate});return {pid:123,child,terminate} as any;
  }});
  let active=true;const {bridge}=setup(()=>active);const command='fixture command NEVER executed';
@@ -120,7 +120,7 @@ it('finds installed Node from a Finder PATH without importing shell startup or s
 it('keeps repeated concurrent command results on their own bridge cards',async()=>{
  const spawned:any[]=[],items:any[]=[];
  vi.spyOn(tree,'processTreeAdapter').mockReturnValue({platform:'darwin',verified:true,spawn:()=>{
-  const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()});
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()});
   spawned.push(child);return {pid:123,child,terminate:async()=>({killed:[],forced:false})} as any;
  }});
  const {cwd,home}=setup();const bridge=new AgyMcpBridge(cwd,home,undefined,undefined,undefined,()=>true,i=>items.push(i));bridges.push(bridge);bridge.beginTurn();const endpoint=await bridge.start();

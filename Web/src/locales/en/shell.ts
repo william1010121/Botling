@@ -116,7 +116,7 @@ export const shell = {
   "shell.botSettings.primary": "Primary engine",
   "shell.botSettings.primaryHelp": "Who a message goes to unless you pick another in the composer.",
   "shell.botSettings.preview": "Workers: Preview",
-  "shell.botSettings.agyHelp": "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled.",
+  "shell.botSettings.agyHelp": "ACP uses approval cards and app-managed tools. Native agents, workflows and global plugins are disabled.",
   "shell.botSettings.codexHelp": "Workers’ choices are used from the Codex head’s next wake.",
   "shell.alwaysAllowed.title": "Permissions",
   "shell.alwaysAllowed.label": "Always allowed",

@@ -360,7 +360,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
       case 'permission':{
         const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;
         live.approvals.set(nativeId,structuredClone(item.input));
-        return emit({type:'permission',nativeId,tool:item.tool,summary:item.summary,input:item.input});
+        return emit({type:'permission',nativeId,tool:item.tool,summary:item.summary,input:item.input,...(item.noAlways?{noAlways:true}:{})});
       }
       case 'permissionCancelled':{const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;live.approvals.delete(nativeId);return emit({type:'permissionCancelled',nativeId});}
       case 'result':{
@@ -466,7 +466,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
  * Dormant until live validation (agy-capabilities.ts). No production gate is lifted by it.
  */
 export class AgyWorkers {
-  private core:WorkerCore;
+  readonly core:WorkerCore;
   private adapter:AgyAcpAdapter;
   /** `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers. */
   constructor(config:AgyConfig,emit:(i:HeadItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){

@@ -4,7 +4,6 @@ import { NOTE_DECISIONS_SHARED, decisionResolved, historicalChatNote, savedMemor
 import type { Event, MessageView } from "../../contract";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
-import { capabilitiesOf } from "../agent/capabilities";
 import { readMemory, recentChat, RECENT_LINES } from "../briefing";
 import type { Engine } from "../heads";
 import { parseReply, unsupportedRequest, type BotRequest } from "../reply";
@@ -68,16 +67,12 @@ export class BotDecisions {
   }
 
   /**
-   * A <plugin> request from an engine without `asksForPlugins` (Antigravity) is refused: no plugin work starts from
-   * its reply. Everything else goes on: a <component> request reaches Maintainer the way the bot's @Maintainer does
-   * (feedback F77E18F5: every component surface tells every engine to use it), and the app does new bots and projects
-   * itself (asked on a card). <suggest-component> and Maintainer's <component-spec> belong to the built-in plugin
-   * botling.component-studio (replyTags).
+   * Every engine's requests go on alike: a <component> or <plugin> request reaches Maintainer the way the bot's
+   * @Maintainer does (feedback F77E18F5), and the app does new bots and projects itself (asked on a card).
+   * <suggest-component> and Maintainer's <component-spec> belong to the built-in plugin botling.component-studio (replyTags).
    */
   handleRequests(requests: BotRequest[]): BotRequest[] {
-    const blocked: BotRequest[] = capabilitiesOf(this.engine).asksForPlugins ? [] : requests.filter(request => request.kind === "plugin");
-    const supported = requests.filter(request => !blocked.includes(request));
-    return [...blocked, ...(supported.length && this.options.onRequests ? this.options.onRequests(this.owner, supported, this.engine) : supported)];
+    return requests.length && this.options.onRequests ? this.options.onRequests(this.owner, requests, this.engine) : requests;
   }
 
   /** Gives an open question a stable identity, and its options ids (`identifyDecision`). */

@@ -1,6 +1,7 @@
 import { tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
 // Built-in, loopback-only tool transport. No external plugin installation or credentials.
 import { WAIT_TOOLS } from "../worker-core/wait";
+import { agyUnnamedAction } from "./agy-acp-wire";
 import { chartMcpNote, type ChartResources } from "../chart-skill";
 import type { StreamItem } from './stream';
 import { executableEnvironment } from '../process/executable';
@@ -103,6 +104,11 @@ function normalizeFileArgs(name: string, args: Args): Args {
   return {...rest, path:filePath};
 }
 
+/** ACP 1.5.x attaches this UI metadata to a call's rawInput and strips it before tools/call. */
+const CALL_META = ['toolSummary', 'toolAction'];
+/** The local tools under the names every engine's permission rules use (permission-rules.ts). */
+const RULE_NAMES: Partial<Record<string, string>> = { run_command: 'Bash', write_file: 'Write', read_file: 'Read' };
+
 /** Recognize reserved requests before the generic file and component routes. */
 export function agyChartSelector(tool: string, args: Args): string | undefined {
   const values = tool === "read_file" ? [args.path, args.filePath] : tool === "app_component_usage" ? [args.name] : [];
@@ -168,11 +174,10 @@ export class AgyMcpBridge {
     const name = extractBotlingToolName(title);
     const tool = this.tools.find(t=>t.name===name);
     if (!tool) return;
-    // ACP 1.5.x attaches synthetic UI metadata (toolSummary/toolAction) to rawInput but strips it before tools/call.
     const props = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
     const stripMeta = (input: Args): Args => {
       let cleaned: Args | undefined;
-      for (const meta of ['toolSummary', 'toolAction']) {
+      for (const meta of CALL_META) {
         if (meta in input && !(meta in props)) { cleaned ??= { ...input }; delete cleaned[meta]; }
       }
       return cleaned ?? input;
@@ -189,6 +194,18 @@ export class AgyMcpBridge {
     const key = name+':'+canonical(args), list = this.grants.get(key) ?? [];
     list.push(Date.now()+60_000); this.grants.set(key,list);
   }
+  /**
+   * The name "Always allow" rules know a call of this bridge by, as the other engines name theirs; its input fields are the ones
+   * `ruleMatches` reads. undefined (asked each time): not a tool here, a check command (app_wait, app_progress), or arguments
+   * other than the tool's own ones as listed, which could run something else than a rule read (`filePath`, a nested `arguments`).
+   */
+  ruleTool(name: string, args: Args): string | undefined {
+    const tool = this.tools.find(t => t.name === name);
+    if (!tool || WAIT_TOOLS.has(name)) return undefined;
+    const { properties = {}, required = [] } = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
+    if (Object.keys(args).some(key => !Object.hasOwn(properties, key) && !CALL_META.includes(key)) || required.some(key => !Object.hasOwn(args, key))) return undefined;
+    return RULE_NAMES[name] ?? `mcp__botling__${name}`;
+  }
   answer(requestId: string, allow: boolean) {
     const resolve = this.pendingApprovals.get(requestId);
     if (!resolve) return false;
@@ -201,7 +218,8 @@ export class AgyMcpBridge {
     const requestId = `agy-mcp:${randomUUID()}`;
     return new Promise(resolve => {
       this.pendingApprovals.set(requestId, resolve);
-      this.onToolEvent!({kind:'permission',requestId,tool:name,summary:`botling_${name}\n${JSON.stringify(args)}`,input:args});
+      const rule = this.ruleTool(name, args);
+      this.onToolEvent!({kind:'permission',requestId,tool:rule ?? agyUnnamedAction(name),summary:`botling_${name}\n${JSON.stringify(args)}`,input:args,...(rule ? {} : {noAlways:true})});
     });
   }
   /** Words to add to a tool result of the turn under way (`AgyAcpHead.offerInsert`); none: undefined. */
@@ -368,7 +386,7 @@ export class AgyMcpBridge {
       this.grant(`botling_${name}`,args);
       return this.invoke(name,args);
     }
-    if(!full && !grants.length)throw new Error('No matching single-action user approval. Nothing executed.');
+    if(!full && !grants.length)throw new Error('No matching user approval. Nothing executed.');
     grants.shift();this.grants.set(key,grants);
     const epoch=this.epoch;
     if(name==='run_command') {

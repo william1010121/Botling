@@ -90,6 +90,8 @@ export class AgyAcpHead implements HeadAdapter {
   constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: HeadItem): void }, private tree?: ProcessTreeAdapter,
     private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void } = {}) {}
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
+  /** Its workers' core, for a plugin's worker (`pluginWorkerPort`); none before it starts or without app workers. */
+  get session() { return this.workers; }
   get pid() { return this.process?.pid ?? -1; }
   start() {
     if (this.process) throw new Error("ACP process already started.");
@@ -149,6 +151,7 @@ export class AgyAcpHead implements HeadAdapter {
         mcpServers,
         onAllow: (title, args) => this.bridge?.grant(title, args),
         chartPermission: (name, args) => this.bridge?.chartPermission(name, args),
+        ruleTool: (name, args) => this.bridge?.ruleTool(name, args),
         revoke: () => this.bridge?.revoke(),
         onPolicy: (state, message) => {
           if (state === "active") this.bridge?.beginTurn();
@@ -278,7 +281,12 @@ export class AgyAcpHead implements HeadAdapter {
       if (this.restarting) { this.restarting.result = item; return; }
       this.closeInserts();
     }
-    if (item.kind === "init") { this.config.sessionId = item.sessionId; updateAgyPermissions(this, {sessionId:item.sessionId}); }
+    if (item.kind === "init") {
+      const provisional = this.config.sessionId;
+      this.config.sessionId = item.sessionId;
+      if (provisional !== item.sessionId) this.workers?.core.ownerRenamed(provisional, item.sessionId);
+      updateAgyPermissions(this, {sessionId:item.sessionId});
+    }
     this.handlers.onItem(item);
   }
   private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {
@@ -452,7 +460,8 @@ export class AgyAcpHead implements HeadAdapter {
     else if (id.startsWith("agy-mcp:")) this.bridge?.answer(id,allow);
     else this.protocol?.answer(id, allow);
   }
-  allow(_rules: string[]): never { throw new Error("ACP accepts single-action approval only; persistent allow rules are unavailable."); }
+  /** Nothing to hand on: ACP takes no rules, so each call is asked about and the app answers what a rule covers (`BotQuestions.ask`). */
+  allow(_rules: string[]) {}
   // Stop ends the coordinator's turn only: app-managed workers are their own processes and carry on (workers.ts).
   interrupt(): string {
     this.closeInserts();

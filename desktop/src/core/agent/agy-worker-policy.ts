@@ -235,7 +235,7 @@ export function verifyAgy15Signature(path: string) {
 
 /**
  * Client-side permission disposition for ACP 1.5.x (where wire mode stays "default" because mode=yolo was removed).
- * Returns "allow" (auto-approve), "deny" (hard-block unauthorized native tool), or "ask" (show single-action user card).
+ * Returns "allow" (auto-approve), "deny" (hard-block unauthorized native tool), or "ask" (the bot answers: a saved rule, else the approval card).
  */
 export function agy15PermissionAction(params: {
   toolName: string; botlingName: string; autoApp: boolean; isLocalBridge: boolean;

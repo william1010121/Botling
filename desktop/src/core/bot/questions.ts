@@ -48,7 +48,6 @@ export class BotQuestions {
   get profile() { return this.ctx.profile; }
   get engine(): Engine { return this.ctx.engine; }
   get sharesChat(): boolean { return this.ctx.sharesChat; }
-  get singleActionApprovals(): boolean { return this.ctx.singleActionApprovals; }
   add(record: ChatRecord, opts?: { archive?: boolean }) { this.host.add(record, opts); }
 
   // ---- State this class owns (moved from `Bot`; `Bot` keeps an accessor for each) ----
@@ -107,7 +106,7 @@ export class BotQuestions {
     // Before the owner: a worker never waits on another bot for what needs no card.
     const safety = this.answerSafety(head, item, null);
     if (safety === "answered") return true;
-    if (safety !== "card" && !this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    if (safety !== "card" && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return true;
     }
@@ -155,7 +154,7 @@ export class BotQuestions {
     const safe = tidying ? null : this.answerSafety(head, item, turn);
     if (safe === "answered") return;
     // A bare tool name or a 1.x rule ("Bash(npm test)", "Edit(//…)", "WebFetch(domain:…)"): permission-rules.ts.
-    if (safe !== "card" && !this.singleActionApprovals && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
+    if (safe !== "card" && item.tool !== "Monitored command" && item.tool !== "Permissions" && alwaysAllows(this.inEffect, item, this.host.commandFolder)) {
       head.answer(item.requestId, true, item.input);
       return;
     }
@@ -165,7 +164,7 @@ export class BotQuestions {
       return;
     }
     const choices: ChoiceRecord[] = [{ label: "Allow once", recommended: true, action: "allowOnce" }];
-    if (!this.singleActionApprovals && !NEVER_ALWAYS.has(item.tool) && !item.noAlways) choices.push({ label: `Always allow ${item.tool}`, detail: `For ${this.profile.name}, from now on`, recommended: false, action: "alwaysAllow" });
+    if (!NEVER_ALWAYS.has(item.tool) && !item.noAlways) choices.push({ label: `Always allow ${item.tool}`, detail: `For ${this.profile.name}, from now on`, recommended: false, action: "alwaysAllow" });
     choices.push({ label: "Don't allow", recommended: false, action: "deny" });
     // Claude Code asks this itself, bypass or not (an rm on a variable that may be empty, …): the card says so, or it reads as broken permissions.
     const safety = item.safetyCheck ? `\n\nClaude Code's own safety check asks about this even when permissions are bypassed: ${item.safetyCheck.replaceAll("\n", " ")}` : "";
@@ -433,8 +432,8 @@ export class BotQuestions {
       return { accepted: false };
     }
     // What a pick means comes from its action, never its words: anything not an allow refuses.
-    const allow = choice.action === "allowOnce" || (!this.singleActionApprovals && choice.action === "alwaysAllow");
-    const always = !this.singleActionApprovals && choice.action === "alwaysAllow" && !NEVER_ALWAYS.has(approval.tool);
+    const allow = choice.action === "allowOnce" || choice.action === "alwaysAllow";
+    const always = choice.action === "alwaysAllow" && !NEVER_ALWAYS.has(approval.tool);
     clearTimeout(approval.timer);
     this.approvals.delete(messageId);
     record.chosen = index;

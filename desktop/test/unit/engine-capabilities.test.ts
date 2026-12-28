@@ -31,7 +31,6 @@ describe("ENGINE_CAPABILITIES", () => {
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].externalMcpOptIn)).toEqual([true, false, false]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
     expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
-    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].asksForPlugins)).toEqual([true, true, false]);
   });
 
   it("agrees with each WorkerAdapter.steersRunning", () => {
@@ -78,7 +77,6 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
     "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: (e) => e !== "agy" },
     "reportTurnFollowsTidy (head.ts maintenance)": { member: (e) => ENGINE_CAPABILITIES[e].reportTurnFollowsTidy, was: (e) => e === "codex" },
     "keepsConversationRecord (head.ts newSession, settings.ts)": { member: (e) => ENGINE_CAPABILITIES[e].keepsConversationRecord, was: (e) => e === "agy" },
-    "pluginWorkers (workers.ts pluginWorkerPort)": { member: (e) => ENGINE_CAPABILITIES[e].pluginWorkers, was: (e) => e === "claude" || e === "codex" },
     "confirmsRestartTurn (restart.ts retry of a continue; HEAD_CAPABILITIES)": { member: (e) => HEAD_CAPABILITIES[e].confirmsRestartTurn, was: (e) => e === "codex" },
   };
   for (const [name, { member, was }] of Object.entries(replaced)) {
@@ -101,7 +99,6 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
     "runtimeFromSettings (core-process.ts model list stamp)": { member: (e) => ENGINE_CAPABILITIES[e].runtimeFromSettings, was: (e) => e === "agy" },
     "toolResultImages (head.ts, codex-head.ts)": { member: (e) => ENGINE_CAPABILITIES[e].toolResultImages, was: (e) => e === "claude" || e === "codex" },
     "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
-    "singleActionApprovals (bot/context.ts)": { member: (e) => ENGINE_CAPABILITIES[e].singleActionApprovals, was: (e) => e === "agy" },
     "readsOwnMemory (bot/decisions.ts withSavedMemory, bot/delivery.ts wakeLine)": { member: (e) => ENGINE_CAPABILITIES[e].readsOwnMemory, was: (e) => e === "claude" },
     "imagePathAnyType (bot/delivery.ts)": { member: (e) => ENGINE_CAPABILITIES[e].imagePathAnyType, was: (e) => e === "codex" },
     "resumesAfterExit (bot/head-events.ts)": { member: (e) => ENGINE_CAPABILITIES[e].resumesAfterExit, was: (e) => e === "agy" },
@@ -119,8 +116,8 @@ describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons 
 
   it("has a row in this file for every boolean member added by E6 and E10-0 plus the earlier contract flags", () => {
     const known = new Set([
-      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "asksForPlugins",
-      "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
+      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit",
+      "toolTransport", "toolInventoryKeepsSession", "appWorkers", "workersRunIn", "nativeSubagents", "launchPromptFixed",
       "idleSessionEnds", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
       ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
     ]);

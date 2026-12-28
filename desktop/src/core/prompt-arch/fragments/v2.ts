@@ -171,7 +171,7 @@ const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a 
 const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_BLOCKED = `When the app blocks a tool call ("denied by the Claude Code auto mode classifier") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
-const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
+const WORK_BLOCKED_AGY = "By default, tools need the user's approval on a card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result, its conclusion in the first sentence, or say where you are stuck, with a <choices> block when the user must decide.`;
 
 // ---------------------------------------------------------------- state
@@ -236,7 +236,7 @@ function agyEngineText(ctx: PromptContext): string {
     ? (ctx.input.heads?.handoffs
       ? "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents are unavailable, and peer handoffs use the <handoff> protocol in <work>."
       : "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents and peer handoff tags are unavailable.")
-    : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows, global plugins and component/plugin commands are unavailable. Do not substitute another engine silently.";
+    : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows and global plugins are unavailable. Do not substitute another engine silently.";
   return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}. External MCPs (~/.gemini, ~/.claude.json) are isolated; never advise \`claude mcp add\`—use a Claude head's settings or a plugin.`;
 }
 
@@ -369,7 +369,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-no-reply-agy", section: "work", when: isAgy, text: () => WORK_NO_REPLY_AGY, why: "M7 / L-023: Antigravity has no monitor tools." },
   { id: "v2.work-blocked", section: "work", when: isClaude, text: () => WORK_BLOCKED },
   { id: "v2.work-blocked-codex", section: "work", when: isCodex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
-  { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
+  { id: "v2.work-blocked-agy", section: "work", when: isAgy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: whenKind(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.state-memory", section: "state", text: () => STATE_MEMORY },
   { id: "v2.state-auto-memory", section: "state", when: (ctx) => isClaude(ctx), text: () => STATE_AUTO_MEMORY,
@@ -386,46 +386,30 @@ export const V2_FRAGMENTS: Fragment[] = [
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },
   { id: "v2.state-routines", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
   { id: "v2.state-slot", section: "state", when: (ctx) => slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
-  { id: "v2.actions", section: "actions", when: (ctx) => isClaude(ctx) && isHeadKind(ctx),
+  { id: "v2.actions", section: "actions", when: isHeadKind,
     text: (ctx) => lines(
       ACTIONS_INTRO,
       ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
     ),
     why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill. "
+      + "The same for every engine (L-023: each one's app does all of these; an Antigravity bot's <plugin> reaches Maintainer since 2026-12-29). "
       + "Sub bots were removed 2026-12-18 (the user: 「sub bot 感覺可以拿掉了」); <remove-bot> stays." },
   { id: "v2.actions-main", section: "actions", when: whenKind(["mainBot"]),
-    text: (ctx) => lines(
+    text: () => lines(
       ACTIONS_INTRO,
       ...[
         ...ACTIONS_MAIN_CORE,
-        ...(ctx.flags.agy ? [] : [ACTIONS_MAIN_PLUGIN]),
+        ACTIONS_MAIN_PLUGIN,
         ACTIONS_MAIN_INSTALL,
       ].map((line) => `- ${line}`),
     ),
-    why: "B13 / M8 / L-023: Main bot's actions; component tags live in botling.cards skill; Antigravity omits <plugin>, and only Claude has /design." },
+    why: "B13 / M8 / L-023: Main bot's actions, the same for every engine; component tags live in botling.cards skill." },
   { id: "v2.actions-maintainer", section: "actions", when: whenKind(["maintainer"]),
     text: (ctx) => lines(
       "The app does these when a reply asks for them. Component and library tag workflows are in the botling-maintainer skill; general app tags are in the app-actions skill (botling.note).",
       ...[...ACTIONS_MAINTAINER].map((line) => `- ${line}`),
     ),
     why: "B14 / M8 / L-023: Maintainer's library/component resolution tags; only Claude has /design." },
-  { id: "v2.actions-codex", section: "actions", when: (ctx) => isCodex(ctx) && isHeadKind(ctx),
-    text: (ctx) => lines(
-      ACTIONS_INTRO,
-      ...[...askBot(ctx), ...ACTIONS, ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : [])].map((line) => `- ${line}`),
-    ),
-    why: "M7 / L-023: Codex has plugin/install/remove-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
-  { id: "v2.actions-agy", section: "actions", when: (ctx) => isAgy(ctx) && isHeadKind(ctx),
-    text: (ctx) => lines(
-      ACTIONS_INTRO,
-      ...[
-        ...askBot(ctx),
-        ACTIONS_INSTALL,
-        ...(canRemoveBots(ctx) ? [ACTIONS_REMOVE_BOT] : []),
-      ].map((line) => `- ${line}`),
-    ),
-    why: "M7 / L-023: Antigravity refuses <plugin> (asksForPlugins, bot/decisions.ts) and has no /design; @Name, <install> and <remove-bot> stay. "
-      + "Its <component> reaches Maintainer (feedback F77E18F5); component tags live in botling.cards skill." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
   { id: "v2.engine", section: "engine", when: isClaude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work unasked); a page is a local HTML file." },
   { id: "v2.engine-codex", section: "engine", when: isCodex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local." },

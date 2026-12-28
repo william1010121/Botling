@@ -112,7 +112,7 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.botSettings.primary": "主要回覆引擎",
   "shell.botSettings.primaryHelp": "在輸入框未另選引擎時，由此引擎接收訊息。",
   "shell.botSettings.preview": "Worker 預覽",
-  "shell.botSettings.agyHelp": "ACP 透過單次批准卡與 App 管理的工具運作。原生代理、工作流程與全域外掛皆已停用。",
+  "shell.botSettings.agyHelp": "ACP 透過批准卡與 App 管理的工具運作。原生代理、工作流程與全域外掛皆已停用。",
   "shell.botSettings.codexHelp": "Codex head 下次喚醒時會套用 Worker 設定。",
   "shell.alwaysAllowed.title": "權限",
   "shell.alwaysAllowed.label": "永遠允許",

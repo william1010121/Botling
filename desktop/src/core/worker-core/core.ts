@@ -135,6 +135,17 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     }
   }
 
+  /**
+   * The coordinator's conversation `from` goes by `to` now: ACP names a new one only at its `init`, and a plugin's worker may have
+   * started before that. Its workers stay its own (`visible`).
+   */
+  ownerRenamed(from: string, to: string): void {
+    const own = [...this.records.values()].filter((r) => r.ownerSessionId === from);
+    if (!own.length) return;
+    for (const r of own) { r.ownerSessionId = to; this.shown.delete(r.id); }
+    this.save();
+  }
+
   /** Every record to `projected` once (the bot's projections at start, after an import or a restart). */
   projectAll(): void { this.project(true); }
   private emit(item: HeadItem) { this.options.sink.item(item); }

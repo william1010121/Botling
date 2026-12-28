@@ -38,7 +38,7 @@ describe("HeadAdapter: capability table per class", () => {
     { member: "offerInsert()", claude: false, codex: false, agy: true, read: (head) => typeof head.offerInsert === "function" },
     { member: "withdrawInsert()", claude: false, codex: false, agy: true, read: (head) => typeof head.withdrawInsert === "function" },
     { member: "groupConfirmedGone()", claude: false, codex: false, agy: true, read: (head) => typeof head.groupConfirmedGone === "function" },
-    // bot/workers pluginWorkerPort: `head instanceof CodexHead` → `head.session.core`
+    // bot/workers pluginWorkerPort: `head instanceof CodexHead` → `head.session.core` (Antigravity's comes with its start: agy-plugin-workers.test.ts)
     { member: "session.core", claude: false, codex: true, agy: false, read: (head) => !!head.session?.core },
     // restart restartEntries: Codex's restart facts, claude's launch config
     { member: "restartWorkers", claude: false, codex: true, agy: false, read: (head) => Array.isArray(head.restartWorkers) },
@@ -66,6 +66,10 @@ describe("HeadAdapter: capability table per class", () => {
     expect(all.agy.groupConfirmedGone?.()).toBe(true);
     expect(all.claude.retiring).toBeUndefined();
     expect(all.codex.retiring).toBeUndefined();
+  });
+
+  it("Antigravity takes the bot's rules too (nothing to do): taking one back hands every running head the new list", () => {
+    expect(() => (all.agy as AgyAcpHead).allow([])).not.toThrow();
   });
 
   it("claude's nativeConfig is the config it was launched with", () => {

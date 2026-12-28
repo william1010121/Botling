@@ -24,8 +24,8 @@ function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=
 it('worker tools launch only dedicated ACP sessions and forward permission/refusal/report identity',async()=>{
  const h=harness(),accepted=await h.m.tool('app_handoff',{instructions:'research only',name:'probe'});const id=accepted.task_id,w=h.starts[0]!;
  expect(w.config).toMatchObject({worker:true,resume:false});expect(w.config.systemPrompt).toContain('Never start subagents or workers');
- w.h.onItem({kind:'permission',requestId:'acp:1',tool:'write',summary:'write file',input:{path:'x'}});
- expect(h.events.at(-1)).toMatchObject({requestId:`worker:${id}:1:1`,workerId:id});expect(w.answers).toEqual([]);
+ w.h.onItem({kind:'permission',requestId:'acp:1',tool:'write',summary:'write file',input:{path:'x'},noAlways:true});
+ expect(h.events.at(-1)).toMatchObject({requestId:`worker:${id}:1:1`,workerId:id,noAlways:true});expect(w.answers).toEqual([]);
  h.m.answer(`worker:${id}:1:1`,false,{path:'x'});expect(w.answers[0]).toEqual(['acp:1',false,{path:'x'},undefined]);
  w.h.onItem({kind:'init',sessionId:'11111111-2222-4333-8444-555555555555'});w.h.onItem({kind:'result',ok:false,text:'operation refused',error:'Antigravity stopped: permission_denied',subtype:'permission_denied'});
  await settle();expect(w.stopped).toBe(true);expect(h.reports[0].id).toBe(id);expect(h.reports[0].text).toContain('not acceptance');expect(h.reports[0].text).toContain('status="failed"');

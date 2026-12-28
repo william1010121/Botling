@@ -8,6 +8,11 @@ export type Obj = Record<string, any>;
 export const obj = (v: unknown): Obj => v && typeof v === "object" && !Array.isArray(v) ? v as Obj : {};
 export const str = (v: unknown): string => typeof v === "string" ? v : "";
 export const json = (v: unknown): string => typeof v === "string" ? v : v === undefined ? "" : JSON.stringify(v);
+/**
+ * What an approval card calls an action no rule may cover (`AgyMcpBridge.ruleTool`), by ACP's kind for it ("execute", "other")
+ * or its tool. No "Always allow" entry reads like this, so none ever answers it: such an action is asked about each time.
+ */
+export const agyUnnamedAction = (kind: string): string => `Antigravity action${kind ? ` (${kind})` : ""}`;
 export type Pending = { method: string; reply: Deferred.Deferred<Obj, Error> };
 /**
  * What `session/load` says when the conversation is not in this profile's GEMINI_HOME (ACP error -32002), as the head's

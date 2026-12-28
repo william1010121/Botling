@@ -149,12 +149,13 @@ describe("prompts: what each engine is told", () => {
     expect(single.headsRule).toBe("");
   });
 
-  it("tells an agy main bot about <new-bot> and <new-project> (the app does them), and no head about tags the app refuses it", () => {
+  it("tells an agy main bot about <new-bot> and <new-project> (the app does them), every head about <plugin>, and none about <component> (the cards skill has it)", () => {
     for (const role of ["main", "manager", "bot"] as const) {
       const { system } = botPrompts({ profile: { name: "Probe", role, folder: "/fixture", memoryPath: ".bot/memory.md", job: role === "bot" ? "Read news" : null }, engine: "agy" });
       expect(system.includes("<new-project folder="), role).toBe(role === "main");
       expect(system.includes("<new-bot name="), role).toBe(role === "main");
-      expect(system, role).not.toMatch(/<(component|plugin)[ >]/);
+      expect(system, role).toContain("<plugin>what is wanted</plugin>");
+      expect(system, role).not.toMatch(/<component[ >]/);
     }
   });
 
