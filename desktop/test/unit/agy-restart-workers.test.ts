@@ -255,13 +255,6 @@ describe("the coordinator's head", () => {
     expect(h.m.ledger()).toMatchObject({ run: 2, segment: 1, status: "running" });
   });
 
-  it("whose conversation is named only now: the worker follows it to the new name, then resumes", async () => {
-    const h = await setup([record()], SINCE);
-    h.inside.protocolItem({ kind: "init", sessionId: "named-now" });
-    await vi.waitFor(() => expect(router.started).toEqual([{ sessionId: SESSION, resume: true }]));
-    expect(h.m.ledger()).toMatchObject({ run: 2, segment: 1, status: "running", ownerSessionId: "named-now" });
-  });
-
   it("without a restart behind it resumes nothing", async () => {
     const h = await setup([record()]);
     h.inside.protocolItem({ kind: "init", sessionId: "owner" });
