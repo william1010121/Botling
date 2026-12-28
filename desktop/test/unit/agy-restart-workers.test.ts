@@ -163,7 +163,7 @@ describe("a worker the restart cut", () => {
     await second.workers.resumeRestarted();
     expect(second.reports).toMatchObject([{ id: TASK, run: 2, text: expect.stringContaining('status="interrupted"') }]);
     expect(second.reports[0]!.text).toContain("no saved conversation");
-    // The coordinator can read it as any report.
+    // The coordinator reads it like other reports.
     expect(second.workers.beginReport(TASK, 2)).toBe(true);
   });
 

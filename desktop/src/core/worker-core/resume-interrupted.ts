@@ -22,6 +22,7 @@ export function resumeWords(r: Pick<WorkerLedgerRecord, "instructions" | "report
 /** The report of a run that could not go on. `cut`: the interrupted report it had, whose other words nobody has read. */
 export function unresumedReport(reason: string, cut: string | null): string {
   const why = reason.trim().replace(/[.\s]+$/, "");
-  const lead = `Interrupted when the app restarted, and the app could not resume it: ${why}. Nothing was replayed. What it had already done may be in place: check that before you give the rest to a worker.`;
+  const lead = `Interrupted when the app restarted, and the app could not resume it: ${why}. Nothing was replayed. `
+    + `What it had already done may be in place: check that before you give the rest to a worker.`;
   return [lead, besidesInterrupted(cut)].filter(Boolean).join("\n\n").slice(0, REPORT_LIMIT);
 }
