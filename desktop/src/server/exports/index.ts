@@ -13,10 +13,16 @@
 //     commit, a component's saved data, which the bot is told to read from chat.json);
 //   - at turn end (`turnEnded`, or `feed` with the core's `turn.finished`): at once, after the bot's writes in flight
 //     have committed;
-//   - at `close`: what waits for a timer, and what failed last time;
+//   - at `close`: what waits for a timer, is queued or under way, and what failed last time;
 //   - at start (`start`): every export whose file differs from server.db (missing, older, or edited by hand) is
 //     rewritten, one bot per event loop turn, so front ends are answered meanwhile.
 // A file is rewritten only when its content changed since this exporter last wrote or checked it.
+//
+// How: a multi-MB chat.json takes 100 ms and more to read back, parse, write as JSON and hash, so an export does it in
+// pieces and gives the event loop a turn every `EXPORT_SLICE_MS`. Exports run one at a time, in the order asked (so
+// one bot's never overlap or land out of order). The rows are read in one synchronous transaction, and each file is
+// written in one synchronous step, so no half-written file is ever left to wait for. `close` cannot wait: it redoes what
+// is queued or under way in one piece, and the export it overtook writes nothing more.
 //
 // The files are derived: nothing in Botling reads them back, and server.db stays the source of truth. A part that
 // server.db has never stored is not exported (2.x would not have written its file either), except that an emptied chat
@@ -26,7 +32,7 @@
 // growing step log from rows on every debounce costs far more than the index. Because subagents.json is written directly
 // instead of through `SubagentStore`, removing a subagent no longer deletes any leftover subagents/<id>.jsonl on disk,
 // and an old-format subagents.json is overwritten in place without creating a .bak file.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, type Hash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Event as ContractEvent } from "../../contract";
@@ -36,7 +42,7 @@ import { slowPerf } from "../../core/perf-slow";
 import { readJSON, type ChatFile } from "../../core/store/bot-store";
 import { HISTORY_LIMIT } from "../../core/store/records";
 import { INDEX_FORMAT, indexEntry } from "../../core/store/subagent-store";
-import { readCommittedBot, type CommittedBot, type CommittedPart } from "../botstore";
+import { readCommittedRows, type CommittedPart, type CommittedRows } from "../botstore";
 import { systemClock, type Clock, type TimerHandle } from "../live/clock";
 import type { Db } from "../store/sqlite";
 
@@ -46,6 +52,10 @@ export type ExportFile = (typeof EXPORT_FILES)[number];
 
 export const EXPORT_DEBOUNCE_MS = 500;
 export const EXPORT_TURN_DEBOUNCE_MS = 5_000;
+/** How long an export works before it gives the event loop a turn. */
+export const EXPORT_SLICE_MS = 8;
+/** About how much text is encoded and hashed at a time. */
+const PIECE_CHARS = 64 * 1024;
 
 export interface BotExportsOptions {
   /** A read connection to server.db (opened once, closed by `close`). */
@@ -54,6 +64,8 @@ export interface BotExportsOptions {
   debounceMs?: number;
   /** The window while a turn of the bot runs. */
   turnDebounceMs?: number;
+  /** `EXPORT_SLICE_MS` (tests: 0 gives the event loop a turn at every step). */
+  sliceMs?: number;
   /** Resolves once bot `botId`'s writes submitted so far have committed (`DbBotStores.settled`). */
   settled?: (botId: string) => Promise<void>;
   /** An export that failed (the next commit or turn end tries again). */
@@ -64,18 +76,71 @@ export interface BotExportsOptions {
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/** A job written as steps: it may be left waiting at any `yield`, and is never left holding anything open there. */
+type Steps<T> = Generator<void, T, void>;
+
+/** Runs `steps` to their end in one piece. */
+function runAtOnce<T>(steps: Steps<T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** The same, giving the event loop a turn whenever `sliceMs` passed since the last one. `stretch`: the work since then. */
+async function runInSlices<T>(steps: Steps<T>, sliceMs: number, stretch: (ms: number) => void): Promise<T> {
+  let since = performance.now();
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    const worked = performance.now() - since;
+    stretch(worked);
+    if (worked < sliceMs) continue;
+    await new Promise((next) => setImmediate(next));
+    since = performance.now();
+  }
+}
+
+/** A JSON array's UTF-8 bytes in pieces (the bytes `JSON.stringify` of the whole array gives), and their SHA-256. */
+class JsonArray {
+  readonly pieces: Buffer[] = [];
+  private readonly hash: Hash = createHash("sha256");
+  private text = "[";
+  private count = 0;
+
+  /** `json`: the next entry's `JSON.stringify`. */
+  add(json: string | undefined): void {
+    this.text += `${this.count++ ? "," : ""}${json ?? "null"}`;
+    if (this.text.length >= PIECE_CHARS) this.cut();
+  }
+
+  /** Closes the array; its digest. */
+  end(): string {
+    this.text += "]";
+    this.cut();
+    return this.hash.digest("hex");
+  }
+
+  private cut(): void {
+    const piece = Buffer.from(this.text, "utf8"); // entries are whole, so no character is split
+    this.text = "";
+    this.hash.update(piece);
+    this.pieces.push(piece);
+  }
+}
+
 /**
  * Atomic temp-and-rename write for derived export files (stage beside target with O_EXCL, same-parent rename).
  * Skips fsyncSync/fsyncDir because server.db is the durable source of truth and BotExports.start() repairs stale files.
  */
-function writeDerivedAtomic(file: string, text: string): void {
+function writeDerivedAtomic(file: string, pieces: readonly Buffer[]): void {
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
   const temp = join(dir, `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
-      writeFileSync(fd, text);
+      for (const piece of pieces) writeFileSync(fd, piece);
     } finally {
       closeSync(fd);
     }
@@ -91,8 +156,12 @@ interface BotEntry {
   timer?: TimerHandle;
   /** When `timer` fires (the clock's ms). */
   due?: number;
-  /** The last export threw: `close` tries once more. */
+  /** The last export threw, or one is under way: `close` tries once more. */
   failed?: boolean;
+  /** The export asked for and not yet started: later requests join it. */
+  queued?: { dirtyOnly: boolean; result: Promise<ExportResult | null> };
+  /** The files of the export under way. */
+  running?: readonly ExportFile[];
   /** file → SHA-256 digest of the canonical payload on disk (64 B instead of holding a multi-MB chat string in heap). */
   readonly written: Map<ExportFile, string>;
   /** Files whose committed DB rows changed since their last successful export (CS-19: untouched files are skipped). */
@@ -119,6 +188,8 @@ export class BotExports {
   private readonly hurried = new Set<string>();
   private reader?: Db;
   private closed = false;
+  /** Settles when the last export asked for is over. */
+  private tail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: BotExportsOptions) {
     this.clock = options.clock ?? systemClock;
@@ -165,7 +236,7 @@ export class BotExports {
     entry.due = this.clock.now() + delayMs;
     entry.timer = this.clock.setTimeout(() => {
       entry.timer = undefined;
-      this.tryExport(botId, true);
+      void this.enqueue(botId, true);
     }, delayMs);
   }
 
@@ -195,7 +266,7 @@ export class BotExports {
     const entry = this.entry(botId);
     if (!entry || this.closed) return null;
     if (entry.timer) { this.clock.clearTimeout(entry.timer); entry.timer = undefined; }
-    return this.tryExport(botId, entry.tracked);
+    return this.enqueue(botId, entry.tracked);
   }
 
   /** The core's contract events: a turn's start and end. Returns the export of the bot's store it started, if any. */
@@ -228,35 +299,76 @@ export class BotExports {
       const entry = this.entry(botId, directory);
       if (!entry) continue;
       entry.written.clear(); // know nothing: compare with the files themselves
-      const result = this.tryExport(botId);
+      const result = await this.enqueue(botId, false);
       if (result) results.push(result);
     }
     return results;
   }
 
-  /** Exports bot `botId` now, from what server.db committed. Throws what failed. */
-  exportNow(botId: string, directory?: string, dirtyOnly = false): ExportResult {
-    const entry = this.entry(botId, directory);
-    if (!entry) throw new Error(`no data folder known for bot ${botId}`);
-    if (entry.timer) { this.clock.clearTimeout(entry.timer); entry.timer = undefined; }
-    if (this.closed) throw new Error("exports are closed");
+  /** Resolves once no export is queued or under way. */
+  async idle(): Promise<void> {
+    for (let seen: Promise<unknown> | undefined; seen !== this.tail;) await (seen = this.tail);
+  }
+
+  /**
+   * Exports bot `botId` after the exports already asked for, from what is committed when its turn comes. Null: it
+   * failed (reported to `onError`), or the bot was retired or the exports closed meanwhile.
+   */
+  private enqueue(botId: string, dirtyOnly: boolean): Promise<ExportResult | null> {
+    const entry = this.bots.get(botId);
+    if (!entry) return Promise.resolve(null);
+    if (entry.queued) {
+      entry.queued.dirtyOnly &&= dirtyOnly;
+      return entry.queued.result;
+    }
+    const queued = { dirtyOnly } as NonNullable<BotEntry["queued"]>;
+    entry.queued = queued;
+    queued.result = this.tail.then(async () => {
+      entry.queued = undefined;
+      if (this.closed || this.bots.get(botId) !== entry) return null;
+      const stats = { longestMs: 0 };
+      const began = performance.now();
+      try {
+        return await runInSlices(this.steps(botId, entry, queued.dirtyOnly, began, () => ({
+          thread: "main", longestMs: Math.round(stats.longestMs),
+        })), this.options.sliceMs ?? EXPORT_SLICE_MS, (ms) => { stats.longestMs = Math.max(stats.longestMs, ms); });
+      } catch (error) {
+        this.options.onError?.(botId, error);
+        return null;
+      } finally {
+        entry.running = undefined;
+      }
+    });
+    this.tail = queued.result.catch((error: unknown) => ignore("exports: report", error));
+    return queued.result;
+  }
+
+  /** One export, from the read to the files. Throws what failed; null: retired or closed (by `close`) under way. */
+  private *steps(botId: string, entry: BotEntry, dirtyOnly: boolean, began: number,
+    how: () => { thread: string; longestMs?: number }): Steps<ExportResult | null> {
     const files: ExportFile[] = dirtyOnly ? EXPORT_FILES.filter((file) => entry.dirty.has(file)) : [...EXPORT_FILES];
     const written: ExportFile[] = [];
     if (files.length) {
-      const began = performance.now();
       entry.failed = true; // until every file went through (a throw on the way leaves it set)
-      const committed = readCommittedBot(this.reader ??= this.options.openReader(), botId, new Set(files));
+      const committed = readCommittedRows(this.reader ??= this.options.openReader(), botId, new Set(files));
+      // Taken with the read: a commit from here on marks its file again, for the next export.
+      for (const file of files) entry.dirty.delete(file);
+      entry.running = files;
       let failure: unknown;
       for (const file of files) {
         try {
-          if (writeExport(entry, file, committed)) written.push(file);
-          entry.dirty.delete(file);
+          yield;
+          const next = yield* render(file, committed);
+          // Closed (`close` wrote it itself) or retired since the last turn of the event loop: write nothing.
+          if (this.closed || this.retired.has(botId)) return null;
+          if (writeExport(entry, file, next)) written.push(file);
         } catch (error) {
           entry.dirty.add(file); // retry on the next commit or turn end
           failure ??= error;
         }
       }
-      slowPerf("export", began, { botId, files: files.join(","), written: written.join(",") });
+      yield; // so that the last write counts in the log's longest stretch
+      slowPerf("export", began, { botId, files: files.join(","), written: written.join(","), ...how() });
       if (failure) throw failure;
       entry.failed = false;
     }
@@ -265,15 +377,20 @@ export class BotExports {
     return result;
   }
 
-  private tryExport(botId: string, dirtyOnly = false): ExportResult | null {
-    try { return this.exportNow(botId, undefined, dirtyOnly); } catch (error) { this.options.onError?.(botId, error); return null; }
-  }
-
-  /** Writes the exports still waiting for their timer or that failed last, then closes the read connection. */
+  /**
+   * Writes, in one piece, the exports still waiting for their timer or their turn, under way, or that failed last, then
+   * closes the read connection.
+   */
   close(): void {
     if (this.closed) return;
-    for (const [botId, entry] of this.bots) if (entry.timer || entry.failed) {
-      this.tryExport(botId, entry.tracked);
+    for (const [botId, entry] of this.bots) if (entry.timer || entry.queued || entry.running || entry.failed) {
+      for (const file of entry.running ?? []) entry.dirty.add(file); // the one under way writes nothing more
+      const dirtyOnly = entry.tracked && (entry.queued?.dirtyOnly ?? true);
+      try {
+        runAtOnce(this.steps(botId, entry, dirtyOnly, performance.now(), () => ({ thread: "main" })));
+      } catch (error) {
+        this.options.onError?.(botId, error);
+      }
     }
     this.closed = true;
     this.reader?.close();
@@ -296,18 +413,51 @@ export function botExportCallbacks(opened: Map<string, string>, exports: BotExpo
   };
 }
 
-/** What `file` should hold for `committed`, as JSON of its payload; null: leave the file as it is. */
-function wanted(file: ExportFile, committed: CommittedBot, exists: () => boolean): unknown[] | null {
-  const value = file === "chat.json" ? committed.chat : file === "subagents.json" ? committed.subagents : committed.lists[file];
-  if (value !== null) return value;
-  // No rows: never stored, or emptied (DbBotStore keeps no row for an empty chat or subagent index). 2.x writes an
-  // emptied chat as [] and an emptied index as an empty index, so a file that is there is emptied too.
-  return (file === "chat.json" || file === "subagents.json") && exists() ? [] : null;
+/** What an export would write: the file's payload as a JSON array, and that array's digest. */
+interface Rendered {
+  payload: JsonArray;
+  hash: string;
 }
 
-/** Whether the file's text is exactly `text`; false when it is missing or unreadable. */
-function holds(path: string, text: string): boolean {
-  try { return readFileSync(path, "utf8") === text; } catch { return false; }
+/** `committed`'s `file`, a few entries at a time; null: the part has no rows. */
+function* render(file: ExportFile, committed: CommittedRows): Steps<Rendered | null> {
+  const payload = new JsonArray();
+  if (file === "chat.json") {
+    if (!committed.chat) return null;
+    const lines: Array<{ seq: number; json: string | undefined }> = [];
+    for (const read of committed.chat) {
+      const { seq, record } = read();
+      lines.push({ seq, json: JSON.stringify(record) });
+      yield;
+    }
+    for (const line of lines.sort((a, b) => a.seq - b.seq).slice(-HISTORY_LIMIT)) {
+      payload.add(line.json);
+      yield;
+    }
+  } else if (file === "subagents.json") {
+    if (!committed.subagents) return null;
+    for (const read of committed.subagents) {
+      payload.add(JSON.stringify(indexEntry(read() as Record<string, unknown>)));
+      yield;
+    }
+  } else {
+    const list = committed.lists[file];
+    if (!list) return null;
+    for (const item of list()) {
+      payload.add(JSON.stringify(item));
+      yield;
+    }
+  }
+  return { payload, hash: payload.end() };
+}
+
+/** Whether the file's bytes are exactly `pieces`; also whether it spans lines, which no file written here does. */
+function compare(path: string, pieces: readonly Buffer[]): { same: boolean; lines: boolean } {
+  let disk: Buffer;
+  try { disk = readFileSync(path); } catch { return { same: false, lines: false }; }
+  let at = 0;
+  const same = pieces.every((piece) => disk.subarray(at, at += piece.length).equals(piece)) && at === disk.length;
+  return { same, lines: !same && disk.includes(10) };
 }
 
 /** The payload a file on disk holds, as JSON (subagents.json: its entries); undefined when missing or unreadable. */
@@ -322,25 +472,29 @@ function onDisk(path: string, file: ExportFile): string | undefined {
   }
 }
 
-function writeExport(entry: BotEntry, file: ExportFile, committed: CommittedBot): boolean {
+/** Writes `file` when what it should hold changed. One synchronous step: nothing runs between the check and the rename. */
+function writeExport(entry: BotEntry, file: ExportFile, next: Rendered | null): boolean {
   const path = join(entry.directory, file);
   const known = entry.written.get(file);
-  let disk: string | undefined;
-  let diskLoaded = false;
-  const readDisk = () => { if (!diskLoaded) { disk = onDisk(path, file); diskLoaded = true; } return disk; };
-  const value = wanted(file, committed, () => known !== undefined || readDisk() !== undefined);
-  if (value === null) return false;
-  const payload = file === "chat.json" && value.length > HISTORY_LIMIT
-    ? value.slice(-HISTORY_LIMIT)
-    : file === "subagents.json"
-      ? value.map((item) => indexEntry(item as Record<string, unknown>))
-      : value;
-  const text = JSON.stringify(payload);
-  const hash = digest(text);
-  const out = file === "subagents.json" ? `{"format":"${INDEX_FORMAT}","subagents":${text}}` : text;
-  // Nothing known yet (a start): a file holding the very bytes this would write needs no parse to be found current.
-  const current = known ?? (holds(path, out) ? hash : readDisk() !== undefined ? digest(readDisk()!) : undefined);
-  if (hash === current) { entry.written.set(file, hash); return false; }
+  if (next === null) {
+    // No rows: never stored, or emptied (DbBotStore keeps no row for an empty chat or subagent index). 2.x writes an
+    // emptied chat as [] and an emptied index as an empty index, so a file that is there is emptied too.
+    if ((file !== "chat.json" && file !== "subagents.json") || (known === undefined && onDisk(path, file) === undefined)) return false;
+    const empty = new JsonArray();
+    next = { payload: empty, hash: empty.end() };
+  }
+  const { hash } = next;
+  if (hash === known) return false;
+  const out = file === "subagents.json"
+    ? [Buffer.from(`{"format":"${INDEX_FORMAT}","subagents":`), ...next.payload.pieces, Buffer.from("}")]
+    : next.payload.pieces;
+  if (known === undefined) {
+    // Nothing known yet (a start): a file holding the very bytes this would write needs no parse to be found current,
+    // and one on a single line that differs is out of date. Only a file formatted by hand is parsed (a long block).
+    const disk = compare(path, out);
+    const held = disk.lines ? onDisk(path, file) : undefined;
+    if (disk.same || (held !== undefined && digest(held) === hash)) { entry.written.set(file, hash); return false; }
+  }
   writeDerivedAtomic(path, out);
   entry.written.set(file, hash);
   return true;
