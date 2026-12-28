@@ -1,10 +1,13 @@
 // "Always allow" on an Antigravity bot: ACP's request → the protocol and the tool bridge name the call → the bot's card, its rules
 // and their storage (BotQuestions.ask, as for the other engines) → ACP's answer. No agy, no process: frames in, frames out.
-import { afterEach, describe, expect, it } from "vitest";
+import { ChildProcess } from "node:child_process";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bot } from "../../src/core/bot";
 import type { StreamItem } from "../../src/core/agent/stream";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { botPrompts } from "../../src/core/prompts";
@@ -13,9 +16,20 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { drainMicrotasks } from "../helpers/wait-c";
 import { tempDir } from "../helpers";
 
+// The real head checks the installed runtime and helper before it starts; here its process is in memory.
+vi.mock("../../src/core/agent/agy-acp-verify", async (actual) => ({
+  ...await actual<typeof import("../../src/core/agent/agy-acp-verify")>(), verifyAcpRuntime() {},
+}));
+vi.mock("../../src/core/agent/agy-mcp", async (actual) => ({
+  ...await actual<typeof import("../../src/core/agent/agy-mcp")>(), verifyAgyFileHelper() {},
+}));
+
 type Json = Record<string, any>;
 const bots: Bot[] = [], clients: AgyAcpProtocol[] = [];
 afterEach(async () => { clients.splice(0).forEach((client) => client.close()); for (const bot of bots.splice(0)) await bot.shutdown({ tidy: false }); });
+
+const SERVER = { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } };
+const OPTIONS = [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }];
 
 /** A turn under way on an agy bot whose bot.json already holds `saved` as Always allow entries. */
 async function open(saved: string[] = []) {
@@ -35,7 +49,7 @@ async function open(saved: string[] = []) {
   const head = { running: true, answer(id: string, allow: boolean) { if (id.startsWith("agy-mcp:")) bridge.answer(id, allow); else client.answer(id, allow); } };
   void client.send("work", "turn").catch(() => {});
   const reply = async (result: Json) => { client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id)!.id, result }); await drainMicrotasks(); };
-  await reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true }, _meta: { antigravity: { systemPrompt: { append: true } } } } });
+  await reply(SERVER);
   await reply({ sessionId: "s" });
   for (let i = 0; i < 3; i++) await reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
   expect(frames.at(-1)!.method).toBe("session/prompt");
@@ -45,8 +59,7 @@ async function open(saved: string[] = []) {
   /** ACP asks; what came of it: ACP's answer at once ("allow"), or the actions a card offers. */
   const asks = (toolCall: Json) => {
     const id = next++, before = items.length;
-    client.receive({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId: "s", toolCall: { toolCallId: `c${id}`, kind: "execute", ...toolCall },
-      options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+    client.receive({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId: "s", toolCall: { toolCallId: `c${id}`, kind: "execute", ...toolCall }, options: OPTIONS } });
     expect(items.length).toBe(before + 1);
     return (frames.find((f) => f.id === id && f.result)?.result.outcome.optionId as string | undefined) ?? card()!.choices!.map((choice) => choice.action);
   };
@@ -92,6 +105,8 @@ describe("Always allow on an Antigravity bot", () => {
       "nested arguments": call("run_command", { command: "npm test", arguments: { command: "rm -rf x" } }),
       "a missing argument": call("run_command", {}),
       "arguments as text": call("read_file", "a.txt"),
+      "arguments as text, for a tool that needs none": call("app_note_outline", "a.txt"),
+      "an argument named like an inherited property": call("read_file", { path: "a.txt", constructor: "x" }),
       "a check command": call("app_wait", { label: "job", command: "cat x" }),
     };
     for (const [what, toolCall] of Object.entries(vague)) {
@@ -100,7 +115,43 @@ describe("Always allow on an Antigravity bot", () => {
     }
     // The same calls, named: the entries above do cover them.
     expect(t.asks(call("read_file", { path: "a.txt" }))).toBe("allow");
+    expect(t.asks(call("app_note_outline", {}))).toBe("allow");
     expect(t.asks(call("run_command", { command: "ls" }))).toBe("allow");
+    // ACP may also name Botling's tool itself, with no server beside it.
+    expect(t.asks({ name: "botling_read_file", rawInput: { path: "a.txt" } })).toBe("allow");
+  });
+
+  it("the real head gives its protocol the bridge's names", async () => {
+    const dir = tempDir("agy-always-head"), items: StreamItem[] = [];
+    mkdirSync(join(dir, "acp"));
+    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+    const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio: [stdin, stdout, stderr, null, null] as [PassThrough, PassThrough, PassThrough, null, null] });
+    const say = (frame: Json) => { stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`); };
+    const results: Record<string, (params: Json) => Json> = {
+      initialize: () => SERVER, "session/new": () => ({ sessionId: "s" }),
+      "session/set_config_option": ({ configId, value }) => ({ configOptions: [{ id: configId, currentValue: value }] }),
+    };
+    stdin.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString().split("\n").filter(Boolean)) {
+        const { id, method, params } = JSON.parse(line) as Json;
+        const result = results[method]?.(params);
+        if (result) say({ id, result });
+        if (method === "session/prompt") say({ id: 500, method: "session/request_permission", params: { sessionId: "s", toolCall: { toolCallId: "c", kind: "read", ...call("read_file", { path: "a.txt" }) }, options: OPTIONS } });
+      }
+    });
+    const head = new AgyAcpHead({ command: "/never/agy", cwd: dir, acpHome: join(dir, "acp"), sessionId: "new", resume: false },
+      { onItem: (item) => { items.push(item as StreamItem); }, onExit() {} },
+      { platform: "test", verified: true, spawn: () => {
+        queueMicrotask(() => child.emit("spawn"));
+        return { pid: 0, child, gone: () => true, terminate: async () => { child.emit("close", 0, null); return { killed: [], forced: false }; } };
+      } });
+    try {
+      head.start();
+      head.send("work", "turn");
+      const asked = await vi.waitFor(() => { const item = items.find((i) => i.kind === "permission"); expect(item).toBeDefined(); return item; });
+      expect(asked).toMatchObject({ tool: "Read", input: { path: "a.txt" } });
+      expect(asked).not.toHaveProperty("noAlways");
+    } finally { await head.terminate(); }
   });
 
   it("the bridge's own cards follow the same names: a check command never gets Always", async () => {

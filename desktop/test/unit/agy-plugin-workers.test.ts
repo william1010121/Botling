@@ -24,9 +24,9 @@ afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const cor
 
 function open() {
   const dir = tempDir("agy-plugin-workers");
-  const wire = join(dir, "acp.jsonl"), command = join(dir, "agy"), heard = join(dir, "worker-input.jsonl");
+  const wire = join(dir, "acp.jsonl"), command = join(dir, "agy"), heard = join(dir, "worker-input.jsonl"), gate = join(dir, "answer");
   vi.stubEnv("FAKE_CLAUDE_INPUT", heard);
-  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${join(desktop, "test", "fixtures", "chart-agy.mjs")}" "${wire}"\n`, { mode: 0o700 });
+  writeFileSync(command, `#!/bin/sh\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${process.execPath}" "${join(desktop, "test", "fixtures", "chart-agy.mjs")}" "${wire}"\n`, { mode: 0o700 });
   const home = mainProfile(dir).storeDir, folder = join(dir, "plugins", "design-duel");
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, "bot.json"), JSON.stringify({ engine: "agy", heads: { engines: ["agy"] } }));
@@ -52,6 +52,8 @@ function open() {
     main, ask, start: (instructions: string) => ask<{ taskId: string }>("workers.start", { bot: "main", instructions, model: "sonnet" }),
     view: (id: string) => main.workers.workerViews.get(id),
     reports: () => told.mock.calls.filter(([event]) => event === "workerReport").map(([, data]) => data as { taskId: string; run: number; report: string }),
+    /** ACP answers from here on: it names the conversation now, not while a worker is still being started. */
+    named: async () => { writeFileSync(gate, ""); await vi.waitFor(() => expect(main.session.sessionId).toBe(CONVERSATION), within); },
     /** The worker read its task: a message now goes into that run, not before it. */
     atWork: () => vi.waitFor(() => expect(existsSync(heard) ? readFileSync(heard, "utf8") : "").toContain("/slow preview"), within),
     prompts: () => (existsSync(wire) ? readFileSync(wire, "utf8") : "").split("\n").slice(0, -1).map((line) => JSON.parse(line) as { type: string; text: string })
@@ -70,7 +72,7 @@ it("starts a plugin's worker on a sleeping Antigravity bot, takes its messages a
   expect(t.view(taskId)).toMatchObject({ adapter: "claude-process", status: "running", engineData: { model: "sonnet", pluginStarted: true }, startedBy: { plugin: "design-duel" } });
 
   // ACP names the conversation only now: the worker started before stays this conversation's.
-  await vi.waitFor(() => expect(t.main.session.sessionId).toBe(CONVERSATION), within);
+  await t.named();
   expect(provisional).not.toBe(CONVERSATION);
   expect(t.view(taskId)?.ownerSessionId).toBe(CONVERSATION);
   expect(t.main.headRun.sessionHoldsWork()).toBe(true);
@@ -87,10 +89,20 @@ it("starts a plugin's worker on a sleeping Antigravity bot, takes its messages a
   await vi.waitFor(() => expect(t.reports().at(-1)).toMatchObject({ taskId, run: 2, report: expect.stringContaining("second round") }), within);
 }, 60_000);
 
+it("moves every worker started before the id to it, and leaves another conversation's where it was", async () => {
+  const t = open();
+  const ids = [(await t.start("/slow one")).taskId, (await t.start("/slow two")).taskId];
+  const records = t.main.head!.session!.core["records"];
+  records.set("old", { ...structuredClone(records.get(ids[0]!)!), id: "old", ownerSessionId: "another-conversation", status: "done", processes: [] });
+  await t.named();
+  expect(ids.map((id) => t.view(id)?.ownerSessionId)).toEqual([CONVERSATION, CONVERSATION]);
+  expect(records.get("old")?.ownerSessionId).toBe("another-conversation");
+}, 60_000);
+
 it("stops a plugin's worker started before the conversation had its id, with no report", async () => {
   const t = open();
   const { taskId } = await t.start("/slow preview");
-  await vi.waitFor(() => expect(t.main.session.sessionId).toBe(CONVERSATION), within);
+  await t.named();
   expect(await t.ask("workers.cancel", { taskId })).toEqual({ stopped: true });
   expect(t.view(taskId)).toMatchObject({ status: "stopped" });
   expect(t.reports()).toEqual([]);

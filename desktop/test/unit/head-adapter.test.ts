@@ -68,6 +68,10 @@ describe("HeadAdapter: capability table per class", () => {
     expect(all.codex.retiring).toBeUndefined();
   });
 
+  it("Antigravity takes the bot's rules too (nothing to do): taking one back hands every running head the new list", () => {
+    expect(() => (all.agy as AgyAcpHead).allow([])).not.toThrow();
+  });
+
   it("claude's nativeConfig is the config it was launched with", () => {
     expect(all.claude.nativeConfig).toBe((all.claude as ClaudeHead).config);
   });
