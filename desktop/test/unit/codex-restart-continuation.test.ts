@@ -264,6 +264,37 @@ it.each(["interrupted worker", "held report"])("continues in a new thread when t
   if (kind === "held report") expect(f.calls().filter(call => call.text.includes("App worker task IDs interrupted by the restart"))).toEqual([]);
 });
 
+/** Its run was over before the restart: nothing of it is interrupted. */
+const over = (record: any) => {
+  record.status = "done"; delete record.interruptedBy; delete record.recovery;
+  record.report = { state: "acknowledged", text: "seen", status: "done", attempts: 1 };
+};
+
+it.each(["codex", "claude"])("shows an idle Codex head the report a finished %s worker still owes, once and without a message", async (engine) => {
+  const f = fixture();
+  const { a, worker } = await withClaudeWorker(f);
+  const handoff = await send(a, "/worker finished evidence");
+  await finished(a, handoff.turnId);
+  const codex = await until(() => ledgerRecords(f.dir).find(r => r.engine === "codex" && r.report.state === "acknowledged"), { what: "finished Codex worker" });
+  await prepare(a);
+  expect(f.entry()).toMatchObject({ continue: false });
+  editLedger(f.dir, worker.id, over);
+  const owing = engine === "codex" ? codex.id : worker.id;
+  editLedger(f.dir, owing, owes("HELD-REPORT evidence"));
+  const original = f.calls().find(call => call.kind === "coordinator-start")!.thread;
+
+  const b = f.boot();
+  const held = () => f.calls().filter(call => call.text.includes("HELD-REPORT evidence"));
+  await until(() => held().length, { what: "the held report" });
+  await until(() => ledgerRecords(f.dir).find(r => r.id === owing)?.report.state === "acknowledged", { what: "the report settled" });
+  await until(() => b.of("turn.finished")[0], { what: "the report's turn" });
+  const next = await send(b, "/say Message after the restart");
+  expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
+  expect(held()).toMatchObject([{ thread: original, kind: "turn" }]);
+  expect(f.calls().filter(call => call.kind === "coordinator-start")).toHaveLength(1);
+  expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
+});
+
 it.each(["idle", "own turn cut off"])("tells a Codex head once of its Claude worker the restart cut off, tool list unchanged (%s)", async (kind) => {
   const f = fixture();
   const { a, worker } = await withClaudeWorker(f);

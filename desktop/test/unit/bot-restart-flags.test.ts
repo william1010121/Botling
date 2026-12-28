@@ -226,6 +226,14 @@ describe("an Antigravity bot's restart hand-over", () => {
     expect(next.restartEntries()).toEqual([]);
   });
 
+  it.each([["pending", 1], ["acknowledged", 0]])("a finished worker's report (%s) is all that is left: heads started %i", (state, heads) => {
+    const { peek } = rig({ engine: "agy", records: [worker({ status: "done", interruptedBy: undefined, recovery: undefined,
+      report: { state, attempts: 0, status: "done", text: "Finished." } })] });
+    peek.activateStartup();
+    peek.adoptRestart(idle);
+    expect(fixture.heads).toHaveLength(heads);
+  });
+
   it("an adopted restart that left no work hands nothing on", () => {
     const { peek } = rig({ engine: "agy" });
     peek.activateStartup();

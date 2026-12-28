@@ -686,8 +686,9 @@ export class BotRestart {
     }
     for (const turn of pending) bot.queue.push(turn);
     if (bot.queue.length) bot.next();
-    // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).
-    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (capabilitiesOf(bot.engine).workersRunIn === "head" && restarted.length)) bot.ensureHead();
+    // A Codex or Antigravity head's workers live in it: it starts to check and resume them, and to hand over reports they still owe
+    // (`sessionHoldsWork`: also when a finished worker's report is all that is left).
+    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (headRun && restarted.length) || bot.headRun.sessionHoldsWork()) bot.ensureHead();
   }
 
   /** At the new core's start: go on in the sessions the old core handed over (`--resume`), then what waited. */
