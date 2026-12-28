@@ -29,7 +29,10 @@ export async function stopBotlingd(serverDir: string, timeoutMs = STOP_BOTLINGD_
   }
   const until = Date.now() + timeoutMs;
   while (alive(holder.pid)) {
-    if (Date.now() >= until) throw new Error(`Botling's background service (pid ${holder.pid}) did not stop within ${Math.round(timeoutMs / 1000)} s, so nothing was installed. Try again in a minute, or restart this computer.`);
+    if (Date.now() >= until) {
+      const waited = `did not stop within ${Math.round(timeoutMs / 1000)} s, so nothing was installed`;
+      throw new Error(`Botling's background service (pid ${holder.pid}) ${waited}. Try again in a minute, or restart this computer.`);
+    }
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return true;

@@ -89,6 +89,14 @@ both cases. The app's own version stays `3.2.2` (or `4.0.0`); only the tag carri
    did not conclude `success`. A tag pushed before CI is green fails there, before anything is built; once CI is green, re-run
    the failed workflow run (`gh run rerun <id> -R william1010121/Botling`). A manual dispatch that only republishes an earlier
    run's artifacts skips this check.
+
+   **What the gate requires now** (user decision 2026-12-28): every job of `.github/workflows/ci.yml`: the Ubuntu shards (with
+   the release metadata, mechanical, script and shell version checks and the typecheck), the Web checks (on Ubuntu) and the
+   performance budgets. **The Mac tests are not part of it for the time being**: the macOS shards and the Playwright e2e suite
+   are in `.github/workflows/ci-mac.yml`, which still runs on pushes to `main`, pull requests and nightly but blocks nothing.
+   If one of its jobs finishes with a real failure before you publish, do not ignore it. Say in the release report which Mac
+   jobs finished for the released commit. Signing, notarization and the Mac installer checks in `release.yml` are unchanged.
+   To put the Mac tests back into the gate, move those jobs back into `ci.yml`.
 3. The workflow builds, signs, notarizes, verifies and creates a **draft pre-release** with the assets.
 4. Look at the draft, edit the notes, then publish it as a pre-release that is not Latest:
    `gh release edit v4.x.y-v4 -R william1010121/Botling --draft=false --prerelease --latest=false`.

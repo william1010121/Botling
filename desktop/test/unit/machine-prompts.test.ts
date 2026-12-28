@@ -97,6 +97,7 @@ describe("only the user's window may read or write them", () => {
     }
     expect(READ_COMMANDS.has("machinePrompts.get")).toBe(true);
     expect(READ_COMMANDS.has("machinePrompts.set")).toBe(false);
+    expect(COMMAND_ROUTES["machinePrompts.set"]).toMatchObject({ kind: "legacy", replay: "reserveSlot" });
     expect(Command.safeParse({ type: "machinePrompts.set", satelliteId: "../x", text: "a" }).success).toBe(false);
   });
 });
@@ -111,11 +112,11 @@ describe("what runs on this machine is told", () => {
   it("every bot and worker prompt of the three engines gets it, byte for byte as before when empty, and it survives a restart", async () => {
     const dir = tempDir("machine-prompt-core");
     let core = start(dir);
-    const run = (cmd: any) => core.handle(cmd, new AbortController().signal);
+    const run = (cmd: Command) => core.handle(cmd, new AbortController().signal);
     const texts = () => {
       const bot = core.bots.get(MAIN_BOT_ID), profile = bot.profile;
       const options = bot.workers.claudeOptions();
-      const launch = claudeWorkerLaunch(options, { id: "w1", type: null, engineData: {}, startedBy: undefined } as any,
+      const launch = claudeWorkerLaunch(options, foreign<Parameters<typeof claudeWorkerLaunch>[1]>({ id: "w1", type: null, engineData: {}, startedBy: undefined }),
         { command: "claude", cwd: dir, sessionId: "", resume: false, allowedTools: [] }, "session");
       return {
         claudeHead: core.prompts(profile, "claude").system, codexHead: core.prompts(profile, "codex").system, agyHead: core.prompts(profile, "agy").system,

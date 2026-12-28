@@ -22,6 +22,7 @@ folder unchanged).
 - **Open a worker beside the chat.** A click on a worker's row in the right pane shows it in a floating window over the chat, read only, with its state and progress; your chat, scroll position and draft stay as they were.
 - **A machine prompt in Settings.** One text of up to 4,000 characters for this Mac, and one for each SSH satellite, given to every bot and worker that runs on that machine.
 - **An Update button in the sidebar** appears when update checks are on and a newer 4.x release is found, on installs that can update themselves (macOS and the AppImage, not the `.deb`). Quick settings open on the usage rings, with the other switches under "More switches…".
+- Fixed: on macOS, pressing Update now installs the new version — Botling stops its background service before restarting (it asks first when bots or workers are at work).
 - **Faster start.** The window shows as soon as it can be drawn, with your last chat read from disk (read only) until the server is connected.
 - **Bots no longer drive the built-in browser.** The four in-app browser tools and the background page capture were removed. The browser pane stays yours.
 - **Reports and pages are local files.** Bots no longer have the Artifact tool that publishes to claude.ai, and the "Publish as" setting is gone.

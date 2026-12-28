@@ -53,10 +53,11 @@ describe("app_settings: the developer project's head changes the user's app sett
     expect(tabMcpTools([tool], true)).toEqual([]);
     expect(codexWorkerTools([tool]).map((each) => (each as { name: string }).name)).not.toContain("app_settings");
     expect(managedSignature({ extraTools: [tool], tabToolStamp: "x" })).toContain("\"app_settings\"");
-    // The schema lists every Settings page key (43 kinds).
+    // The schema lists every Settings page key (42 kinds).
     const schema = tool.inputSchema as { properties: { change: { properties: { key: { enum: string[] } } } } };
-    expect(schema.properties.change.properties.key.enum).toHaveLength(43);
+    expect(schema.properties.change.properties.key.enum).toHaveLength(42);
     expect(schema.properties.change.properties.key.enum).toContain("claudeBypassPermissions");
+    expect(schema.properties.change.properties.key.enum).not.toContain("resultPublishing");
     // value is typed (a string of JSON text): an untyped property is coerced or refused by some engines' schema paths.
     expect((schema.properties.change.properties as unknown as { value: { type: string } }).value.type).toBe("string");
   });

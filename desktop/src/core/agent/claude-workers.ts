@@ -1,5 +1,4 @@
-import type { ReportRef } from "../worker-core";
-import { isTabTool, tabMcpTools, type TabMcpTool } from "../app-tools/tab-tools";
+import { isTabTool, tabMcpTools } from "../app-tools/tab-tools";
 // Claude's app-managed workers (spec X, now the default): every Claude subagent is a worker of its own, a
 // separate `claude -p` process with its own session, started and steered by the app through the same app tools
 // Codex and Antigravity coordinators use (app_handoff, app_send_message, app_cancel_task). The coordinator's
@@ -16,17 +15,17 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { processStartTime } from "../process/kill-tree";
-import { endTree, type TerminateResult } from "../process/tree";
+import { endTree } from "../process/tree";
 import {
   ClaudeLegacyStore, HEAD_HANDOFF, WorkerCore,
-  type HandoffRequest, type StartedBy, type WorkerCoreFactory, type WorkerCoreOptions, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord,
+  type HandoffRequest, type StartedBy, type WorkerCoreOptions, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord,
 } from "../worker-core";
-import { isBotTool, type BotToolRunner } from "../bot-tools";
+import { isBotTool } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, QUIET_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import { workerCacheUnlimited, workerCacheWindowMs } from "../../contract/worker-cache-window";
 import type { HeadItem } from "./codex";
-import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
+import type { HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import { isHeldWake, LATE_RETRY_MS, type LateHost } from "./late-background";
 import { commandTitles, handOn, heldWords, lateReportText, lateWake, lostNotes, oldestCommand, tellHeld, watchLate, type LateContext } from "../worker-core/claude-late";
@@ -34,7 +33,6 @@ import type { WaitingOn } from "../worker-core/events";
 import { backgroundOutputFile } from "../background-work";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
 import { CLAUDE_WORKER_LIMIT_MAX } from "../../contract/views-settings";
-import type { OrchestrationRules } from "../orchestration/default-rules";
 import { pluginWorkerState, startPluginWorker, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
 import type { WorkerHost, WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
@@ -45,77 +43,9 @@ export {
   CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, CLAUDE_WORKER_TOOLS, CLAUDE_AGENT_GUARD, CLAUDE_WORKER_GUARD,
   CLAUDE_WORKER_POLICY, claudeWorkerPolicy, claudeEffort, loadAgentDefinition, type AgentDefinition,
 } from "./claude-worker-launch";
+import type { ClaudeWorkerHead, ClaudeWorkersOptions } from "./claude-worker-options";
 
-/** What the adapter needs of a worker's process (ClaudeHead; a fake in tests). */
-export interface ClaudeWorkerHead {
-  readonly pid: number;
-  readonly running: boolean;
-  start(): void;
-  send(text: string, uuid: string): void;
-  /** Moves a running foreground command to the background (ClaudeHead `background`). */
-  background?(toolUseId: string): void;
-  answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string): void;
-  /** Replaces the permission rules the app gave it (ClaudeHead `allow`). */
-  allow?(rules: string[]): void;
-  finish(): void;
-  terminate(graceMs?: number): Promise<TerminateResult>;
-  /** Whether its process tree is gone, checked now (absent or undefined: only terminate's answer tells). */
-  gone?(): boolean | undefined;
-}
-
-export interface ClaudeWorkersOptions {
-  reportBatch?(core: WorkerCore, report: ReportRef, text: string): boolean;
-  tabTools?(): TabMcpTool[];
-  /** The app tools these workers get (`appMcp`); absent: `CLAUDE_WORKER_TOOLS`. A satellite's workers get fewer (R10, peer/workers.ts). */
-  workerTools?(): AppToolSpec[];
-  /** claude-workers.json: imported once into the member's ledger; the journal itself when no core is injected. */
-  file: string;
-  /** The member's core (Bot: its worker ledger and projections). Absent: a core of its own over `file`. */
-  core?: WorkerCoreFactory;
-  /** The coordinator's session now (a run's `execution.ownerSessionId`). */
-  ownerSessionId(): string;
-  /** The coordinator head's config now: command, environment, permissions. Null: it cannot start one. */
-  base(): HeadConfig | null;
-  /** The folder workers run in (the host's working folder). */
-  cwd(): string;
-  /** The orchestration rules the workers' own instructions come from, read as each run starts (M7-O04); absent: core's defaults. */
-  rules?(): OrchestrationRules | undefined;
-  /** The app's component-shot command (BOTLING_SHOT_COMMAND); a worker a plugin started, with Bash, is told it in one line. Absent or null: no line. */
-  shotCommand?(): string | null;
-  /** Coordinator bot's name (rendered in `<bot>` for v2 Claude workers). */
-  coordinatorName?(): string;
-  /** The user's instructions for this machine (machine-prompts.ts), read as each worker process starts; absent: none. */
-  machinePrompt?(): string;
-  /** The bot's subagent model (null: the coordinator's model). */
-  subagentModel(): string | null;
-  /** The bot's subagent effort (null: the coordinator's effort). */
-  subagentEffort?(): string | null;
-  /** Plugin folders whose agents/ count as definitions. */
-  pluginDirs?(): string[];
-  processStarted?(pid: number): void;
-  /** How long a worker's process stays after a result for a quick follow-up (default CLAUDE_WORKER_KEEP_ALIVE_MS, 50 minutes). */
-  keepAliveMs?: number;
-  /**
-   * The worker cache window for a worker's Claude model (settings.json `workerCacheWindow`), in ms: when set, its process
-   * stays that long after a result instead of `keepAliveMs`; null (no limit set for the model): `keepAliveMs`.
-   */
-  keepAliveFor?(model: string | null): number | null;
-  /** The window of the late path (a background command's end past it goes to the owner); null: off. Left out: `keepAliveFor`. */
-  lateWindowFor?(model: string | null): number | null;
-  /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
-  settleMs?: number;
-  /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
-  maxRunning?(): number;
-  /** Folders every worker here may also use (`--add-dir`; settings.json `workerExtraDirs`), so a `cd` into a worktree outside the project sticks. Only folders that exist are added. */
-  extraDirs?(): readonly string[];
-  /** The site tools folder these workers may not write (site-tools-guard.ts); none for Maintainer's. */
-  siteToolsFolder?(): string | null | undefined;
-  /** The bot tools (core/bot-tools.ts: the Note and the other app-state tools), answered by this bot; absent: they answer that they are not available. */
-  browser?: BotToolRunner;
-  home?: string;
-  /** The core's log lines (a run's verdict, a failed delivery). */
-  log?(line: string): void;
-}
+export type { ClaudeWorkerHead, ClaudeWorkersOptions } from "./claude-worker-options";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Workers at work at once in their own `claude` processes, unless settings.json says otherwise (each process is a few hundred MB). */

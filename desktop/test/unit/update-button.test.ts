@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestFailed } from "../../src/renderer/client";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
+import type { Command } from "../../src/contract";
 import type { DevInstallView } from "../../src/contract/dev-install";
 
 let dev: DevInstallView;
@@ -14,11 +15,11 @@ let release: unknown = null;
 let unreadable = false;
 let failInstall = false;
 let failOpen = false;
-const sent: any[] = [];
+const sent: Command[] = [];
 /** A failed request as the window's client rejects it: the internal code leads the message. */
 const refused = (message: string) => new RequestFailed({ code: "bad_request", message });
 const fakeClient = () => ({
-  request: async (cmd: any) => {
+  request: async (cmd: Command) => {
     sent.push(cmd);
     if (cmd.type === "updates.check") return release;
     if (cmd.type === "updates.stage") { const view = release as { newer: { version: string } }; return release = { ...view, readyVersion: view.newer.version }; }
