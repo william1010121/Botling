@@ -9,7 +9,7 @@ vi.mock('../../src/core/agent/agy-acp-head',async()=>{const { HEAD_CAPABILITIES 
  running=false;pid=-1;completionDependencies=[];exited=Promise.resolve();answers:any[]=[];
  constructor(readonly config:any,readonly handlers:any){fake.heads.push(this);}
  start(){this.running=true;this.handlers.onItem({kind:'init',sessionId:this.config.sessionId});}
- send(){this.handlers.onItem({kind:'permission',requestId:'acp:1',tool:'botling_write_file',summary:'write allow-marker.txt = ALLOWED',input:{path:'allow-marker.txt',content:'ALLOWED'}});}
+ send(){this.handlers.onItem({kind:'permission',requestId:'acp:1',tool:'Write',summary:'write allow-marker.txt = ALLOWED',input:{path:'allow-marker.txt',content:'ALLOWED'}});}
  answer(...args:any[]){this.answers.push(args);}
  interrupt(){return 'stopped';}
  async terminate(){this.running=false;return {killed:[],forced:false};}

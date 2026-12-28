@@ -18,18 +18,20 @@ vi.mock("../../src/core/agent/agy-mcp", async (actual) => ({
 
 /** The id chart-agy.mjs gives its conversation at session/new: never the one the app made up before it. */
 const CONVERSATION = "11111111-2222-4333-8444-555555555555";
+const within = { timeout: 10_000 };
 const cores: Core[] = [];
-afterEach(async () => { vi.restoreAllMocks(); for (const core of cores.splice(0)) await core.shutdown(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const core of cores.splice(0)) await core.shutdown(); });
 
 function open() {
   const dir = tempDir("agy-plugin-workers");
-  const wire = join(dir, "acp.jsonl"), command = join(dir, "agy");
+  const wire = join(dir, "acp.jsonl"), command = join(dir, "agy"), heard = join(dir, "worker-input.jsonl");
+  vi.stubEnv("FAKE_CLAUDE_INPUT", heard);
   writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${join(desktop, "test", "fixtures", "chart-agy.mjs")}" "${wire}"\n`, { mode: 0o700 });
   const home = mainProfile(dir).storeDir, folder = join(dir, "plugins", "design-duel");
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, "bot.json"), JSON.stringify({ engine: "agy", heads: { engines: ["agy"] } }));
   mkdirSync(join(folder, "dist"), { recursive: true });
-  writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "design-duel", displayName: "Duel", version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "dist/host.mjs", permissions: ["orchestrate"] } }));
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "design-duel", displayName: "Duel", version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "dist/host.mjs", permissions: ["orchestrate", "exec", "files", "bots"] } }));
   writeFileSync(join(folder, "dist", "host.mjs"), "export function activate() {}");
   const fake = coreProcessOptions({ dataDir: dir, outDir: dir, emit() {}, log() {}, node: null, sealer: null, app: null,
     env: { BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: fakeCli, BOTLING_AGY_ACP_PATH: "" } });
@@ -50,11 +52,12 @@ function open() {
     main, ask, start: (instructions: string) => ask<{ taskId: string }>("workers.start", { bot: "main", instructions, model: "sonnet" }),
     view: (id: string) => main.workers.workerViews.get(id),
     reports: () => told.mock.calls.filter(([event]) => event === "workerReport").map(([, data]) => data as { taskId: string; run: number; report: string }),
+    /** The worker read its task: a message now goes into that run, not before it. */
+    atWork: () => vi.waitFor(() => expect(existsSync(heard) ? readFileSync(heard, "utf8") : "").toContain("/slow preview"), within),
     prompts: () => (existsSync(wire) ? readFileSync(wire, "utf8") : "").split("\n").slice(0, -1).map((line) => JSON.parse(line) as { type: string; text: string })
       .filter((row) => row.type === "prompt").map((row) => row.text),
   };
 }
-const within = { timeout: 10_000 };
 
 it("starts a plugin's worker on a sleeping Antigravity bot, takes its messages and reports back to the plugin and the bot", async () => {
   const t = open();
@@ -73,7 +76,8 @@ it("starts a plugin's worker on a sleeping Antigravity bot, takes its messages a
   expect(t.main.headRun.sessionHoldsWork()).toBe(true);
   expect(t.main.head?.session?.core.listWorkers().map((worker) => worker.id)).toEqual([taskId]);
 
-  await vi.waitFor(async () => expect(await t.ask("workers.send", { taskId, message: "bluer please" })).toMatchObject({ run: 1, how: "steered" }), within);
+  await t.atWork();
+  expect(await t.ask("workers.send", { taskId, message: "bluer please" })).toMatchObject({ run: 1, how: "steered" });
   await vi.waitFor(() => expect(t.reports()).toEqual([expect.objectContaining({ taskId, botId: t.main.id, run: 1, startedBy: "design-duel", report: expect.stringContaining("You said: bluer please") })]), within);
   await vi.waitFor(() => expect(t.prompts().join("\n")).toContain(`<app_task_result task_id="${taskId}" run="1"`), within);
   expect(behind[0]).toBe("design-duel");
