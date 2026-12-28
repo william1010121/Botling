@@ -6,7 +6,7 @@ export const RESEARCH_TICKETS_FOLDER = ".bot/tickets";
 /**
  * app_handoff's `group` that makes a worker the project's report writer: it runs on the Report writer setting's engine
  * (whatever the coordinator named) and on the model and effort the coordinator named for that handoff when the core knows
- * them, else the setting's. A handoff to it while the last writer was used within REPORT_WRITER_KEEP_MS, on the same
+ * them, else the setting's. A handoff to it while the last writer was used within REPORT_WRITER_KEEP_MS and its worker cache window, on the same
  * engine, model and effort, continues that writer (core/worker-core); a different choice starts a new one.
  */
 export const REPORT_WRITER_GROUP = "report-writer";

@@ -6,6 +6,7 @@ import { effortForModel } from "../../contract/efforts";
 import { REPORT_WRITER_GROUP, REPORT_WRITER_KEEP_MS } from "../../contract/research-tickets";
 import { capabilitiesOf } from "../agent/capabilities";
 import { ROUTE_MODEL_EFFORT, routeHost, type HandoffArgs } from "./adapter";
+import { refuseColdCache, type RanModelSources } from "./cache-window";
 import type { ChoiceReceipt, HandoffResult, WorkerCoreOptions } from "./core-types";
 import type { WorkerLedgerRecord } from "./ledger";
 import type { WorkerLives } from "./lives";
@@ -25,6 +26,7 @@ export abstract class WorkerChoices {
   protected abstract now(): number;
   protected abstract visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord;
   protected abstract requirePriorReport(r: WorkerLedgerRecord): void;
+  protected abstract ranModelSources(r: WorkerLedgerRecord): RanModelSources;
   abstract sendToWorker(id: string, words: string, from?: string, via?: StartedBy, supersedes?: boolean): WorkerSendResult | Promise<WorkerSendResult>;
   /** The receipt each worker this process handed off got (`receiptOf`); a forgotten record takes its receipt along. */
   protected readonly receipts = new WeakMap<WorkerLedgerRecord, Partial<ChoiceReceipt>>();
@@ -170,8 +172,9 @@ export abstract class WorkerChoices {
   /**
    * One report writer per project: a handoff to it while the last one was at work within REPORT_WRITER_KEEP_MS, on
    * the engine, model and effort this handoff's writer resolves to (user decision 2026-12-15: a different choice starts a
-   * new writer at once), is that writer's next run, so it keeps what it read and wrote. Null: a new writer starts (none
-   * recent, the choice changed, moved, its report not settled yet, or it cannot take words now).
+   * new writer at once), and still inside its model's worker cache window, is that writer's next run, so it keeps what it
+   * read and wrote. Null: a new writer starts (none recent, its cache likely cold, the choice changed, moved, its report
+   * not settled yet, or it cannot take words now).
    */
   protected async continueReportWriter(choice: WriterChoice | null, instructions: string): Promise<HandoffResult | null> {
     const last = [...this.records.values()].filter(r => r.group === REPORT_WRITER_GROUP && this.visible(r) && !r.owner).at(-1);
@@ -180,7 +183,9 @@ export abstract class WorkerChoices {
     if (!choice || !ran || ran.engine !== choice.engine || ran.model !== choice.model || ran.effort !== choice.effort) return null;
     const used = last.status === "running" ? this.now() : last.endedAt ?? last.createdAt;
     if (this.now() - used > REPORT_WRITER_KEEP_MS) return null;
-    try { this.requirePriorReport(last); } catch { return null; }
+    // The follow-up check's own window, saved choices included; "No limit" leaves REPORT_WRITER_KEEP_MS alone.
+    try { refuseColdCache(last, this.now(), this.options.cacheWindowMs, this.ranModelSources(last)); this.requirePriorReport(last); }
+    catch { return null; }
     // Its next run would replace a report not given yet, and a handoff's receipt carries none.
     if (this.runs.unreadReport(last)) return null;
     const sent = await this.sendToWorker(last.id, instructions, "coordinator");

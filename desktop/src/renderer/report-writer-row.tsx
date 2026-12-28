@@ -1,5 +1,5 @@
 // Settings → Models & workers → Special jobs → Report writer: the engine, model and effort of the worker that writes
-// research tickets' reports (settings.json `reportWriter`; core/worker-core continues the same writer within the hour).
+// research tickets' reports (settings.json `reportWriter`; core/worker-core continues a recent writer).
 import type { SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
@@ -22,7 +22,7 @@ export function ReportWriterRow({ client, settings, change, modelBotId, codexMod
   const save = (next: SettingsView["reportWriter"]) => void change({ key: "reportWriter", value: next });
   const fixed = engine === "claude" ? CLAUDE_MODELS : engine === "codex" && discovery?.status !== "ready" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined;
   return (
-    <Row label="Report writer" hint="Writes research tickets’ reports and cards from the workers’ data. Ask in chat for a better redo and that one report uses a stronger model of this engine. The same writer goes on for an hour after its last job; a change here starts a new one.">
+    <Row label="Report writer" hint="Writes research tickets’ reports and cards from the workers’ data. Ask in chat for a better redo and that one report uses a stronger model of this engine. The same writer goes on for up to an hour after its last job, within its model’s worker cache window; a change here starts a new one.">
       <span title={ENGINE_NAMES[engine]} aria-hidden="true"><EngineMark engine={engine} /></span>
       <select aria-label="Report writer's engine" title={ENGINE_NAMES[engine]} value={engine}
         onChange={event => {

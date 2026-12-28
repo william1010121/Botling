@@ -689,7 +689,7 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
     return receipt(sent.run, sent.how);
   }
 
-  private ranModelSources(r: WorkerLedgerRecord): RanModelSources {
+  protected ranModelSources(r: WorkerLedgerRecord): RanModelSources {
     return { receipt: () => this.receipts.get(r)?.model, resolve: model => this.modelId(r.engine, model), fallback: () => this.workerDefault(r.engine)?.model };
   }
 

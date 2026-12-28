@@ -1,7 +1,8 @@
 // The worker cache window (settings.json `workerCacheWindow`, user decision 2026-12-20): per model, how long an idle
 // app-managed worker may wait for a follow-up before its engine's prompt cache is likely cold. Past it the coordinator's
-// app_send_message is refused (a fresh worker with a full brief costs less than re-reading the whole cold context), and
-// a Claude worker's kept-alive process ends then instead of after CLAUDE_WORKER_KEEP_ALIVE_MS.
+// app_send_message is refused (a fresh worker with a full brief costs less than re-reading the whole cold context), a new
+// report writer starts instead of continuing the last one, and a Claude worker's kept-alive process ends then instead of
+// after CLAUDE_WORKER_KEEP_ALIVE_MS.
 //
 // Keys are "<engine>/<model id>" with the model id as the worker runs it (the id Botling passes to `claude`, `codex` or
 // `agy`, e.g. "agy/gemini-helium-high", "claude/opus"). A key whose model id ends in an effort suffix also matches its
