@@ -18,7 +18,7 @@ import { DeviceStore, initHost, roomOfKey } from "../../src/remote/devices";
 import { RemoteGateway } from "../../src/remote/gateway";
 import { HostLink } from "../../src/remote/host-link";
 import { Journal } from "../../src/remote/journal";
-import { MAX_SEND_CHARS, SHORT_SEND_CHARS } from "../../src/remote/limits";
+import { MAX_SEND_BYTES, MAX_SEND_CHARS, sendBytes, SHORT_SEND_CHARS } from "../../src/remote/limits";
 import { RemoteApp } from "../../web-remote/src/app";
 import { HostConnection, pair, type Pairing } from "../../web-remote/src/client";
 import { MemoryKeyValue, PageStore } from "../../web-remote/src/store";
@@ -184,6 +184,20 @@ describe("a long message from the phone, to a real computer", () => {
     await app.sendMessage();
     await delivered(quoted);
   }, 180_000);
+
+  it("takes the most bytes a message may be through every frame to the engine, and not one more", async () => {
+    const head = "limit-probe " + "\u001b".repeat(40_000);
+    const tail = "\n\n/say ok";
+    const full = head + "b".repeat(MAX_SEND_BYTES - sendBytes(head + tail)) + tail;
+    expect(sendBytes(full)).toBe(MAX_SEND_BYTES);
+    expect(full.length).toBeLessThanOrEqual(MAX_SEND_CHARS);
+    type(`b${full}`);
+    expect(get(".composer .paste-over")!.textContent).toContain("Too large to send");
+    type(full);
+    expect(get(".composer .paste-over")).toBeNull();
+    await app.sendMessage();
+    await delivered(full);
+  }, 120_000);
 
   it("says one character or too many bytes more before sending, keeps all of it, and the computer refuses both", async () => {
     const over = sized(MAX_SEND_CHARS + 1, "over-probe ", "y");
