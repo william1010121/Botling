@@ -327,6 +327,15 @@ describe("remote v1 push feed", () => {
     expect(follows.take({ part: "chat", f: 2, n: 1, head: {}, lines: [] })).toMatchObject({ kind: "changed", botId: "B2" });
   });
 
+  it("asks for what differs when a push came before its read was adopted", () => {
+    const told: object[] = [];
+    const follows = new Follows(() => ({ push: true, session: 1, tell: (m: object) => told.push(m) }) as never);
+    const f = follows.next("list")!;
+    expect(follows.take({ part: "list", f, n: 1, head: {}, bots: [], waiting: [] })).toBeNull();
+    follows.adopt("list", f, "", undefined, { bots: [{ h: "a" }], waiting: [] });
+    expect(told).toEqual([{ t: "follow", part: "list", f: f + 1, bots: ["a"], waiting: [] }]);
+  });
+
   it("keeps the page's newer following when an older read is answered", () => {
     const follows = new Follows(() => ({ push: true, session: 1, tell: () => undefined }) as unknown as HostConnection);
     const f = follows.next("chat")!;

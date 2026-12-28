@@ -21,6 +21,8 @@ const copies = (lists: Lists): Lists => Object.fromEntries(Object.entries(lists)
 export class Follows {
   private readonly following = new Map<PushPart, Following>();
   private readonly misses = new Map<PushPart, number>();
+  /** The `f` of a push that came before its read was adopted: both can be handled in one go. */
+  private readonly early = new Map<PushPart, number>();
   private counter = 0;
   private session = -1;
 
@@ -47,6 +49,8 @@ export class Follows {
     // One started after that read was asked stands, as on the computer.
     if ((this.following.get(part)?.f ?? 0) > f) return;
     this.following.set(part, { session: this.session, f, botId, limit, n: 0, held: copies(lists) });
+    // That push is gone: following what is held has the computer send what differs.
+    if (this.early.get(part) === f) this.follow(part, botId, limit, lists);
   }
 
   /** Follows without a read: says what is held and is sent what differs. False: it has to be read. */
@@ -77,7 +81,10 @@ export class Follows {
     const part = frame.part;
     if (part !== "list" && part !== "chat") return null;
     const at = this.following.get(part);
-    if (!at || frame.f !== at.f) return null;
+    if (!at || frame.f !== at.f) {
+      if (typeof frame.f === "number" && frame.f > (at?.f ?? 0)) this.early.set(part, frame.f);
+      return null;
+    }
     const resync = (): Pushed => {
       this.stop(part);
       this.misses.set(part, (this.misses.get(part) ?? 0) + 1);
@@ -108,5 +115,6 @@ export class Follows {
     this.session = session;
     this.following.clear();
     this.misses.clear();
+    this.early.clear();
   }
 }
