@@ -71,7 +71,8 @@ export interface EngineCapabilities {
    * (`bot/decisions.ts:41` `withSavedMemory`, `bot/delivery.ts:287`, `:328`, `:340` `wakeLine`).
    */
   readsOwnMemory: boolean;
-  /** An attached image is passed by its file path whatever its type and size (the engine sizes it); the others only when `imageMediaType` knows it and it is within the model's limit (`core/model-picture.ts`). */
+  /** An attached image is passed by its file path whatever its type and size (the engine sizes it); the others only when
+   * `imageMediaType` knows it and it is within the model's limit (`core/model-picture.ts`). */
   imagePathAnyType: boolean;
   /** The conversation survives a process exit (cancel, sleep, shutdown) and the next start resumes it by its id, not by a briefing (`bot/head-events.ts:579`, `:601`, `:613`). */
   resumesAfterExit: boolean;

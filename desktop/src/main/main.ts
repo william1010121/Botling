@@ -26,7 +26,7 @@ import { allowInlineVisualNavigation, allowShellChatNavigation, CHAT_CSP, CHAT_F
 import { registerDispatchResources } from "./dispatch-resources";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
-import { CHECK_EVERY_MS, feedSourceRun, keptState, updateBy, updateChannel, Updater } from "./updates";
+import { CHECK_EVERY_MS, feedSourceRun, installSlot, keptState, updateBy, updateChannel, Updater } from "./updates";
 import { restartForRelease } from "./release-restart";
 import { oldServerOf } from "./old-server";
 import { BOTLINGD_VERSION } from "../server/botlingd-setup";
@@ -57,8 +57,7 @@ import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { attachmentLine, attachmentTarget, cardImageToken, deletedProbeResponse, isGoneProbe } from "../contract/attachment-url";
 import { PROTOCOL_VERSION, type EventEnvelope, type ResultOf, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
-import { oldServicePictureWarning, PICTURE_SCHEME, picturePreparer, pictureTools } from "./model-picture";
-import { modelPictureFolder } from "../core/model-picture";
+import { PICTURE_SCHEME, windowPictures } from "./model-picture";
 import { createPostHandler } from "./commands/post";
 import { createStartupMarkHandler } from "./commands/startup-report";
 import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
@@ -133,8 +132,7 @@ function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
   if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
-/** The app's language, for the words main says itself. */
-let appLanguage: "en" | "zh-Hant" = "en";
+let appLanguage: "en" | "zh-Hant" = "en"; // For the words main says itself.
 function applyShellSettings(settings: ResultOf<"settings.get">) {
   applyMenu(settings.shortcuts);
   appLanguage = settings.effectiveLanguage;
@@ -278,15 +276,10 @@ const core = new CoreClient({
 });
 
 // One install request at a time (a release's download and restart).
-let installRequestBusy = false;
-async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
-  if (installRequestBusy) throw new Error("Another install is in progress");
-  installRequestBusy = true;
-  try { return await action(); } finally { installRequestBusy = false; }
-}
+const { busy: installRequestBusy, run: withInstallRequest } = installSlot();
 
 // A botlingd left running from before an update (old-server.ts): replaced once nothing is at work.
-const oldServer = oldServerOf(core, { window: BOTLINGD_VERSION, busy: () => installRequestBusy, install: withInstallRequest, note });
+const oldServer = oldServerOf(core, { window: BOTLINGD_VERSION, busy: installRequestBusy, install: withInstallRequest, note });
 
 /**
  * Released versions (updates.ts): electron-updater against GitHub Releases, the same on every platform.
@@ -459,13 +452,7 @@ async function droppedFile(botId: string, path: string, clipboard?: true): Promi
   return attachAnswer(answer);
 }
 
-/** A large picture's copy for the model is made before the core hears of it (model-picture.ts). */
-const shrinker = pictureTools(join(root, "out/model-picture/page.js"));
-const preparePictures = picturePreparer(modelPictureFolder(core.paths.serverDir), shrinker, note,
-  oldServicePictureWarning(() => core.views, () => appLanguage, (words) => {
-    const owner = BrowserWindow.getFocusedWindow(), box = { type: "warning" as const, buttons: ["OK"], ...words };
-    return owner ? dialog.showMessageBox(owner, box) : dialog.showMessageBox(box);
-  }));
+const preparePictures = windowPictures(join(root, "out/model-picture/page.js"), core, note, () => appLanguage);
 
 // The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
 const commands = createMainCommandTable({

@@ -239,7 +239,8 @@ export class UpdateStore {
     // What runs cannot be read: a release restart says so first instead of going ahead as if nothing ran.
     if (confirmed === null && (now === null || needsConfirm(now, warnings))) {
       const key = build ? pending!.cardId : "release";
-      this.set({ ask: { key, version: (target as { version: string }).version, workers: now?.workers ?? 0, turns: now?.turns ?? 0, updates: now?.updates ?? 0, warnings, unseen: now === null, place } });
+      this.set({ ask: { key, version: (target as { version: string }).version, warnings, unseen: now === null, place,
+        workers: now?.workers ?? 0, turns: now?.turns ?? 0, updates: now?.updates ?? 0 } });
       return;
     }
     this.set({ ask: null });

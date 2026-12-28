@@ -2,10 +2,11 @@
 // window makes it as the picture is added (main/model-picture.ts: Chromium does the decoding); botlingd finds it by the
 // original's bytes when the message is delivered. The original is never changed.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PICTURE_SOURCE_BYTES } from "../contract/clipboard-image";
 import { imageMediaType } from "./attachments";
+import { replaceFile } from "./durable/atomic";
 
 /** The most a picture may weigh and go as it is: 5 MB as base64, the model API's own limit. */
 export const MODEL_PICTURE_BYTES = 3_750_000;
@@ -49,7 +50,7 @@ export function writeModelPicture(folder: string, original: Buffer, copy: ModelC
   const staged = `${target}.${randomUUID()}`;
   try {
     writeFileSync(staged, copy.data, { flag: "wx", mode: 0o600 });
-    renameSync(staged, target);
+    replaceFile(staged, target);
   } finally { rmSync(staged, { force: true }); }
   return target;
 }

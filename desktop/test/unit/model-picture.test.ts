@@ -63,7 +63,7 @@ async function send(c: CoreHarness, paths: string[]) {
   await until(() => c.of("turn.finished").find((e) => (e.event as any).turnId === turnId));
   return (await c.chat()).messages;
 }
-const notices = (messages: any[]) => messages.filter((line) => line.role === "notice" && line.text.includes("could not view")).map((line) => line.text);
+const notices = (messages: { role: string; text: string }[]) => messages.filter((line) => line.role === "notice" && line.text.includes("could not view")).map((line) => line.text);
 
 describe("the picture the model is handed", () => {
   it("claude gets the small copy of a large picture, a small one as it is, and the text names the original", async () => {
@@ -284,8 +284,8 @@ describe("the window's preparing", () => {
     });
     try {
       await import("../../src/renderer/model-picture");
-      const page = globalThis as unknown as { __botlingShrinkPicture(type: string): Promise<{ mime: string; base64: string }> };
-      expect(await page.__botlingShrinkPicture("image/png")).toEqual({ mime: "image/png", base64: bytes.toString("base64") });
+      const shrink: (type: string) => Promise<{ mime: string; base64: string }> = Reflect.get(globalThis, "__botlingShrinkPicture");
+      expect(await shrink("image/png")).toEqual({ mime: "image/png", base64: bytes.toString("base64") });
       expect(fetched).toHaveBeenCalledWith("picture");
     } finally { vi.unstubAllGlobals(); }
   });

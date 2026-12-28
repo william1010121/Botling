@@ -3,9 +3,9 @@
 // its own that is never shown (src/renderer/model-picture.ts).
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
-import { BrowserWindow, nativeImage, session } from "electron";
+import { BrowserWindow, dialog, nativeImage, session } from "electron";
 import { attachmentKind, imageMediaType } from "../core/attachments";
-import { MODEL_PICTURE_BYTES, modelPictureCopy, pruneModelPictures, readPicture, writeModelPicture, type ModelCopy } from "../core/model-picture";
+import { MODEL_PICTURE_BYTES, modelPictureCopy, modelPictureFolder, pruneModelPictures, readPicture, writeModelPicture, type ModelCopy } from "../core/model-picture";
 import { errorText } from "../core/error-text";
 import { WELCOME_MODEL_PICTURES } from "../protocol/messages";
 
@@ -63,12 +63,19 @@ export function picturePreparer(folder: string, tools: PictureTools, note: (line
 /** A botlingd from before these copies hands the model nothing for such a picture, and cannot say so itself. It is
  * replaced once nothing is at work, or by the user's press (old-server.ts). */
 export const OLD_SERVICE_PICTURE = {
-  en: { message: "The bot may not see this picture", detail: "Botling's background service is still an older version. It is replaced once running work is done, or when you press Restart in the sidebar. Then add the picture again." },
+  en: {
+    message: "The bot may not see this picture",
+    detail: "Botling's background service is still an older version. It is replaced once running work is done, "
+      + "or when you press Restart in the sidebar. Then add the picture again.",
+  },
   "zh-Hant": { message: "bot 可能看不到這張圖片", detail: "Botling 的背景服務還是舊版。工作做完後它會自動換新，也可以按側邊欄的「重啟更新」。換好後請把圖片再加一次。" },
 };
 
 /** Says so in the app's language, once however many pictures there are. `views`: the attached server's `welcome.views`. */
-export function oldServicePictureWarning(views: () => Readonly<Record<string, unknown>> | null, language: () => "en" | "zh-Hant", show: (words: { message: string; detail: string }) => Promise<unknown>) {
+export function oldServicePictureWarning(
+  views: () => Readonly<Record<string, unknown>> | null, language: () => "en" | "zh-Hant",
+  show: (words: { message: string; detail: string }) => Promise<unknown>,
+) {
   let showing = false;
   return () => {
     const attached = views();
@@ -76,6 +83,17 @@ export function oldServicePictureWarning(views: () => Readonly<Record<string, un
     showing = true;
     void show(OLD_SERVICE_PICTURE[language()]).catch(() => {}).finally(() => { showing = false; });
   };
+}
+
+/** main.ts's `preparePictures`: a large picture's copy is made before the core hears of the picture. `script`: see `pictureTools`. */
+export function windowPictures(
+  script: string, core: { paths: { serverDir: string }; views: Readonly<Record<string, unknown>> | null },
+  note: (line: string) => void, language: () => "en" | "zh-Hant",
+) {
+  return picturePreparer(modelPictureFolder(core.paths.serverDir), pictureTools(script), note, oldServicePictureWarning(() => core.views, language, (words) => {
+    const owner = BrowserWindow.getFocusedWindow(), box = { type: "warning" as const, buttons: ["OK"], ...words };
+    return owner ? dialog.showMessageBox(owner, box) : dialog.showMessageBox(box);
+  }));
 }
 
 /** `script`: the built src/renderer/model-picture.ts. */

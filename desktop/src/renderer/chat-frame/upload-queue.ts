@@ -15,12 +15,17 @@ export class UploadQueue {
   constructor(private upload: (botID: string, file: File) => Promise<void>, private changed: () => void, private shrink?: (file: File) => Promise<File>) {}
   blocked(botID: string): boolean { return this.items.some(item => item.botID === botID); }
   add(botID: string, file: File): void {
-    if (!file.size || (file.size > MAX_UPLOAD_BYTES && !(this.shrink && shrinkable(file)))) throw new Error('Choose a nonempty file up to 30 MB. Larger files can use the + picker.');
+    if (!file.size || (file.size > MAX_UPLOAD_BYTES && !(this.shrink && shrinkable(file))))
+      throw new Error('Choose a nonempty file up to 30 MB. Larger files can use the + picker.');
     const counted = (each: File) => Math.min(each.size, MAX_UPLOAD_BYTES);
-    if (this.items.length >= 50 || this.items.reduce((sum, item) => sum + counted(item.file), counted(file)) > 2 * MAX_UPLOAD_BYTES) throw new Error('Wait for the queued attachments before adding more.');
+    if (this.items.length >= 50 || this.items.reduce((sum, item) => sum + counted(item.file), counted(file)) > 2 * MAX_UPLOAD_BYTES)
+      throw new Error('Wait for the queued attachments before adding more.');
     this.items.push({ botID, file, state: 'queued' }); this.changed(); this.schedule();
   }
-  retry(item: UploadItem): void { if (item.state !== 'failed' || item.tooLarge || item.final || !this.items.includes(item)) return; item.state = 'queued'; delete item.error; this.changed(); this.schedule(); }
+  retry(item: UploadItem): void {
+    if (item.state !== 'failed' || item.tooLarge || item.final || !this.items.includes(item)) return;
+    item.state = 'queued'; delete item.error; this.changed(); this.schedule();
+  }
   remove(item: UploadItem): void { if (item.state === 'uploading') return; const index = this.items.indexOf(item); if (index >= 0) this.items.splice(index, 1); this.changed(); }
   settle(requestID: string, result: DeliveryResult): void {
     const item = this.items.find(entry => entry.requestID === requestID && entry.state === 'uncertain');

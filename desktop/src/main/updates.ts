@@ -255,3 +255,16 @@ export class Updater {
     return !!mine && !!theirs && compareVersions(theirs, mine) > 0;
   }
 }
+
+/** Runs one install request (a release's download and restart) at a time; another one meanwhile is refused. */
+export function installSlot() {
+  let busy = false;
+  return {
+    busy: () => busy,
+    run: async <T>(action: () => Promise<T>): Promise<T> => {
+      if (busy) throw new Error("Another install is in progress");
+      busy = true;
+      try { return await action(); } finally { busy = false; }
+    },
+  };
+}
