@@ -4,6 +4,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RequestFailed } from "../../src/renderer/client";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
 import type { DevInstallView } from "../../src/contract/dev-install";
 
@@ -14,14 +15,17 @@ let unreadable = false;
 let failInstall = false;
 let failOpen = false;
 const sent: any[] = [];
+/** A failed request as the window's client rejects it: the internal code leads the message. */
+const refused = (message: string) => new RequestFailed({ code: "bad_request", message });
 const fakeClient = () => ({
   request: async (cmd: any) => {
     sent.push(cmd);
     if (cmd.type === "updates.check") return release;
+    if (cmd.type === "updates.stage") { const view = release as { newer: { version: string } }; return release = { ...view, readyVersion: view.newer.version }; }
     if (cmd.type === "updates.restart") return { restarting: true };
-    if (cmd.type === "updates.open") { if (failOpen) throw new Error("no browser"); return { opened: true }; }
+    if (cmd.type === "updates.open") { if (failOpen) throw refused("no browser"); return { opened: true }; }
     if (cmd.type === "devInstall.view") { if (unreadable) throw new Error("no server"); return dev; }
-    if (cmd.type === "devInstall.install" && failInstall) throw new Error("offline");
+    if (cmd.type === "devInstall.install" && failInstall) throw refused("offline");
     if (cmd.type === "devInstall.install") { dev = { ...dev, pending: null, installing: { version: dev.pending!.version, until: Date.now() + 1_000_000 } }; return { accepted: true }; }
     throw new Error(cmd.type);
   },
@@ -125,6 +129,7 @@ describe("the Update button for a developer build", () => {
     await mount();
     await click(button()!);
     expect(button()!.textContent).toBe("Retry");
+    expect(button()!.title).toBe("Could not install the build: offline");
     failInstall = false;
     dev = { ...dev, workers: 1 };
     await click(button()!);
@@ -133,6 +138,20 @@ describe("the Update button for a developer build", () => {
     await click(host.querySelector("button.go")!);
     expect(installs()).toEqual([]);
     expect(button()!.textContent).toBe("Update");
+  });
+
+  it("takes two presses for a release: the first only downloads, the second restarts", async () => {
+    release = { current: "4.0.0", enabled: true, newer: { version: "4.1.0", name: "n", url: "https://example.invalid", publishedAt: null, asset: "x.zip" }, checkedAt: 1, error: null, installError: null, readyVersion: null, downloadPercent: null, updateBy: "app" };
+    dev = { pending: null, installing: null, workers: 0, turns: 0 };
+    await mount();
+    const of = (type: string) => sent.filter((cmd) => cmd.type === type);
+    await click(button()!);
+    expect(of("updates.stage")).toHaveLength(1);
+    expect(of("updates.restart")).toEqual([]);
+    expect(button()!.textContent).toBe("Restart");
+    await click(button()!);
+    expect(of("updates.stage")).toHaveLength(1);
+    expect(of("updates.restart")).toHaveLength(1);
   });
 
   it("asks before a release restart when what runs cannot be read", async () => {
@@ -178,7 +197,8 @@ describe("the Update button for a developer build", () => {
     await mount();
     await click(button()!);
     expect(button()!.textContent).toBe("Retry");
-    expect(host.querySelector('[role="alert"]')!.textContent).toContain("no browser");
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Could not open the download page: no browser");
+    expect(button()!.title).toBe("Could not open the download page: no browser");
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     failOpen = false;

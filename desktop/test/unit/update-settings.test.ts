@@ -5,6 +5,7 @@
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RequestFailed } from "../../src/renderer/client";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
 import { Updates } from "../../src/renderer/Updates";
 import type { UpdateView } from "../../src/contract";
@@ -32,23 +33,28 @@ let stageThrows: string | null;
 let restartThrows: string | null;
 let openThrows: string | null;
 let reading: Gate<void> | null;
+/** Why the check the page asks for by itself gets no answer. */
+let askThrows: string | null;
+/** A failed request as the window's client rejects it: the internal code leads the message. */
+const refused = (message: string) => new RequestFailed({ code: "bad_request", message });
 let client: never;
 const fake = () => ({
   request: async (cmd: any) => {
     sent.push(cmd);
     switch (cmd.type) {
       case "updates.check": {
-        if (cmd.manual) { await checking?.promise; if (checkThrows) throw new Error(checkThrows); }
+        if (cmd.manual) { await checking?.promise; if (checkThrows) throw refused(checkThrows); }
+        else if (askThrows) throw refused(askThrows);
         return view;
       }
       case "updates.stage": {
         await staging?.promise;
-        if (stageThrows) throw new Error(stageThrows);
+        if (stageThrows) throw refused(stageThrows);
         view = { ...view, readyVersion: view.newer!.version, downloadPercent: null };
         return view;
       }
-      case "updates.restart": if (restartThrows) throw new Error(restartThrows); return { restarting: true };
-      case "updates.open": if (openThrows) throw new Error(openThrows); return { opened: true };
+      case "updates.restart": if (restartThrows) throw refused(restartThrows); return { restarting: true };
+      case "updates.open": if (openThrows) throw refused(openThrows); return { opened: true };
       case "devInstall.view": await reading?.promise; return dev;
       default: throw new Error(cmd.type);
     }
@@ -65,7 +71,7 @@ beforeEach(() => {
   dev = { pending: null, installing: null, workers: 0, turns: 0 };
   sent = [];
   checking = staging = reading = null;
-  checkThrows = stageThrows = restartThrows = openThrows = null;
+  askThrows = checkThrows = stageThrows = restartThrows = openThrows = null;
   client = fake();
   host = document.createElement("div");
   document.body.append(host);
@@ -89,6 +95,9 @@ const click = (element: Element | undefined) => act(async () => { expect(element
 const settle = (work: () => void) => act(async () => { work(); });
 const dialog = () => host.querySelector('[role="dialog"]');
 const text = () => host.textContent ?? "";
+const alert = () => host.querySelector('[role="alert"]')?.textContent;
+/** An HTTP failure as electron-updater words it: the status, then the response's headers. */
+const HTTP = `403 Forbidden\n"method: GET url: https://example.invalid"\nHeaders: {\n  "set-cookie": "abc"\n}`;
 
 describe("checking by hand", () => {
   it("says it is looking, then that this is the newest; checking never downloads or installs", async () => {
@@ -124,6 +133,17 @@ describe("checking by hand", () => {
     await click(button("檢查更新"));
     expect(text()).toContain("無法檢查更新：main is gone");
     expect(text()).not.toContain("最新版本");
+    expect(text()).not.toContain("bad_request");
+    checkThrows = HTTP;
+    await click(button("檢查更新"));
+    expect(text()).toContain("無法檢查更新：403 Forbidden");
+    expect(text()).not.toContain("Headers");
+  });
+
+  it("says so when the first check gets no answer at all", async () => {
+    askThrows = "main is gone";
+    await show();
+    expect(text()).toContain("無法檢查更新：main is gone");
   });
 
   it("a channel with no published release says that in plain words", async () => {
@@ -151,13 +171,41 @@ describe("checking by hand", () => {
     expect(button("Open release page")).toBeDefined();
   });
 
+  it("lays its buttons out in a row of their own class", async () => {
+    view = { ...base, newer: found };
+    await show();
+    expect(button("檢查更新")!.parentElement!.classList.contains("update-actions")).toBe(true);
+  });
+
+  it("keeps the download state when a check comes back during the download", async () => {
+    view = { ...base, newer: found };
+    await show();
+    checking = gate();
+    await click(button("檢查更新"));
+    staging = gate();
+    await click(button("更新"));
+    await settle(() => checking!.resolve());
+    expect(button("下載中")!.disabled).toBe(true);
+  });
+
+  it("stops asking about progress once nothing shows it", async () => {
+    view = { ...base, newer: found };
+    await show();
+    staging = gate();
+    await click(button("更新"));
+    await show({ settings: false });
+    const asked = of("updates.check").length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(of("updates.check")).toHaveLength(asked);
+  });
+
   it("keeps the release page link, and says why when it does not open", async () => {
     view = { ...base, newer: found };
     await show();
     openThrows = "no browser";
     await click(button("開啟版本頁面"));
     expect(of("updates.open")).toHaveLength(1);
-    expect(host.querySelector('[role="alert"]')!.textContent).toContain("no browser");
+    expect(alert()).toBe("無法開啟版本頁面：no browser");
   });
 });
 
@@ -219,9 +267,10 @@ describe("one press updates", () => {
 
   it("a download that fails says why and the retry downloads again", async () => {
     await show();
-    stageThrows = "disk full";
+    stageThrows = HTTP;
     await click(button("更新"));
-    expect(host.querySelector('[role="alert"]')!.textContent).toContain("disk full");
+    expect(alert()).toBe("下載失敗：403 Forbidden");
+    expect(text()).not.toContain("Headers");
     expect(of("updates.restart")).toEqual([]);
     stageThrows = null;
     await click(button("重試更新"));
@@ -233,11 +282,29 @@ describe("one press updates", () => {
     await show();
     restartThrows = "an install is running";
     await click(button("更新"));
-    expect(host.querySelector('[role="alert"]')!.textContent).toContain("an install is running");
+    expect(alert()).toBe("無法重啟更新：an install is running");
     restartThrows = null;
     await click(button("重試更新"));
     expect(of("updates.stage")).toHaveLength(1);
     expect(of("updates.restart")).toHaveLength(2);
+  });
+
+  it("says why a download failed that this window did not see, without the headers", async () => {
+    view = { ...view, error: `Download failed: ${HTTP}` };
+    await show();
+    expect(alert()).toBe("下載失敗：403 Forbidden");
+    expect(text()).not.toContain("Headers");
+  });
+
+  it("closes its question when Settings is left", async () => {
+    view = { ...view, readyVersion: "4.1.0" };
+    dev = { ...dev, workers: 1 };
+    await show({ settings: true, rail: true });
+    await click(button("重啟更新"));
+    expect(dialog()).not.toBeNull();
+    await show({ rail: true });
+    await show({ settings: true, rail: true });
+    expect(dialog()).toBeNull();
   });
 
   it("does not restart when Settings was closed during the download; it is ready on the way back", async () => {
@@ -292,8 +359,9 @@ describe("installs that do not update themselves", () => {
     await show();
     expect(text()).toContain(".deb");
     openThrows = "no browser";
+    expect(button("開啟版本頁面")).toBeUndefined();
     await click(button("更新"));
-    expect(host.querySelector('[role="alert"]')!.textContent).toContain("no browser");
+    expect(alert()).toBe("無法開啟下載頁：no browser");
     openThrows = null;
     await click(button("重試更新"));
     expect(of("updates.open")).toHaveLength(2);
