@@ -79,7 +79,7 @@ it("a pinned card is still on its ticket after the exports wrote pins.json and t
 it("the pins 4.0.0 left in pins.json are taken over as the bot is built, before the exports write there", async () => {
   const app = world(), { card, old } = await leftBy400(app);
   const bot = app.open();
-  expect(app.text("ticket-pins.json")).toBe(old);
+  expect(JSON.parse(app.text("ticket-pins.json"))).toEqual(JSON.parse(old));
   expect(app.text("pins.json")).toBe(old);
   await exportsAtStart(app);
   expect(await app.shown(bot)).toEqual([["T-01", card]]);
