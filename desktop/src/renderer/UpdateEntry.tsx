@@ -9,7 +9,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Client } from "./client";
 import { Icon } from "./icons";
 import { ShellOverlay } from "./ShellOverlay";
-import { updateLabel, updateWords, type UpdateEntry } from "./update-entry";
+import { errorText, updateLabel, updateWords, type UpdateEntry } from "./update-entry";
 import { railEntry, updateStore, type Ask } from "./update-store";
 
 export interface Update {
@@ -56,7 +56,7 @@ export function UpdateConfirm({ ask, lang, onGo, onClose }: { ask: Ask; lang: st
 /** The button and its popover; `compact` is the folded column's icon-only one. */
 export function UpdateButton({ update, lang, compact = false }: { update: Update; lang: string | null; compact?: boolean }) {
   const { entry, ask, close } = update;
-  const reason = update.openFailed && entry.kind === "error" && entry.retry === "open" ? entry.message : null;
+  const reason = update.openFailed && entry.kind === "error" && entry.retry === "open" ? errorText(lang, entry) : null;
   const open = ask !== null || reason !== null;
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -70,7 +70,7 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
   if (entry.kind === "none") return null;
   const words = updateWords(lang);
   const label = updateLabel(lang, entry);
-  const title = entry.kind === "error" ? entry.message : entry.kind === "downloading" ? `${words.downloading} ${entry.version}`
+  const title = entry.kind === "error" ? errorText(lang, entry) : entry.kind === "downloading" ? `${words.downloading} ${entry.version}`
     : entry.kind === "updating" ? `${words.updating} ${entry.version}` : entry.kind === "page" ? words.page(entry.version) : words.to(entry.version);
   const percent = entry.kind === "downloading" ? entry.percent : null;
   return (

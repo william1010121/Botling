@@ -34,6 +34,10 @@ export interface UpdateState {
   checkFailed: string | null;
 }
 
+/** The first line of why something failed, without the internal code a failed request's message starts with: an HTTP
+ *  error goes on with the response's headers. */
+export const causeLine = (failure: unknown): string => why(failure).split("\n")[0]!.trim().slice(0, 300);
+
 const IDLE: UpdateLocal = { downloading: false, error: null, failedStep: null };
 const START: UpdateState = { view: null, dev: null, devError: null, local: IDLE, restarting: null, ask: null, openFailed: null, checking: false, checkFailed: null };
 
@@ -92,7 +96,7 @@ export class UpdateStore {
   readonly refresh = (): void => {
     void this.client.request({ type: "updates.check", manual: false }).then(
       (view) => this.set({ view, checkFailed: null }),
-      (failure) => { if (!this.state.view) this.set({ checkFailed: why(failure) }); });
+      (failure) => { if (!this.state.view) this.set({ checkFailed: causeLine(failure) }); });
   };
 
   /** "Check for updates": looks now. It never downloads or installs. */
@@ -102,7 +106,7 @@ export class UpdateStore {
     try {
       const view = await this.client.request({ type: "updates.check", manual: true });
       this.set({ view, checking: false, ...(this.state.local.downloading ? {} : { local: IDLE }) });
-    } catch (failure) { this.set({ checking: false, checkFailed: why(failure) }); }
+    } catch (failure) { this.set({ checking: false, checkFailed: causeLine(failure) }); }
   };
 
   /**
@@ -170,7 +174,7 @@ export class UpdateStore {
       this.set({ view, local: IDLE });
       return view;
     } catch (failure) {
-      this.set({ local: { downloading: false, error: (failure as Error).message, failedStep: "download" } });
+      this.set({ local: { downloading: false, error: causeLine(failure), failedStep: "download" } });
       return null;
     }
   }
@@ -178,7 +182,7 @@ export class UpdateStore {
   private async openPage(place: Place): Promise<void> {
     this.set({ local: IDLE, openFailed: null });
     try { await this.client.request({ type: "updates.open" }); }
-    catch (failure) { this.set({ local: { downloading: false, error: why(failure), failedStep: "open" }, openFailed: place }); }
+    catch (failure) { this.set({ local: { downloading: false, error: causeLine(failure), failedStep: "open" }, openFailed: place }); }
   }
 
   private async restart(version: string): Promise<void> {
@@ -186,13 +190,13 @@ export class UpdateStore {
     if (this.restartLimit !== null) clearTimeout(this.restartLimit);
     this.restartLimit = setTimeout(() => this.set({ restarting: null }), RESTARTING_LIMIT_MS);
     try { await this.client.request({ type: "updates.restart" }); }
-    catch (failure) { this.set({ restarting: null, local: { downloading: false, error: (failure as Error).message, failedStep: "restart" } }); }
+    catch (failure) { this.set({ restarting: null, local: { downloading: false, error: causeLine(failure), failedStep: "restart" } }); }
   }
 
   private async install(cardId: string): Promise<void> {
     this.set({ devError: null });
     try { await this.client.request({ type: "devInstall.install", cardId }); }
-    catch (failure) { this.set({ devError: { cardId, message: (failure as Error).message } }); }
+    catch (failure) { this.set({ devError: { cardId, message: causeLine(failure) } }); }
     await this.askBuild();
   }
 

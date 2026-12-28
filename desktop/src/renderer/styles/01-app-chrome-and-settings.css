@@ -332,6 +332,7 @@ button { font: inherit; color: inherit; }
 .settings-actions { padding: 6px 0; }
 .settings-actions button:disabled { opacity: 0.5; cursor: default; }
 .settings-actions button.go { background: var(--blue); color: #fff; }
+.update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .settings-hint .settings-problem { margin: 2px 0 0; font-size: inherit; }
 .agy-runtime-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .agy-runtime-actions button { min-height: 28px; }

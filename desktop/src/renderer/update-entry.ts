@@ -60,6 +60,13 @@ const EN = {
   found: (v: string) => `Version ${v} is available.`,
   never: (v: string) => `This is Botling ${v}. Not checked yet.`,
   failed: (why: string) => `Could not check for updates: ${why}`,
+  stepFailed: {
+    download: (why: string) => `Download failed: ${why}`,
+    restart: (why: string) => `Could not restart to update: ${why}`,
+    install: (why: string) => `Could not install the build: ${why}`,
+    open: (why: string) => `Could not open the download page: ${why}`,
+  },
+  releaseFailed: (why: string) => `Could not open the release page: ${why}`,
   noRelease: "No release has been published yet.",
   fromSource: "This copy runs from source: update the source to update it.",
   deb: "A .deb install cannot update itself. Update opens the download page.",
@@ -81,6 +88,13 @@ const ZH: typeof EN = {
   found: (v) => `有新版本 ${v}。`,
   never: (v) => `目前是 Botling ${v}，尚未檢查。`,
   failed: (why) => `無法檢查更新：${why}`,
+  stepFailed: {
+    download: (why) => `下載失敗：${why}`,
+    restart: (why) => `無法重啟更新：${why}`,
+    install: (why) => `無法安裝：${why}`,
+    open: (why) => `無法開啟下載頁：${why}`,
+  },
+  releaseFailed: (why) => `無法開啟版本頁面：${why}`,
   noRelease: "目前還沒有發佈任何版本。",
   fromSource: "這份是從原始碼執行的，請用更新原始碼的方式更新。",
   deb: ".deb 安裝版無法自行更新，按「更新」會開啟下載頁。",
@@ -92,6 +106,9 @@ const ZH: typeof EN = {
 
 /** The words in the app's language. */
 export const updateWords = (lang: string | null | undefined) => (lang === "zh-Hant" ? ZH : EN);
+
+/** A failed step in the app's language, then its cause. */
+export const errorText = (lang: string | null | undefined, entry: Extract<UpdateEntry, { kind: "error" }>) => updateWords(lang).stepFailed[entry.retry](entry.message);
 
 export function updateLabel(lang: string | null | undefined, entry: UpdateEntry): string {
   const text = updateWords(lang);
@@ -113,7 +130,7 @@ export function updateStatus(lang: string | null | undefined, view: UpdateView |
   if (!view) return "";
   if (view.noRelease) return text.noRelease;
   // An older main has no `checkError`: its `error` says it.
-  const why = view.checkError === undefined ? view.error : view.checkError;
+  const why = view.checkError === undefined ? view.error?.split("\n")[0] : view.checkError;
   if (why) return view.newer ? `${text.failed(why)} ${text.found(view.newer.version)}` : text.failed(why);
   if (view.newer) return text.found(view.newer.version);
   return view.checkedAt ? text.newest(view.current, new Date(view.checkedAt).toLocaleString(lang === "zh-Hant" ? "zh-TW" : undefined)) : text.never(view.current);

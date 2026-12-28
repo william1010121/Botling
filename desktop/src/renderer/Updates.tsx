@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
-import { Group, Row, Toggle, why } from "./settings-controls";
-import { updateLabel, updateStatus, updateWords } from "./update-entry";
-import { settingsEntry, updateStore } from "./update-store";
+import { Group, Row, Toggle } from "./settings-controls";
+import { errorText, updateLabel, updateStatus, updateWords } from "./update-entry";
+import { causeLine, settingsEntry, updateStore } from "./update-store";
 import { UpdateConfirm } from "./UpdateEntry";
 
 export function Updates({ client, settings, change }: { client: Client; settings: SettingsView; change: (next: SettingsChange) => void }) {
@@ -23,12 +23,15 @@ export function Updates({ client, settings, change }: { client: Client; settings
   const press = useCallback(() => store.press("settings", () => here.current), [store]);
   const openReleasePage = () => {
     setLinkError(null);
-    void client.request({ type: "updates.open" }).catch((failure) => setLinkError(why(failure)));
+    void client.request({ type: "updates.open" }).catch((failure) => setLinkError(causeLine(failure)));
   };
   const working = entry.kind === "downloading" || entry.kind === "updating";
   const label = entry.kind === "downloading" && entry.percent !== null ? `${words.downloading} ${entry.percent}%` : updateLabel(lang, entry);
   // A download that failed before this window could hear it is in `error`; a failed check is the status line's.
-  const problem = entry.kind === "error" ? entry.message : linkError ?? (view && view.checkError === null && !view.noRelease ? view.error : null);
+  const unheard = view && view.checkError === null && !view.noRelease ? view.error : null;
+  const problem = entry.kind === "error" ? errorText(lang, entry)
+    : linkError !== null ? words.releaseFailed(linkError)
+    : unheard ? words.stepFailed.download(causeLine(unheard.replace(/^Download failed: /, ""))) : null;
   const note = view?.updateBy === "source" ? words.fromSource : view?.updateBy === "page" && view.newer ? words.deb : null;
   return (
     <Group title={words.title}>
@@ -38,10 +41,10 @@ export function Updates({ client, settings, change }: { client: Client; settings
         {note && <div>{note}</div>}
         {problem && <div className="settings-problem" role="alert">{problem}</div>}
       </>}>
-        <span className="settings-actions">
+        <span className="settings-actions update-actions">
           <button type="button" disabled={checking || working} onClick={() => { setLinkError(null); void store.check(); }}>{checking ? words.checking : words.check}</button>
           {entry.kind !== "none" && <button type="button" className="go" disabled={working} title={entry.kind === "page" ? words.page(entry.version) : words.to(entry.version)} onClick={press}>{label}</button>}
-          {view?.newer && <button type="button" onClick={openReleasePage}>{words.releasePage}</button>}
+          {view?.newer && view.updateBy !== "page" && <button type="button" onClick={openReleasePage}>{words.releasePage}</button>}
         </span>
       </Row>
       {ask?.place === "settings" && (
