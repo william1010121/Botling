@@ -11,7 +11,7 @@ import { seedCommonSkills } from "../../src/server/seed-common-skills";
 import { botlingdPaths } from "../../src/server/session";
 import { openServerStore } from "../../src/server/store";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
-import { desktop } from "../helpers";
+import { desktop, until } from "../helpers";
 
 /** What start did, in order: `log <tag>`, `interval <ms>`, `timeout <ms>`, `listen <kind>`, `files +a +b` (new in the data folder). */
 const EXPECTED_START: string[] = [
@@ -70,10 +70,8 @@ const EXPECTED_STOP: string[] = [
   "clear interval 60000",
   // The loop timing look (acquired right after the lock) is released just before the lock.
   "clear interval 1000",
-  // No `log core` here any more: the test stops right after start, while the plugin host is still loading, and the
-  // "core: plugin host: loaded in N ms" line used to arrive in this window. A load result from a connection that is
-  // closed is dropped now (`if (!connection.connected) return` in host-client.ts load(), f8a8d3113, with its test
-  // "drops stale registration, ready, exit and failed loads across replacement").
+  // No `log core` here: the test stops once the plugin host's load is over (below). A load still out at the stop can
+  // write "plugin host: loading failed ... exited" or nothing.
   "files -core.lock",
   "log stopped",
 ];
@@ -139,6 +137,7 @@ describe("M7-S84: Botlingd start / stop order", () => {
     } as unknown as typeof net.Server.prototype.listen);
 
     const timing: string[] = [];
+    let pluginsLoaded = false;
     const daemon = await Botlingd.start({
       env: botlingdEnv(dataDir),
       outDir: join(desktop, "out"),
@@ -148,6 +147,7 @@ describe("M7-S84: Botlingd start / stop order", () => {
       log: (line) => {
         if (line.startsWith("timing: ")) { timing.push(line); return; }
         if (line.startsWith("perf ")) return;
+        if (line.startsWith("core: plugin host: loaded in ")) { pluginsLoaded = true; return; }
         if (!/^(start|stop): .+ took \d+ ms$/.test(line)) mark(`log ${line.split(/[:,(]/)[0]}`);
       },
     });
@@ -155,6 +155,9 @@ describe("M7-S84: Botlingd start / stop order", () => {
     expect(readFileSync(join(dataDir, "common-skills", "crazy-scientist-hillclimb", "SKILL.md")))
       .toEqual(readFileSync(join(desktop, "common-skills", "crazy-scientist-hillclimb", "SKILL.md")));
     const start = events;
+    // Stop with the plugins loaded: a load cut off by the stop logs its failure or not, by which side closes first.
+    await until(() => pluginsLoaded, { timeout: 30_000, what: "the plugin host's load" });
+    mark(null);
     events = [];
     await daemon.stop();
     mark(null);
