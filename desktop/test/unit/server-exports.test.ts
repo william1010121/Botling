@@ -252,7 +252,10 @@ describe("when exports are written", () => {
     const dir = temp("botling-exports-3x-"), store = stores.open("bot-1", dir);
     store.saveMessages([line(1)]);
     expect(exports.pending("bot-1")).toBe(false); // submitted, not committed
-    await exports.start([{ botId: "bot-1", directory: dir }]);
+    // `close` exports in one piece, so this one reads server.db before the write can commit.
+    const early = new BotExports({ openReader: () => server.openReader(), clock: new FakeClock() });
+    early.committed("bot-1", dir);
+    early.close();
     expect(existsSync(join(dir, "chat.json"))).toBe(false); // nothing committed yet
     await stores.durable();
     await advance(500);
