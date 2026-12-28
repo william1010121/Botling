@@ -64,7 +64,8 @@ export async function command(this: CommandRunHost, id: string, from?: "frame" |
 export async function tabCommand(this: CommandRunHost, id: string, tab: { botId: string; tabId: string; url: string }): Promise<unknown> {
   const held = this.startPending(true);
   if (held) await held;
-  const offered = ofKind(this.contributions(), "menu").some((entry) => entry.menu === "browser/tab" && entry.command === id && entry.plugin && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, tab.url));
+  const offered = ofKind(this.contributions(), "menu").some((entry) => entry.menu === "browser/tab" && entry.command === id && entry.plugin
+    && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, tab.url));
   if (!offered) throw new ContractError("forbidden", `"${id}" is not offered for this browser tab.`);
   const host = this.commandHost(id);
   if (!host) throw new ContractError("not_found", `No command "${id}".`);
@@ -88,7 +89,8 @@ export async function linkCommand(this: CommandRunHost, id: string, link: { botI
   const held = this.startPending(true);
   if (held) await held;
   const address = chatLinkAddress(link.url);
-  const offered = address !== null && ofKind(this.contributions(), "menu").some((entry) => entry.menu === "chat/link" && entry.command === id && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, address));
+  const offered = address !== null && ofKind(this.contributions(), "menu").some((entry) => entry.menu === "chat/link" && entry.command === id
+    && id.startsWith(`${entry.plugin}.`) && tabMatches(entry.when, address));
   if (!offered) throw new ContractError("forbidden", `"${id}" is not offered for this link.`);
   const host = this.commandHost(id);
   if (!host) throw new ContractError("not_found", `No command "${id}".`);
