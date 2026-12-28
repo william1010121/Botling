@@ -9,6 +9,7 @@ import { coreProcessOptions } from "../../src/core/core-process";
 import { Core } from "../../src/core/server";
 import { INSTALLING_LIMIT_MS } from "../../src/core/server/dev-install";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
+import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { fakeCli, tempDir } from "../helpers";
 
 const opened: Core[] = [];
@@ -132,5 +133,6 @@ describe("a developer build waiting for the user", () => {
       expect(CommandTypeEnum.safeParse(type).success).toBe(false);
       expect(COMMAND_SCOPES[type]).toBe("machine");
     }
+    expect(COMMAND_ROUTES["devInstall.install"]).toMatchObject({ kind: "legacy", replay: "reserveSlot" });
   });
 });

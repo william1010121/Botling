@@ -4,7 +4,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
@@ -27,6 +27,9 @@ describe("bot.restart", () => {
     await until(() => c.of("turn.finished").some((e: any) => e.event.turnId === sent.turnId));
     expect(await c.call({ type: "bot.restart", botId: MAIN })).toEqual({ restart: "next-message" });
     expect(lines(join(dir, "start.log"))).toHaveLength(1);
+    // What memory.md says now must reach the new session: the wake supplies it instead of asking for a Read.
+    const memoryFile = /Saved memory snapshot from (.+?memory\.md);/.exec(String(lines(join(dir, "input.log"))[0]!.text))![1]!;
+    writeFileSync(memoryFile, "## Notes\n- MARK-AFTER-RESTART\n");
     sent = await c.call({ type: "chat.send", botId: MAIN, text: "again" });
     await until(() => c.of("turn.finished").some((e: any) => e.event.turnId === sent.turnId));
     const starts = lines(join(dir, "start.log"));
@@ -36,7 +39,9 @@ describe("bot.restart", () => {
     expect(starts[1].args).not.toEqual(starts[0].args);
     expect((await c.chat()).messages.some((m: any) => m.role === "divider" && m.text === NEW_SESSION)).toBe(true);
     const inputs = lines(join(dir, "input.log")).map((entry) => String(entry.text));
-    expect(inputs.some((text) => text.includes("You were just woken up.") && text.includes("memory.md below as context"))).toBe(true);
+    const woken = inputs.find((text) => text.includes("MARK-AFTER-RESTART"))!;
+    expect(woken).toContain("You were just woken up.");
+    expect(woken).toContain(`Saved memory snapshot from ${memoryFile};`);
     expect(inputs.some((text) => text.includes("current instructions"))).toBe(false);
     // Once: the turn after has no second restart.
     sent = await c.call({ type: "chat.send", botId: MAIN, text: "third" });

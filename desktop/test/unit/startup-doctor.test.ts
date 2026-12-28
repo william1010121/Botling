@@ -7,6 +7,7 @@ import type { Doctor } from "../../src/core/doctor";
 import { Core, type CoreOptions } from "../../src/core/server";
 import { AfterListen } from "../../src/server/botlingd-after-listen";
 import { fakeCli, tempDir, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const cores: Core[] = [];
 afterEach(async () => { for (const core of cores.splice(0)) await core.shutdown().catch(() => {}); });
@@ -16,7 +17,7 @@ function open(extra: Partial<CoreOptions>) {
   const env = { BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: fakeCli, BOTLING_COMPONENT_SCAN_MS: "0", BOTLING_WAITING_SCAN_MS: "0", BOTLING_ROUTINE_TICK_MS: "0", BOTLING_WATCH_MS: "0", BOTLING_QUIT_TIDY_MS: "0" };
   const base = coreProcessOptions({ env, dataDir, outDir: join(dataDir, "unused-out"), emit: () => {}, log: () => {}, node: null, sealer: null, app: null });
   const check = vi.fn(async () => []);
-  const core = new Core({ ...base, plugins: null, doctor: { check } as unknown as Doctor, ...extra });
+  const core = new Core({ ...base, plugins: null, doctor: foreign<Doctor>({ check }), ...extra });
   cores.push(core);
   return { core, check };
 }

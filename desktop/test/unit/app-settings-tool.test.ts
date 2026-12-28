@@ -57,6 +57,7 @@ describe("app_settings: the developer project's head changes the user's app sett
     const schema = tool.inputSchema as { properties: { change: { properties: { key: { enum: string[] } } } } };
     expect(schema.properties.change.properties.key.enum).toHaveLength(42);
     expect(schema.properties.change.properties.key.enum).toContain("claudeBypassPermissions");
+    expect(schema.properties.change.properties.key.enum).not.toContain("resultPublishing");
     // value is typed (a string of JSON text): an untyped property is coerced or refused by some engines' schema paths.
     expect((schema.properties.change.properties as unknown as { value: { type: string } }).value.type).toBe("string");
   });

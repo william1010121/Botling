@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { CoreHarness, MAIN } from "../core-harness";
 import { ledgerRecords, tempDir, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const running: CoreHarness[] = [];
 afterEach(async () => {
@@ -38,7 +39,7 @@ async function startRestart(core: CoreHarness) {
   await until(() => core.of("turn.steps").some(({ event }) => event.type === "turn.steps" && event.turnId === turnId && event.steps.some(step => step.title === "still working 0")),
     { what: "coordinator output from confirmed provider turn" });
   core.post({ botling: "prepareRestart", id: 900 });
-  expect(await until(() => core.responses.get(900 as unknown as string), { what: "restart checkpoint" })).toMatchObject({ ok: true });
+  expect(await until(() => core.responses.get(foreign<string>(900)), { what: "restart checkpoint" })).toMatchObject({ ok: true });
 }
 
 it("resumes a confirmed Codex head turn in its original thread", async () => {
@@ -203,7 +204,7 @@ async function withClaudeWorker(f: ReturnType<typeof fixture>) {
 }
 async function prepare(core: CoreHarness) {
   core.post({ botling: "prepareRestart", id: 900 });
-  expect(await until(() => core.responses.get(900 as unknown as string), { what: "restart checkpoint" })).toMatchObject({ ok: true });
+  expect(await until(() => core.responses.get(foreign<string>(900)), { what: "restart checkpoint" })).toMatchObject({ ok: true });
   await core.kill();
 }
 function changeToolList(f: ReturnType<typeof fixture>) {

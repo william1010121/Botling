@@ -17,6 +17,7 @@ import { folderHash } from "../../src/core/plugins/catalog";
 import { saveProjectRow } from "../../src/core/projects";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const OPTIONS = { noFrontEndMs: 100, settleMs: 50, maxMs: 1_000 };
 
@@ -91,7 +92,7 @@ describe("which session commands wait for the held plugin rows", () => {
       send: (message: { ok: boolean }) => { sent.push(message); return true; },
       sendRes: (message: { ok: boolean }) => { sent.push(message); return true; },
     };
-    const commands = new SessionCommands(link as unknown as SessionLink);
+    const commands = new SessionCommands(foreign<SessionLink>(link));
     const req = (type: string) => commands.req({ t: "req", req: "r1", cmd: { type } } as never);
     const cmd = (type: string) => commands.cmd({ cmd: { type }, slot: { n: 1 } } as never);
     return { req, cmd, received, asked, sent, release };
@@ -325,25 +326,25 @@ describe("botlingd with held start-up work", () => {
   });
 
   it("counts a folder whose sync record cannot be read as never synced", () => {
-    const content = { hub: { reader: () => { throw new Error("closed"); } } } as unknown as Parameters<typeof rowsSyncedBefore>[0];
+    const content = foreign<Parameters<typeof rowsSyncedBefore>[0]>({ hub: { reader: () => { throw new Error("closed"); } } });
     expect(rowsSyncedBefore(content)).toBe(false);
   });
 
   it("logs a failed built-ins write instead of throwing", async () => {
     const log = vi.fn();
-    const content = {
+    const content = foreign<Parameters<typeof syncBuiltInRows>[0]>({
       paths: { dataDir: "unused" }, log, core: { plugins: { registry: { plugins: [] } } },
       runtime: { scope: { submit: () => Promise.reject(new Error("disk")) } },
-    } as unknown as Parameters<typeof syncBuiltInRows>[0];
+    });
     await expect(syncBuiltInRows(content)).resolves.toBeUndefined();
     expect(log).toHaveBeenCalledWith("built-in plugin rows: disk");
   });
 
   it("counts a built-in whose folder cannot be hashed as not current", () => {
-    const content = (builtIn: boolean) => ({
+    const content = (builtIn: boolean) => foreign<Parameters<typeof builtInRowsCurrent>[0]>({
       serverId: "s", hub: { reader: () => undefined },
       core: { plugins: { registry: { plugins: [{ builtIn, manifest: { name: "gone" }, folder: join(desktop, "no-such-plugin") }] } } },
-    }) as unknown as Parameters<typeof builtInRowsCurrent>[0];
+    });
     expect(builtInRowsCurrent(content(true))).toBe(false);
     expect(builtInRowsCurrent(content(false))).toBe(true);
   });
