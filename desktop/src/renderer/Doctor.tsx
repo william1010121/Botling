@@ -118,7 +118,7 @@ function DoctorRow({ check, client, refresh, lang, run, onUpdate, declined, onDe
         <p className="settings-hint" style={{ color: "var(--orange)" }}>{[
           asking.workers ? word("shell.providerUpdate.workers", { n: asking.workers }) : "",
           asking.turns ? word("shell.providerUpdate.turns", { n: asking.turns }) : "",
-          word("shell.providerUpdate.disturb")].filter(Boolean).join(" ")}</p>
+          word("shell.providerUpdate.disturb")].filter(Boolean).join(lang === "zh-Hant" ? "" : " ")}</p>
         <div className="settings-actions" style={{ display: "flex", gap: 8 }}>
           <button type="button" onClick={() => onUpdate(true)}>{word("shell.providerUpdate.anyway")}</button>
           <button type="button" onClick={onDecline}>{word("shell.providerUpdate.cancel")}</button>
