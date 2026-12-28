@@ -6,9 +6,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgyConfig } from "../../src/core/agent/agy";
+import type { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import type { AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import type { HeadItem } from "../../src/core/agent/codex";
 import type { HeadHandlers } from "../../src/core/agent/head";
+import type { StreamItem } from "../../src/core/agent/stream";
 import type { AgentHead } from "../../src/core/bot/types";
 
 /** What the scripts reach in the real Antigravity head. */
@@ -87,7 +89,7 @@ import { mainProfile } from "../../src/core/store/workspace";
 import { fake, foreign } from "../helpers/typed-fakes";
 import { tempDir, until } from "../helpers";
 
-const result = (text: string, ok = true): HeadItem => ({ kind: "result", ok, how: ok ? "normal" : "cancelled", text, error: "", subtype: "end_turn" }) as HeadItem;
+const result = (text: string, ok = true): StreamItem => ({ kind: "result", ok, how: ok ? "normal" : "cancelled", text, error: "", subtype: "end_turn" });
 /** The coordinator's turn under way ends, saying `text`. */
 function endTurn(script: AgyScript, text: string, ok = true) {
   const end = script.end; script.end = null;
@@ -161,7 +163,7 @@ describe("the idle sleep of an Antigravity bot", () => {
     const { bot, wake, status } = rig(), head = wake(), slept = bot.sleep(), [script] = fixture.agy;
     const id = await handsOff(script!);
     await settled();
-    expect(await head.workerHost!.stopWorker(id)).toBe(true);
+    expect(await (head as AgentHead & Pick<AgyAcpHead, "workerHost">).workerHost.stopWorker(id)).toBe(true);
     await slept;
     expect(status(id)).toBe("stopped"); expect(head.running).toBe(false);
   });
