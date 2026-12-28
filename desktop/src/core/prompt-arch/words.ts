@@ -152,7 +152,7 @@ export const MEMORY_LIMIT = 8_000;
 /** The limit as every prompt and note says it. */
 export const MEMORY_LIMIT_TEXT = `${MEMORY_LIMIT.toLocaleString("en-US")} characters`;
 /** The folder of a memory file's topic files: `.bot/memory.md` has `.bot/memory/`. */
-export const memoryTopics = (memory: string): string => memory.replace(/\.md$/, "/");
+export const memoryTopics = (memory: string): string => `${memory.slice(0, -".md".length)}/`;
 /** Maintainer's id (maintainer.ts imports this file, so it is not imported back). */
 export const MAINTAINER_PROMPT_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 /** `Workspace.projectSearchDepth`. */
