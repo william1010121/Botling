@@ -64,7 +64,7 @@ try {
     await page.click(".paste-close");
     await page.click(".composer .send");
     await page.waitForSelector(".line.role-user[data-line] .paste-chip", { timeout: 30_000 });
-    // The fixture's engine says the message back, which is long: wait for it to end, then bring the sent one into view.
+    // Wait for the fixture's reply to end, then bring the sent message into view.
     await page.waitForFunction(() => !document.querySelector(".lines .line.streaming") && document.querySelector(".work")?.hidden !== false, null, { timeout: 90_000 });
     await sleep(1_000);
     await page.evaluate(() => [...document.querySelectorAll(".line.role-user[data-line] .paste-chip")].at(-1).closest(".line").scrollIntoView({ block: "center" }));
