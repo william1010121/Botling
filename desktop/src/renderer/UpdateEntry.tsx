@@ -137,6 +137,22 @@ export function useUpdate(client: Client, enabled = true): Update {
   };
 }
 
+/** What a restart would interrupt, and the choice: the same words from the sidebar and from Settings. */
+export function UpdateConfirm({ ask, lang, onGo, onClose }: { ask: Ask; lang: string | null; onGo: () => void; onClose: () => void }) {
+  const words = updateWords(lang);
+  return (<>
+    <p className="rail-update-version">{words.to(ask.version)}</p>
+    {ask.workers > 0 && <p>{words.workers(ask.workers)}</p>}
+    {ask.turns > 0 && <p>{words.turns(ask.turns)}</p>}
+    {ask.unseen && <p>{words.unseen}</p>}
+    {ask.warnings.map((warning) => <p key={warning} className="rail-update-warning">{words.warnings[warning]}</p>)}
+    <div className="rail-update-actions">
+      <button type="button" className="go" onClick={onGo}>{words.go}</button>
+      <button type="button" onClick={onClose}>{words.close}</button>
+    </div>
+  </>);
+}
+
 /** The button and its popover; `compact` is the folded column's icon-only one. */
 export function UpdateButton({ update, lang, compact = false }: { update: Update; lang: string | null; compact?: boolean }) {
   const { entry, ask, close } = update;
@@ -165,15 +181,7 @@ export function UpdateButton({ update, lang, compact = false }: { update: Update
       </button>
       {ask && (
         <ShellOverlay><div className="rail-update-pop" role="dialog" aria-label={words.to(ask.version)}>
-          <p className="rail-update-version">{words.to(ask.version)}</p>
-          {ask.workers > 0 && <p>{words.workers(ask.workers)}</p>}
-          {ask.turns > 0 && <p>{words.turns(ask.turns)}</p>}
-          {ask.unseen && <p>{words.unseen}</p>}
-          {ask.warnings.map((warning) => <p key={warning} className="rail-update-warning">{words.warnings[warning]}</p>)}
-          <div className="rail-update-actions">
-            <button type="button" className="go" onClick={update.confirm}>{words.go}</button>
-            <button type="button" onClick={close}>{words.close}</button>
-          </div>
+          <UpdateConfirm ask={ask} lang={lang} onGo={update.confirm} onClose={close} />
         </div></ShellOverlay>
       )}
     </div>
