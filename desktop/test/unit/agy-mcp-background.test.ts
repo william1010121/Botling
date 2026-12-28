@@ -148,6 +148,9 @@ describe('the worker cache window reaches an Antigravity worker\'s bridge',()=>{
   expect(source('agy','gemini-helium-high')).toBe(90_000);
   launch={subagentHourCache:false,workerCacheWindow:{'agy/gemini-helium':30}};
   expect(source('agy','gemini-helium-high')).toBe(30_000);
-  expect(source('agy','unknown-model')).toBeNull();
+  expect(source('agy','unknown-model')).toBe(3_000_000);
+  expect(source('codex',null)).toBe(3_000_000);
+  launch={subagentHourCache:false,workerCacheWindow:{'codex/gpt-x':'none'}};
+  expect(source('codex','gpt-x')).toBeNull();
  });
 });

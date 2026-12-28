@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsChange, SettingsView } from "../../src/contract";
 import {
-  coldCacheRefusal, readWorkerCacheWindow, WORKER_CACHE_WINDOW_DEFAULTS, WorkerCacheKey, WorkerCacheWindow, workerCacheDefaultSeconds, workerCacheWindowMs,
+  coldCacheRefusal, readWorkerCacheWindow, WORKER_CACHE_WINDOW_DEFAULT_SECONDS, WORKER_CACHE_WINDOW_DEFAULTS, WorkerCacheKey, WorkerCacheWindow, workerCacheDefaultSeconds, workerCacheWindowMs,
 } from "../../src/contract/worker-cache-window";
 import { applySetting, launchSettings, settingsView } from "../../src/core/settings";
 import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerLedgerRecord } from "../../src/core/worker-core";
@@ -13,7 +13,7 @@ import { claudeHarness } from "../claude-workers-fake";
 import { until } from "../helpers";
 
 describe("the worker cache window contract", () => {
-  it("has the measured Gemini defaults and none for Claude, Codex or Gemini 4 Neon", () => {
+  it("has the measured Gemini defaults, and 50 minutes for every other model on every engine", () => {
     expect(WORKER_CACHE_WINDOW_DEFAULTS).toEqual({ "agy/gemini-helium": 90, "agy/gemini-4-hydrogen": 120, "agy/gemini-3.8-flash": 120, "agy/gemini-4-argon": 180 });
     // The ids Botling runs Antigravity workers on carry the effort: they find their family's default.
     expect(workerCacheWindowMs({}, "agy", "gemini-helium-high")).toBe(90_000);
@@ -21,26 +21,37 @@ describe("the worker cache window contract", () => {
     expect(workerCacheWindowMs({}, "agy", "gemini-4-hydrogen-medium")).toBe(120_000);
     expect(workerCacheWindowMs({}, "agy", "gemini-3.8-flash-high")).toBe(120_000);
     expect(workerCacheWindowMs({}, "agy", "gemini-4-argon")).toBe(180_000);
-    for (const [engine, model] of [["agy", "gemini-4-neon-high"], ["agy", "gemini-4-neon-low"], ["agy", "gemini-3.8-pro"], ["claude", "opus"], ["claude", "claude-opus-5-5"], ["codex", "gpt-6.3-astra"]] as const) {
-      expect(workerCacheWindowMs({}, engine, model)).toBeNull();
+    expect(WORKER_CACHE_WINDOW_DEFAULT_SECONDS).toBe(50 * 60);
+    for (const seconds of Object.values(WORKER_CACHE_WINDOW_DEFAULTS)) expect(seconds).toBeLessThan(WORKER_CACHE_WINDOW_DEFAULT_SECONDS);
+    // Neon, Claude, Codex, a model not known yet, and another engine's measured family: all the same default.
+    for (const [engine, model] of [["agy", "gemini-4-neon-high"], ["agy", "gemini-4-neon-low"], ["agy", "gemini-9-unreleased"], ["claude", "opus"], ["claude", "claude-opus-5-5"], ["codex", "gpt-6.3-astra"], ["codex", "gemini-helium-high"]] as const) {
+      expect(workerCacheWindowMs({}, engine, model)).toBe(3_000_000);
+      expect(workerCacheDefaultSeconds(engine, model)).toBe(3_000);
+      // The default is what the same 50 minutes set by hand is: no path treats a worker differently for it.
+      expect(workerCacheWindowMs({}, engine, model)).toBe(workerCacheWindowMs({ [`${engine}/${model}`]: 3_000 }, engine, model));
     }
-    // Another engine's key is not this one's.
-    expect(workerCacheWindowMs({}, "codex", "gemini-helium-high")).toBeNull();
-    expect(workerCacheWindowMs({}, "agy", null)).toBeNull();
+    // No model known: 50 minutes too, not "no limit".
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      for (const model of [null, undefined, "", "  "]) expect(workerCacheWindowMs({}, engine, model)).toBe(3_000_000);
+    }
     expect(workerCacheDefaultSeconds("agy", "gemini-helium-high")).toBe(90);
-    expect(workerCacheDefaultSeconds("claude", "opus")).toBeNull();
   });
 
-  it("takes the user's choice for the id, then its family, over the default; \"none\" is no limit", () => {
+  it("takes the user's choice for the id, then its family, over the default: longer than 50 minutes and \"none\" (no limit) too", () => {
     const config = { "agy/gemini-helium": 300, "agy/gemini-helium-xhigh": "none", "claude/opus": 600, "codex/gpt-6.3-astra": 45 };
     expect(workerCacheWindowMs(config, "agy", "gemini-helium-high")).toBe(300_000);
     expect(workerCacheWindowMs(config, "agy", "gemini-helium-xhigh")).toBeNull();
     expect(workerCacheWindowMs(config, "claude", "opus")).toBe(600_000);
-    expect(workerCacheWindowMs(config, "claude", "sonnet")).toBeNull();
+    expect(workerCacheWindowMs(config, "claude", "sonnet")).toBe(3_000_000);
     expect(workerCacheWindowMs(config, "codex", "gpt-6.3-astra")).toBe(45_000);
     // A bad saved value is skipped (the default applies), never used.
     expect(workerCacheWindowMs({ "agy/gemini-helium-high": -5 }, "agy", "gemini-helium-high")).toBe(90_000);
     expect(workerCacheWindowMs({ "agy/gemini-helium-high": "90" }, "agy", "gemini-helium-high")).toBe(90_000);
+    expect(workerCacheWindowMs({ "claude/opus": -5 }, "claude", "opus")).toBe(3_000_000);
+    for (const [engine, model] of [["claude", "opus"], ["codex", "gpt-6.3-astra"], ["agy", "gemini-4-neon-high"], ["agy", "gemini-helium-high"]] as const) {
+      expect(workerCacheWindowMs({ [`${engine}/${model}`]: "none" }, engine, model)).toBeNull();
+      expect(workerCacheWindowMs({ [`${engine}/${model}`]: 7_200 }, engine, model)).toBe(7_200_000);
+    }
   });
 
   it("validates keys and values at the boundary (CS-01): no reserved keys, no other engine, whole seconds in bounds", () => {
@@ -59,7 +70,7 @@ describe("the worker cache window contract", () => {
     expect(read).toEqual({ "agy/gemini-helium": 60 });
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     // A model id inherited from Object.prototype is never a saved choice.
-    expect(workerCacheWindowMs({}, "agy", "toString")).toBeNull();
+    expect(workerCacheWindowMs({}, "agy", "toString")).toBe(3_000_000);
   });
 
   it("reads a damaged or newer saved map tolerantly: bad entries dropped, the rest kept", () => {
@@ -188,13 +199,47 @@ describe("app_send_message and the worker cache window", () => {
     expect(await s.core.message({ task_id, message: "also this" })).toMatchObject({ task_id, run: 1, status: "steered" });
   });
 
-  it("never refuses a model with no limit: unset (Claude, Codex, Neon) or set to \"none\"", async () => {
-    const s = setup({ "agy/gemini-helium": "none" });
-    for (const [engine, model] of [["agy", "gemini-helium-high"], ["agy", "gemini-4-neon-high"], ["claude", "opus"], ["codex", "gpt-6.3-astra"]] as const) {
+  it("refuses a model with no measured default just past 50 minutes, on every engine, and not just under", async () => {
+    for (const [engine, model] of [["claude", "opus"], ["codex", "gpt-6.3-astra"], ["agy", "gemini-4-neon-high"], ["agy", "gemini-9-unreleased"]] as const) {
+      const s = setup({});
       const { task_id } = await s.handoff({ instructions: "job", engine, model });
       s.adapters[engine].end(task_id);
-      s.later(3 * 60 * 60_000);
+      s.later(3_000_000);
       expect(await s.core.message({ task_id, message: "more" })).toMatchObject({ task_id, run: 2 });
+      s.adapters[engine].end(task_id);
+      s.later(3_000_001);
+      await expect(s.core.message({ task_id, message: "again" })).rejects.toThrow(`past the 3000s cache window for ${engine}/${model}`);
+      expect(s.adapters[engine].runs).toHaveLength(2);
+    }
+  });
+
+  it("never refuses a model set to \"none\", and keeps a saved window longer than 50 minutes", async () => {
+    const s = setup({ "claude/opus": "none", "codex/gpt-6.3-astra": 7_200 });
+    const opus = await s.handoff({ instructions: "a", engine: "claude", model: "opus" });
+    const gpt = await s.handoff({ instructions: "b", engine: "codex", model: "gpt-6.3-astra" });
+    s.adapters.claude.end(opus.task_id); s.adapters.codex.end(gpt.task_id);
+    s.later(7_200_000);
+    expect(await s.core.message({ task_id: gpt.task_id, message: "x" })).toMatchObject({ run: 2 });
+    s.later(10 * 3_600_000);
+    expect(await s.core.message({ task_id: opus.task_id, message: "x" })).toMatchObject({ run: 2 });
+  });
+
+  it("never refuses a worker at work under the default either", async () => {
+    const s = setup({});
+    const { task_id } = await s.handoff({ instructions: "job", engine: "claude", model: "opus" });
+    s.later(3 * 3_600_000);
+    expect(await s.core.message({ task_id, message: "also this" })).toMatchObject({ task_id, run: 1, status: "steered" });
+  });
+
+  it("asks a worker under the default for a hand-over only when its app_wait deadline goes past 50 minutes, its model known or not", async () => {
+    for (const args of [{ engine: "claude", model: "opus" }, { engine: "agy" }] as const) {
+      const waits = { create: () => "routine", cancel() {} } as unknown as NonNullable<WorkerCoreOptions["waits"]>;
+      const s = setup({}, { waits });
+      const { task_id } = await s.handoff({ instructions: "job", ...args });
+      const wait = { label: "job 1", command: "cat state.txt" };
+      await expect(s.core.registerWait(task_id, { ...wait, max_minutes: 51 })).rejects.toThrow(/handover is required.*50-minute cache window/s);
+      expect(await s.core.registerWait(task_id, { ...wait, max_minutes: 50 })).toMatchObject({ waiting: true });
+      expect(await s.core.registerWait(task_id, { ...wait, max_minutes: 51, handover: "/work/h.md" })).toMatchObject({ waiting: true });
     }
   });
 
@@ -229,13 +274,16 @@ describe("app_send_message and the worker cache window", () => {
     r.adapters.codex.end(routed.task_id);
     r.later(31_000);
     await expect(r.core.message({ task_id: routed.task_id, message: "more" })).rejects.toThrow(/codex\/gpt-6\.3-astra/);
-    // No model known at all: no limit.
+    // No model known at all: the 50-minute default.
     const none = setup({});
     const bare = await none.handoff({ instructions: "job", engine: "agy" });
     none.adapters.agy.end(bare.task_id);
-    none.later(10 * 60_000);
+    none.later(3_000_000);
     expect(await none.core.message({ task_id: bare.task_id, message: "more" })).toMatchObject({ run: 2 });
-    expect(none.asked).toEqual([]);
+    none.adapters.agy.end(bare.task_id);
+    none.later(3_000_001);
+    await expect(none.core.message({ task_id: bare.task_id, message: "again" })).rejects.toThrow("past the 3000s cache window for agy (model not known)");
+    expect(none.asked).toEqual(["agy/null", "agy/null"]);
   });
 
   it("is off when the core has no cache window option", async () => {
@@ -248,7 +296,7 @@ describe("app_send_message and the worker cache window", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Claude workers: the kept-alive process stays the model's window when one is set, else keepAliveMs (50 min by default).
+// Claude workers: the kept-alive process stays the model's window, or keepAliveMs (50 min by default) where it has no limit.
 
 describe("a Claude worker's keep-alive and the worker cache window", () => {
   const harnesses: ReturnType<typeof claudeHarness>[] = [];
@@ -265,7 +313,7 @@ describe("a Claude worker's keep-alive and the worker cache window", () => {
     expect(asked).toContain("sonnet");
   });
 
-  it("falls back to keepAliveMs when the model has no window", async () => {
+  it("falls back to keepAliveMs when the model has no limit", async () => {
     const timers = vi.spyOn(globalThis, "setTimeout");
     const h = claudeHarness(undefined, { keepAliveMs: 30, subagentModel: () => "opus", keepAliveFor: () => null });
     harnesses.push(h);
@@ -277,7 +325,7 @@ describe("a Claude worker's keep-alive and the worker cache window", () => {
     expect(CLAUDE_WORKER_KEEP_ALIVE_MS).toBe(50 * 60_000);
   });
 
-  it("keeps the 50-minute keep-alive when the setting is unset, and a long window keeps it longer", async () => {
+  it("keeps the process 50 minutes when the setting is unset, and a long window keeps it longer", async () => {
     const timers = vi.spyOn(globalThis, "setTimeout");
     const h = claudeHarness(undefined, { keepAliveMs: CLAUDE_WORKER_KEEP_ALIVE_MS, subagentModel: () => "opus", keepAliveFor: (model) => workerCacheWindowMs({}, "claude", model) });
     harnesses.push(h);

@@ -8,7 +8,7 @@ import type { HeadConfig, HeadHandlers } from "../src/core/agent/head";
 
 export interface FakeHead extends ClaudeWorkerHead { config: HeadConfig; handlers: HeadHandlers; sent: { text: string; uuid: string }[]; log: string[]; answers: unknown[]; finished: boolean; terminated: boolean; running: boolean; exit(code?: number | null, expected?: boolean): void }
 
-export function claudeHarness(dir = mkdtempSync(join(tmpdir(), "botling-claude-workers-")), options: { settleMs?: number; keepAliveMs?: number; keepAliveFor?: ClaudeWorkersOptions["keepAliveFor"]; lateWindowFor?: ClaudeWorkersOptions["lateWindowFor"]; base?: HeadConfig | null; maxRunning?: number | (() => number); subagentEffort?: string | null; cardSystem?: () => string | null; layout?: () => "legacy" | "v2"; coordinatorName?: () => string; subagentModel?: () => string | null; siteToolsFolder?: () => string | null; extraDirs?: () => string[]; tabTools?: ClaudeWorkersOptions["tabTools"]; browser?: ClaudeWorkersOptions["browser"]; core?: ClaudeWorkersOptions["core"] } = {}) {
+export function claudeHarness(dir = mkdtempSync(join(tmpdir(), "botling-claude-workers-")), options: { settleMs?: number; keepAliveMs?: number; keepAliveFor?: ClaudeWorkersOptions["keepAliveFor"]; base?: HeadConfig | null; maxRunning?: number | (() => number); subagentEffort?: string | null; cardSystem?: () => string | null; layout?: () => "legacy" | "v2"; coordinatorName?: () => string; subagentModel?: () => string | null; siteToolsFolder?: () => string | null; extraDirs?: () => string[]; tabTools?: ClaudeWorkersOptions["tabTools"]; browser?: ClaudeWorkersOptions["browser"]; core?: ClaudeWorkersOptions["core"] } = {}) {
   const items: any[] = [], reports: { id: string; text: string; run: number }[] = [], heads: FakeHead[] = [];
   let accept = true;
   const cwd = join(dir, "project");
@@ -23,7 +23,6 @@ export function claudeHarness(dir = mkdtempSync(join(tmpdir(), "botling-claude-w
     ...(options.siteToolsFolder ? { siteToolsFolder: options.siteToolsFolder } : {}),
     ...(options.extraDirs ? { extraDirs: options.extraDirs } : {}),
     ...(options.keepAliveFor ? { keepAliveFor: options.keepAliveFor } : {}),
-    ...(options.lateWindowFor ? { lateWindowFor: options.lateWindowFor } : {}),
     tabTools: options.tabTools, browser: options.browser, ...(options.core ? { core: options.core } : {}),
   }, (item) => items.push(item), (id, text, run) => { if (!accept) return false; reports.push({ id, text, run }); return true; }, (config, handlers) => {
     const head: FakeHead = {
