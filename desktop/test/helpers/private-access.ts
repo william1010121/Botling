@@ -4,14 +4,14 @@ import type { RemoteApp } from "../../web-remote/src/app";
 import type { Bot } from "../../src/core/bot";
 import type { BotRoutines } from "../../src/core/bot/bot-routines";
 import type { Turn } from "../../src/core/bot/types";
-import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
+import type { ClaudeWorkers, ClaudeWorkersOptions } from "../../src/core/agent/claude-workers";
 import type { Proc } from "../../src/core/agent/claude-worker-proc";
 import type { OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { OrchestrationRulesBook } from "../../src/core/orchestration/plugin-rules";
 import type { OrchestrationWorld, PluginWorkers } from "../../src/core/orchestration/plugin-workers";
 import type { Core } from "../../src/core/server";
 import type { CoreSend } from "../../src/core/server/send";
-import type { WorkerCore, WorkerWaits } from "../../src/core/worker-core";
+import type { WorkerCore, WorkerCoreOptions, WorkerWaits } from "../../src/core/worker-core";
 import { foreign } from "./typed-fakes";
 
 /** The live process record of one Claude worker (`ClaudeWorkers.adapter.procs`); the worker must have one. */
@@ -22,6 +22,12 @@ export function claudeProc(workers: ClaudeWorkers, taskId: string): Proc {
 /** `ClaudeWorkers.adapter.options.rules`: the orchestration rules a worker's launch reads. */
 export function claudeAdapterRules(workers: ClaudeWorkers): { rules?: () => OrchestrationRules | undefined } {
   return foreign<{ adapter: { options: { rules?: () => OrchestrationRules | undefined } } }>(workers).adapter.options;
+}
+
+/** The cache window as `ClaudeWorkers` was wired with it: its core's `cacheWindowMs` and its adapter's `keepAliveFor`. */
+export function claudeWindows(workers: ClaudeWorkers) {
+  const { core, adapter } = foreign<{ core: { options: Pick<WorkerCoreOptions, "cacheWindowMs"> }; adapter: { options: Pick<ClaudeWorkersOptions, "keepAliveFor"> } }>(workers);
+  return { cacheWindowMs: core.options.cacheWindowMs, keepAliveFor: adapter.options.keepAliveFor };
 }
 
 /** `CoreSend`'s rules book: `madeRules` is the one built (a test puts its own there), `rulesBook` builds it on first use. */

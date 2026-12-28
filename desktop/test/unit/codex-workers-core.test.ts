@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { until } from "../helpers";
 import { CodexSession, type CodexConfig, type CodexOutput, type WorkerRecord } from "../../src/core/agent/codex";
-import { deniedNote, NO_REPORT, STOPPED_REPORT, UNRESOLVED_REPORT } from "../../src/core/worker-core";
+import { deniedNote, NO_REPORT, STOPPED_REPORT, UNRESOLVED_REPORT, WorkerCore } from "../../src/core/worker-core";
+import { workerCacheWindowMs } from "../../src/contract/worker-cache-window";
 
 const COORD = "coord-thread";
 const config = (change: Partial<CodexConfig> = {}): CodexConfig => ({
@@ -403,6 +404,56 @@ describe("Codex workers on the shared core", () => {
     const last = h.take(h.s.receive(JSON.stringify({ id: again.id, error: { message: "turn/start failed" } })));
     expect(last.method("turn/start")).toBeUndefined();
     expect(h.s.core.get(task)!.report.state).toBe("unresolved");
+  });
+});
+
+describe("a Codex coordinator's follow-up and the worker cache window", () => {
+  /** A core that checks the window as the bot wires it, on a clock the test moves; one worker that has reported, not shown yet. */
+  function reported(saved: Record<string, unknown> = {}) {
+    let time = 1_000_000;
+    const h = session({ workerModel: "gpt-x", workerCore: (options) => new WorkerCore({ ...options, now: () => time,
+      cacheWindowMs: (engine, model) => workerCacheWindowMs(saved, engine, model) }) });
+    h.coordinatorTurn();
+    const task = h.worker();
+    h.finish("w1", "wt1", "First answer.");
+    return { ...h, task, later: (ms: number) => { time += ms; } };
+  }
+
+  it("is refused past the window: the reason, no turn started, the worker and its unshown report kept", () => {
+    const h = reported();
+    h.later(3_000_001);
+    const before = structuredClone(h.s.core.get(h.task));
+    const sent = h.tool("app_send_message", { task_id: h.task, message: "Go on" });
+    expect(h.receipt(sent)).toEqual({ error: expect.stringContaining("past the 3000s cache window for codex/gpt-x") });
+    expect(sent.method("turn/start")).toBeUndefined();
+    expect(h.s.core.get(h.task)).toEqual(before);
+    expect(h.s.runningWorkers).toEqual([]);
+    const ended = h.endCoordinator();
+    expect(ended.of("backgroundTurn")).toEqual([{ kind: "backgroundTurn", taskId: h.task, run: 1 }]);
+    expect(ended.method("turn/start").params.toolOutput.output).toContain("First answer.");
+  });
+
+  it.each([
+    { how: "at the window", saved: {}, idle: 3_000_000 },
+    { how: "with \"none\" saved, long after", saved: { "codex/gpt-x": "none" }, idle: 10 * 3_600_000 },
+  ])("starts the worker's next turn $how", ({ saved, idle }) => {
+    const h = reported(saved);
+    h.later(idle);
+    const sent = h.tool("app_send_message", { task_id: h.task, message: "Go on" });
+    expect(h.receipt(sent)).toEqual({ task_id: h.task, status: "accepted" });
+    expect(sent.method("turn/start").params).toMatchObject({ threadId: "w1", input: [{ type: "text", text: "Go on" }] });
+  });
+
+  it("never refuses the user's own words, nor a worker at work", () => {
+    const h = reported();
+    h.later(10 * 3_600_000);
+    const own = h.s.sendToWorker(h.task, "From the user");
+    expect(own.result).toMatchObject({ ok: true, how: "newRun" });
+    h.answer(h.take(own.out).method("turn/start").id, { turn: { id: "wt2" } });
+    h.later(10 * 3_600_000);
+    const steered = h.tool("app_send_message", { task_id: h.task, message: "Also this" });
+    expect(h.receipt(steered)).toEqual({ task_id: h.task, status: "queued" });
+    expect(steered.method("turn/steer").params).toMatchObject({ threadId: "w1", expectedTurnId: "wt2" });
   });
 });
 

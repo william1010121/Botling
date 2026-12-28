@@ -10,7 +10,13 @@ import { applySetting, launchSettings, settingsView } from "../../src/core/setti
 import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerLedgerRecord } from "../../src/core/worker-core";
 import { CLAUDE_WORKER_KEEP_ALIVE_MS } from "../../src/core/agent/claude-workers";
 import { claudeHarness } from "../claude-workers-fake";
-import { until } from "../helpers";
+import { claudeWindows } from "../helpers/private-access";
+import { tempDir, until } from "../helpers";
+import { join } from "node:path";
+import { Bot } from "../../src/core/bot";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { botPrompts } from "../../src/core/prompts";
+import { mainProfile } from "../../src/core/store/workspace";
 
 describe("the worker cache window contract", () => {
   it("has the measured Gemini defaults, and 50 minutes for every other model on every engine", () => {
@@ -338,5 +344,24 @@ describe("a Claude worker's keep-alive and the worker cache window", () => {
     await long.workers.tool("app_handoff", { instructions: "Job" });
     long.result(long.heads[0]!, "Done.");
     await until(() => timers.mock.calls.some(call => call[1] === 7_200_000), { what: "a two-hour keep-alive" });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The bot: its workers' core and its Claude workers' processes read the window from the live launch settings.
+
+describe("the bot's wiring of the worker cache window", () => {
+  it("gives the workers' core and the Claude adapter the window of the settings as they are now", async () => {
+    const dir = tempDir("cache-window-bot"), profile = mainProfile(dir);
+    let launch: { subagentHourCache: boolean; workerCacheWindow?: WorkerCacheWindow } = { subagentHourCache: false };
+    const bot = new Bot({ profile, launch: () => launch, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+      headConfig() { throw new Error("No agent here"); }, prompts: () => botPrompts({ profile, engine: "claude" }), emit() {}, log() {},
+      approvalTimeoutMs: 100, idleMs: 60_000, interruptGraceMs: 10 });
+    try {
+      const wired = claudeWindows(bot.workers.ensureClaudeWorkers());
+      expect([wired.cacheWindowMs!("codex", "gpt-x"), wired.keepAliveFor!("opus")]).toEqual([3_000_000, 3_000_000]);
+      launch = { subagentHourCache: false, workerCacheWindow: { "codex/gpt-x": 30, "claude/opus": 7_200 } };
+      expect([wired.cacheWindowMs!("codex", "gpt-x"), wired.keepAliveFor!("opus")]).toEqual([30_000, 7_200_000]);
+    } finally { await bot.shutdown({ tidy: false }); }
   });
 });
