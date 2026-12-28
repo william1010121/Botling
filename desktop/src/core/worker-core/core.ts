@@ -228,8 +228,9 @@ export class WorkerCore extends WorkerChoices implements WorkerHost {
       return steered ? { ok: true, how: "steered", run: r.run } : { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
     }, () => WorkerCore.BUSY);
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
-    // The app's wake after a wait obeys the cache window as the coordinator's messages do: cold, its owner starts a fresh worker.
-    if (words.startsWith(WAIT_WAKE_LEAD)) {
+    // Codex's app_send_message (`supersedes`; it does not come through `message()`) and the app's wake after a wait obey the
+    // cache window as `message()` does: cold, a fresh worker is to be started. The user's own words always go on.
+    if (supersedes || words.startsWith(WAIT_WAKE_LEAD)) {
       try { refuseColdCache(r, this.now(), this.options.cacheWindowMs, this.ranModelSources(r)); }
       catch (error) { return { ok: false, cold: true, reason: (error as Error).message }; }
     }

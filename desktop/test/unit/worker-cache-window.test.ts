@@ -11,6 +11,7 @@ import { WorkerCore, type CoordinatorPort, type RunHandle, type WorkerAdapter, t
 import { CLAUDE_WORKER_KEEP_ALIVE_MS } from "../../src/core/agent/claude-workers";
 import { claudeHarness } from "../claude-workers-fake";
 import { claudeWindows } from "../helpers/private-access";
+import { foreign } from "../helpers/typed-fakes";
 import { tempDir, until } from "../helpers";
 import { join } from "node:path";
 import { Bot } from "../../src/core/bot";
@@ -239,7 +240,7 @@ describe("app_send_message and the worker cache window", () => {
 
   it("asks a worker under the default for a hand-over only when its app_wait deadline goes past 50 minutes, its model known or not", async () => {
     for (const args of [{ engine: "claude", model: "opus" }, { engine: "agy" }] as const) {
-      const waits = { create: () => "routine", cancel() {} } as unknown as NonNullable<WorkerCoreOptions["waits"]>;
+      const waits = foreign<NonNullable<WorkerCoreOptions["waits"]>>({ create: () => "routine", cancel() {} });
       const s = setup({}, { waits });
       const { task_id } = await s.handoff({ instructions: "job", ...args });
       const wait = { label: "job 1", command: "cat state.txt" };
