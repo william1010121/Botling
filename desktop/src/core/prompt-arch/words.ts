@@ -147,10 +147,12 @@ export const MEMORY_SECTIONS = [
   { heading: "Waiting on you", rule: null },
   { heading: "Decided", rule: "date each" },
 ] as const;
-/** How big memory.md may be: a head reads it whole at a wake, so bytes count, not only lines. */
-export const MEMORY_LIMIT = { bytes: 12 * 1024, lines: 150 } as const;
+/** How long memory.md may be, in characters (code points): a wake hands the head the file, cut here. */
+export const MEMORY_LIMIT = 8_000;
 /** The limit as every prompt and note says it. */
-export const MEMORY_LIMIT_TEXT = `${MEMORY_LIMIT.bytes / 1024} KB and at most ${MEMORY_LIMIT.lines} lines`;
+export const MEMORY_LIMIT_TEXT = `${MEMORY_LIMIT.toLocaleString("en-US")} characters`;
+/** The folder of a memory file's topic files: `.bot/memory.md` has `.bot/memory/`. */
+export const memoryTopics = (memory: string): string => memory.replace(/\.md$/, "/");
 /** Maintainer's id (maintainer.ts imports this file, so it is not imported back). */
 export const MAINTAINER_PROMPT_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 /** `Workspace.projectSearchDepth`. */

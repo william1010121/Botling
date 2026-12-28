@@ -187,7 +187,7 @@ describe("the structure of a v2 text", () => {
     expect(bot).toContain("Memory: .bot/memory.md");
     expect(bot).toContain("Archive: /home/a/eeg/.bot/archive");
     expect(bot).toContain("Artifacts folder: /home/a/eeg/.bot/artifacts");
-    expect(bot).toContain("Your files: .bot/memory.md, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
+    expect(bot).toContain("Your files: .bot/memory.md, .bot/memory/, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
     expect(bot).toContain("Note: .bot/note.md");
     expect(bot).toContain("App language (fallback when the user has not written yet): English");
     expect(bot).toContain("Prefer small diffs.\nKeep tests quick.");
@@ -198,7 +198,7 @@ describe("the structure of a v2 text", () => {
     const subBot = sub.slice(sub.indexOf("\n<bot>\n"));
     expect(subBot).toContain('Kind: child chat of the project bot "botling" (same folder)');
     // The inbox, artifacts and card scripts are the project's .bot/ ones (a child chat shares the folder: cards.ts scriptsDir is <folder>/.bot/card-scripts for every bot); the archive is read only for every kind.
-    expect(subBot).toContain("Your files: .bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/, Claude Code's auto-memory folder for this project\n");
+    expect(subBot).toContain("Your files: .bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/memory/, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/, Claude Code's auto-memory folder for this project\n");
     // Sub bots were removed: no bot is told of handoff.md or progress.md files any more.
     for (const kind of ["manager", "own", "sub"] as const) expect(textOf(kind), kind).not.toMatch(/handoff\.md|progress\.md|progress file/);
     expect(subBot).not.toContain("sub-bots/sub-id/card-scripts");
@@ -308,7 +308,8 @@ describe("what the sections say", () => {
     expect(actions).not.toMatch(/<sub-bot|<remove-sub-bot|sub bot/);
     expect(actions).not.toContain("<component name=");
     expect(actions).not.toContain("<suggest-component name=");
-    expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(5);
+    // Four lines without the Artifact tool: /design is the fifth.
+    expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(4);
     // The syntax of the moved parts is not here.
     expect(text).not.toContain('subagents="task_id');
     expect(text).not.toContain("@once");
@@ -322,7 +323,8 @@ describe("what the sections say", () => {
     expect(state.indexOf('"## Current status"')).toBeLessThan(state.indexOf('"## In progress"'));
     expect(state.indexOf('"## In progress"')).toBeLessThan(state.indexOf('"## Waiting on you"'));
     expect(state.indexOf('"## Waiting on you"')).toBeLessThan(state.indexOf('"## Decided"'));
-    expect(state).toContain("under 12 KB and at most 150 lines");
+    expect(state).toContain("up to 8,000 characters");
+    expect(state).toContain("topic files in your memory folder");
     expect(state).toContain("auto-memory folder");
     expect(state).toContain("The main bot follows you through");
     expect(state).toContain("app_note_*");
@@ -561,20 +563,20 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(bot).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
     expect(bot).toContain("Component shot: '/Apps/Botling 3' --component-shot");
     expect(bot).toContain("Browser site tools: /data/browser-tools");
-    expect(bot).toContain(", and the browser site tools folder");
+    expect(bot).toContain(", the browser site tools folder");
     const noTools = textOf("maintainer", { maintainer: { checkCommand: null, shotCommand: null, siteToolsFolder: "/x/browser-tools" } });
     const noToolsBot = section("bot", noTools);
     expect(noToolsBot).toContain("Plugin check: (unavailable)");
     expect(noToolsBot).toContain("Component shot: (unavailable)");
     expect(noToolsBot).toContain("Browser site tools: /x/browser-tools");
-    expect(noToolsBot).toContain(", and the browser site tools folder");
+    expect(noToolsBot).toContain(", the browser site tools folder");
     // When MaintainerFacts is null (default MAINTAINER_PROMPT_ID), commands fall back to (unavailable) and site tools omit the folder wording.
     const noFacts = textOf("maintainer", { maintainer: null });
     const noFactsBot = section("bot", noFacts);
     expect(noFactsBot).toContain("Plugin check: (unavailable)");
     expect(noFactsBot).toContain("Component shot: (unavailable)");
     expect(noFactsBot).toContain("Browser site tools: (not configured)");
-    expect(noFactsBot).not.toContain(", and the browser site tools folder");
+    expect(noFactsBot).not.toContain(", the browser site tools folder");
   });
 
 

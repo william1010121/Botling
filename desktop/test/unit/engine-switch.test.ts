@@ -69,7 +69,7 @@ describe("switching a head's engine", () => {
     expect(messages.indexOf(last)).toBeGreaterThan(tookOver);
   });
 
-  it("awake Codex → Claude: a worker writes the handoff, then Claude reads memory.md itself", async () => {
+  it("awake Codex → Claude: a worker writes the handoff, then Claude is given memory.md", async () => {
     const dir = tempDir("engine-back");
     const c = new CoreHarness(dir, { FAKE_CODEX_INPUT: join(dir, "codex.log"), FAKE_CLAUDE_INPUT: join(dir, "claude.log"), FAKE_CODEX_WORKER_MS: "50" });
     harnesses.push(c);
@@ -80,10 +80,10 @@ describe("switching a head's engine", () => {
     const codex = lines(join(dir, "codex.log")).map((entry) => JSON.stringify(entry));
     expect(codex.some((text) => text.includes("The model is about to change. Use app_handoff"))).toBe(true);
     const claude = lines(join(dir, "claude.log")).map((entry) => String(entry.text));
-    const resume = claude.findIndex((text) => text.startsWith("(App: You just took over with a new model. Read all of "));
+    const resume = claude.findIndex((text) => text.startsWith("(App: You just took over with a new model. Your saved memory from "));
     expect(resume).toBe(0);
-    // Claude reads memory.md itself: no snapshot is pasted in.
-    expect(claude[0]).not.toContain("Saved memory snapshot");
+    // The other engine wrote memory.md: claude is given it with the takeover.
+    expect(claude[0]).toContain("Saved memory snapshot");
     const messages = (await c.chat()).messages;
     expect(messages.some((m: any) => m.role === "divider" && m.text === "Handoff → Claude")).toBe(true);
     expect(messages.some((m: any) => m.role === "bot" && m.text === "Took over: Finish the parser.")).toBe(true);

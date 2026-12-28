@@ -59,7 +59,7 @@ export class BotSettings {
   private wakeNote(): string { return this.host.delivery.wakeNote(); }
   private componentNote(): string { return this.host.componentNote(); }
   private prompts(): BotPrompts { return this.host.prompts(); }
-  private withSavedMemory(prompt: string) { return this.host.decisions.withSavedMemory(prompt); }
+  private withSavedMemory(prompt: string, switched: boolean) { return this.host.decisions.withSavedMemory(prompt, switched); }
   private showAppReply(raw: string) { return this.host.showAppReply(raw); }
   private scheduleIdle() { return this.host.headRun.scheduleIdle(); }
   private next(): void { return this.host.next(); }
@@ -479,7 +479,7 @@ export class BotSettings {
       this.briefingGiven();
       const briefing = [this.wakeNote(), this.componentNote()].filter(Boolean).join("\n\n");
       const resume = this.prompts().resume;
-      const { words, briefed } = this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume);
+      const { words, briefed } = this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume, true);
       return this.maintenance(words, timeout, nextHead, briefed);
     });
     yield* Effect.sync(() => {

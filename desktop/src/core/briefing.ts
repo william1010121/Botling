@@ -9,7 +9,6 @@ import { messageIdNote, reactionsChangedNote, reactionsIntroNote, historicalChat
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MEMORY_LIMIT } from "./prompt-arch/words";
 import { swiftJSON } from "./swift-json";
 import { answerSummary, savedPicks, savedQuestions, type Question } from "./questions";
 import { fromSwiftDate, HISTORY_LIMIT, type ChatRecord, type ReactionRecord, type Role } from "./store/records";
@@ -103,18 +102,14 @@ function openQuestion(record: ChatRecord): boolean {
   return !!record.choices?.length && typeof record.chosen !== "number" && record.answer == null;
 }
 
-/** memory.md past `MEMORY_LIMIT`, or null (also for no file, or one that is not a regular file). Reads only. */
-export function memoryOversize(file: string): { bytes: number; lines: number } | null {
+/** memory.md's text for a wake; "" for no file, or one that is not a regular file (a FIFO would block). */
+export function readMemory(file: string): string {
   let fd: number | null = null;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
-    if (!fstatSync(fd).isFile()) return null;
-    const content = readFileSync(fd);
-    let lines = content.length && content[content.length - 1] !== 10 ? 1 : 0;
-    for (const byte of content) if (byte === 10) lines++;
-    return content.length > MEMORY_LIMIT.bytes || lines > MEMORY_LIMIT.lines ? { bytes: content.length, lines } : null;
+    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : "";
   } catch {
-    return null;
+    return "";
   } finally {
     if (fd !== null) closeSync(fd);
   }

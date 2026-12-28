@@ -10,7 +10,7 @@ import { QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
-import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_LIMIT_TEXT, MEMORY_SECTIONS, PLUGIN_CHILD_CHAT_LINE, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
+import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_LIMIT_TEXT, MEMORY_SECTIONS, memoryTopics, PLUGIN_CHILD_CHAT_LINE, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, safeSpecialSkills, specialSkillsText, worktreeSessionLine } from "../words";
 import { capabilitiesOf } from "../../agent/capabilities";
 import { L } from "./locals";
 
@@ -175,8 +175,8 @@ const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; 
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result, its conclusion in the first sentence, or say where you are stuck, with a <choices> block when the user must decide.`;
 
 // ---------------------------------------------------------------- state
-const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under ${MEMORY_LIMIT_TEXT}, and compress old parts when it grows.`;
-const STATE_AUTO_MEMORY = "That file holds project state. A lasting preference of the user (how they like work done, whatever the project) goes in Claude Code's auto-memory folder instead.";
+const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty. A wake hands you the file up to ${MEMORY_LIMIT_TEXT}: keep in it only what every wake needs and one-line pointers \"topic → file, when to read it\"; details go in topic files in your memory folder (<bot>).`;
+const STATE_AUTO_MEMORY = "Those files hold project state. A lasting preference of the user (how they like work done, whatever the project) goes in Claude Code's auto-memory folder instead.";
 const STATE_ARCHIVE = "Every message of this chat is in your archive (named in <bot>), one YYYY-MM.md file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and Read only the lines around a match.";
 const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); grep it with app_archive_search when you need something older, and delegate memory updates to a worker.";
 const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; grep it with app_archive_search when looking further back than memory, and read only the lines around a match.";
@@ -268,7 +268,7 @@ function botFacts(ctx: PromptContext): string {
       `Memory: ${memory}`,
       `Archive: ${paths.archive} (read only)`,
       `Artifacts folder: ${paths.artifacts}`,
-      `Your files: ${[memory, paths.routines, "your artifacts folder", "projects' and bots' inbox files", ...autoMemory(ctx)].join(", ")}`,
+      `Your files: ${[memory, memoryTopics(memory), paths.routines, "your artifacts folder", "projects' and bots' inbox files", ...autoMemory(ctx)].join(", ")}`,
       `Note: ${paths.note}`,
       `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
     );
@@ -287,7 +287,7 @@ function botFacts(ctx: PromptContext): string {
       `Memory: ${memory}`,
       `Archive: ${paths.archive} (read only)`,
       `Artifacts folder: ${paths.artifacts}`,
-      `Your files: ${[memory, paths.routines, "your artifacts folder", "the plugin library", ...(siteTools ? ["the browser site tools folder"] : []), ...autoMemory(ctx)].join(", ")}`,
+      `Your files: ${[memory, memoryTopics(memory), paths.routines, "your artifacts folder", "the plugin library", ...(siteTools ? ["the browser site tools folder"] : []), ...autoMemory(ctx)].join(", ")}`,
       `Note: ${paths.note}`,
       `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,
     );
@@ -295,7 +295,7 @@ function botFacts(ctx: PromptContext): string {
   const kind = ctx.kind === "subBot" ? `child chat of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
   // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a child chat shares the folder); memory and routines are its own.
   // Antigravity draws no cards or charts (L-023), so it does not claim .bot/card-scripts/.
-  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"]), ...autoMemory(ctx)].join(", ");
+  const owned = [memory, memoryTopics(memory), paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"]), ...autoMemory(ctx)].join(", ");
   return lines(
     `Name: ${profile.name}`,
     `Kind: ${kind}`,

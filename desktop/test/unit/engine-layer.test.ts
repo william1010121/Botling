@@ -97,8 +97,8 @@ describe("a head's arguments", () => {
     // Botling's own MCP server is the one in --mcp-config, so strict mode still serves the app's tools, and they stay allowed.
     expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { botling: { type: "sdk", name: "botling" } } });
     expect(list(args, "--allowedTools")).toContain("mcp__botling__app_handoff");
-    // No hooks, plugins or skills come from the user's file.
-    expect(args).not.toContain("--settings");
+    // No hooks, plugins or skills come from the user's file: the only settings given are the app's own skill switches.
+    expect(Object.keys(JSON.parse(flag(args, "--settings")!))).toEqual(["skillOverrides"]);
   });
   it("keeps the Artifact tool only when told (a designated haiku worker); the engine tools stay off", () => {
     const args = headArguments({ ...base, ...app, engineLayer: true, keepArtifact: true });

@@ -11,7 +11,7 @@ import { shotWorkerRule } from "../../prompts/delegation";
 import { slotTexts } from "../slot-lines";
 import type { AppLanguage, ClaudeWorkerInput, ComponentEditorInput, Fragment, PromptContext, SectionId, SummarizerInput } from "../types";
 import { L } from "./locals";
-import { LANGUAGE_PROMPT_NAMES, MEMORY_LIMIT, worktreeWorkerLine } from "../words";
+import { LANGUAGE_PROMPT_NAMES, MEMORY_LIMIT_TEXT, worktreeWorkerLine } from "../words";
 
 const lines = (...parts: string[]) => parts.join("\n");
 
@@ -60,7 +60,7 @@ const EXEC_WORKER_REPLY_BODY = lines(
 const EXEC_WORKER_WORK_BODY = lines(
   "File-owner release and completed research are not implementation authorization without explicit user authorization relayed by the coordinator; on payload conflict, obey research-only and report it.",
   "Finish before reporting (your final message ends the run). Run only relevant checks, reuse evidence; no full suites/packaging unless authorized.",
-  `Own only assigned files (re-read, keep concurrent edits); follow-ups do new scope only. Memory/archive read-only unless assigned (4 headings, ≤${MEMORY_LIMIT.bytes / 1024} KB and ${MEMORY_LIMIT.lines} lines); leave app-owned .bot/ alone.`,
+  `Own only assigned files (re-read, keep concurrent edits); follow-ups do new scope only. Archive, memory file and its topic folder are read-only unless assigned (4 headings, ≤${MEMORY_LIMIT_TEXT}); leave app-owned .bot/ alone.`,
 );
 
 const AGY_WORKER_ENGINE =

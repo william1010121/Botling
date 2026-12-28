@@ -352,7 +352,7 @@ async function turn(job) {
     return;
   }
   // A switch of engine (Phase 5c, 1.x's handoff/resume notes): the handoff goes into memory's "In
-  // progress"; the head that takes over reads it and says what it carries on with (OK: nothing).
+  // progress"; the head that takes over is given the file and says what it carries on with (OK: nothing).
   if (prompt.startsWith("(App: The model is about to change")) {
     const file = /section of (\S+?),/.exec(prompt)?.[1];
     if (file) {
@@ -364,9 +364,7 @@ async function turn(job) {
     return;
   }
   if (prompt.startsWith("(App: You just took over with a new model")) {
-    const file = /Read (\S+) first/.exec(prompt)?.[1];
-    const memory = file && existsSync(join(process.cwd(), file)) ? readFileSync(join(process.cwd(), file), "utf8") : "";
-    const work = /## In progress\n([^#\n][^\n]*)/.exec(memory)?.[1];
+    const work = /## In progress\n([^#\n][^\n]*)/.exec(prompt)?.[1];
     result(await stream(work ? `Took over: ${work}` : "OK"));
     return;
   }

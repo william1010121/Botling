@@ -1,10 +1,10 @@
 // The memory file's size limit at a wake, and how short the recent chat is (2026-12-28).
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { memoryOversize, recentChat, RECENT_LINE_LENGTH, RECENT_OLD_REPLY_LENGTH } from "../../src/core/briefing";
-import { memoryOversizeNote } from "../../src/core/prompt-arch/notes";
+import { readMemory, recentChat, RECENT_LINE_LENGTH, RECENT_OLD_REPLY_LENGTH } from "../../src/core/briefing";
+import { savedMemoryNote } from "../../src/core/prompt-arch/notes";
 import { MEMORY_LIMIT } from "../../src/core/prompt-arch/words";
 import type { ChatRecord } from "../../src/core/store/records";
 
@@ -13,21 +13,25 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (name: string, text: string) => { const path = join(dir, name); writeFileSync(path, text); return path; };
 
-describe("memory.md over its limit", () => {
-  it("is counted in bytes and in lines; at the limit, missing or not a file it is not over", () => {
-    expect(memoryOversize(file("at", "a".repeat(MEMORY_LIMIT.bytes)))).toBeNull();
-    expect(memoryOversize(file("lines-at", "x\n".repeat(MEMORY_LIMIT.lines)))).toBeNull();
-    expect(memoryOversize(file("bytes", "字".repeat(5_000)))).toEqual({ bytes: 15_000, lines: 1 });
-    expect(memoryOversize(file("lines", "x\n".repeat(MEMORY_LIMIT.lines + 1)))).toEqual({ bytes: 302, lines: 151 });
-    expect(memoryOversize(join(dir, "none"))).toBeNull();
+describe("memory.md in a wake note", () => {
+  it("is given whole up to the limit, counted in characters, and said to be none when there is no file", () => {
+    const whole = "字".repeat(MEMORY_LIMIT - 1) + "𠮷";
+    const note = savedMemoryNote("/p/.bot/memory.md", readMemory(file("at", whole)));
+    expect(note.endsWith(`\n${whole}`)).toBe(true);
+    expect(note).not.toContain("CUT");
+    expect(savedMemoryNote("/p/.bot/memory.md", readMemory(join(dir, "none")))).toContain("(No saved memory.)");
     mkdirSync(join(dir, "folder"));
-    expect(memoryOversize(join(dir, "folder"))).toBeNull();
+    expect(readMemory(join(dir, "folder"))).toBe("");
   });
-  it("is told with its size, where to back it up, and that the app leaves it alone", () => {
-    const note = memoryOversizeNote("/p/.bot/memory.md", "/p/.bot/artifacts", 68_608, 150);
-    expect(note).toContain("/p/.bot/memory.md is 67.0 KB, 150 lines; the limit is 12 KB and at most 150 lines");
-    expect(note).toContain("back it up into /p/.bot/artifacts, then compress it");
-    expect(note).toContain("The app does not change the file.");
+  it("past the limit says it was cut, how long the file is and where details go, and leaves the file alone", () => {
+    const long = "a".repeat(MEMORY_LIMIT) + "TAIL";
+    const path = file("long", long);
+    const note = savedMemoryNote("/p/.bot/memory.md", readMemory(path));
+    expect(note).toContain("CUT: the file is 8,004 characters and only the first 8,000 characters follow");
+    expect(note).toContain("topic files in /p/.bot/memory/");
+    expect(note).not.toContain("TAIL");
+    expect(note.endsWith("a".repeat(MEMORY_LIMIT))).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(long);
   });
 });
 
