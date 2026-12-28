@@ -10,6 +10,7 @@
 import type { DevInstallMeta, DevInstallView } from "../../contract/dev-install";
 import { isOpenQuestion } from "../store/records";
 import type { Bot } from "../bot";
+import type { SubagentRuntime } from "../subagents";
 
 /** Longer than copying and checking a build takes. */
 export const INSTALLING_LIMIT_MS = 5 * 60_000;
@@ -20,7 +21,7 @@ export function atWork(bots: Iterable<Bot>, engine?: Bot["engine"]): { workers: 
   let turns = 0;
   for (const bot of bots) {
     // `running` leaves out a worker parked in app_wait (its turn ended; a restart does not interrupt it).
-    workers += bot.members.reduce((n, member) => n + member.subagents.running.filter((worker) => !engine || (worker.runtime?.engine ?? member.engine) === engine).length, 0);
+    workers += bot.members.reduce((n, member) => n + member.subagents.running.filter((worker) => !engine || ((worker as { runtime?: SubagentRuntime }).runtime?.engine ?? member.engine) === engine).length, 0);
     if (bot.members.some((member) => member.working && (!engine || member.engine === engine))) turns += 1;
   }
   return { workers, turns };

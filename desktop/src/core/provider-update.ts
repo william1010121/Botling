@@ -73,7 +73,7 @@ function npmPrefix(path: string, name: string): string | null {
 export function inspectInstall(tool: Tool, path: string, options: { home?: string; npm?: () => string | null } = {}): Install {
   const home = options.home ?? homedir();
   const channel: LatestSource | null = tool === "antigravity" ? null : { from: "npm", name: PACKAGES[tool] };
-  const refused = (block: UpdateBlock, copy: string | null, latest = channel): Install => ({ block, run: null, copy, lockKey: `refused:${tool}`, replaces: false, latest });
+  const refused = (block: UpdateBlock, copy: string | null, latest: LatestSource | null = channel): Install => ({ block, run: null, copy, lockKey: `refused:${tool}`, replaces: false, latest });
   const runs = (run: NonNullable<Install["run"]>, rest: Pick<Install, "copy" | "lockKey" | "replaces" | "latest">): Install => ({ block: null, run, ...rest });
   const own = `${quoted(path)} update`;
   let real: string, realHome: string;
