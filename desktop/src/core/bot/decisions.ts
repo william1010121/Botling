@@ -7,6 +7,7 @@ import type { Bot } from "../bot";
 import type { BotContext } from "./context";
 import { capabilitiesOf } from "../agent/capabilities";
 import { recentChat, RECENT_LINES } from "../briefing";
+import { MEMORY_LIMIT } from "../prompt-arch/words";
 import type { Engine } from "../heads";
 import { parseReply, unsupportedRequest, type BotRequest } from "../reply";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
