@@ -1,5 +1,5 @@
 // Remote v1 page: what this browser keeps (localStorage, this origin only): its pairings (one per host), drafts per
-// host and bot, and the actions sent but not yet confirmed (checked by receipt, never sent again by the page on its own).
+// host and bot (the words, and beside them the long paste waiting with them), and the actions sent but not yet confirmed (checked by receipt, never sent again by the page on its own).
 // Every record has a key of its own, so two tabs never overwrite each other's records with a stale list (there is no
 // read-modify-write of a shared list). Reading an unconfirmed action and taking it off are two steps, which two tabs could
 // interleave (localStorage has no transactions): they run under a lock per action shared by every tab of the origin (the
@@ -15,6 +15,8 @@ import type { Pairing } from "./client";
 const PREFIX = "botling-remote.v1.";
 const PAIRING = `${PREFIX}pairing.`;
 const DRAFT = `${PREFIX}draft.`;
+/** A chat's long paste, kept apart from its words: an older page reads the draft as it always did. */
+const PASTE = `${PREFIX}paste.`;
 const UNCONFIRMED = `${PREFIX}unconfirmed.`;
 const PREFS = `${PREFIX}prefs`;
 const LAST = `${PREFIX}last`;
@@ -81,6 +83,9 @@ export function localLock(): LockFn {
 }
 
 export class PageStore {
+  /** Drafts and pastes this browser would not take (full): held for this page only. */
+  private readonly unkept = new Map<string, string>();
+
   /** `tab`: what one window keeps for itself across reloads (sessionStorage). */
   constructor(private readonly storage: KeyValue, private readonly lock: LockFn = localLock(), private readonly tab: KeyValue = new MemoryKeyValue()) {}
 
@@ -151,18 +156,36 @@ export class PageStore {
     this.storage.removeItem(PAIRING + hostId);
     this.forgetLast(hostId);
     for (const item of this.unconfirmed().filter((x) => x.hostId === hostId)) this.storage.removeItem(UNCONFIRMED + item.key);
-    for (const key of this.keysWith(`${DRAFT}${hostId}/`)) this.storage.removeItem(key);
+    for (const prefix of [DRAFT, PASTE]) {
+      for (const key of this.keysWith(`${prefix}${hostId}/`)) this.storage.removeItem(key);
+      for (const key of this.unkept.keys()) if (key.startsWith(`${prefix}${hostId}/`)) this.unkept.delete(key);
+    }
   }
 
-  draft(hostId: string, botId: string): string { return this.read<string>(`${DRAFT}${hostId}/${botId}`) ?? ""; }
+  private words(key: string): string { return this.unkept.get(key) ?? this.read<string>(key) ?? ""; }
 
-  setDraft(hostId: string, botId: string, text: string): void {
-    if (text) this.storage.setItem(`${DRAFT}${hostId}/${botId}`, JSON.stringify(text.slice(0, 8_000)));
-    else this.storage.removeItem(`${DRAFT}${hostId}/${botId}`);
+  /** Kept whole, however long: what is over the message limit is said at Send, never cut here. */
+  private keep(key: string, text: string): void {
+    this.unkept.delete(key);
+    if (!text) { this.storage.removeItem(key); return; }
+    try { this.storage.setItem(key, JSON.stringify(text)); } catch { this.unkept.set(key, text); }
   }
 
-  /** How many drafts this browser keeps for a host. */
-  drafts(hostId: string): number { return this.keysWith(`${DRAFT}${hostId}/`).length; }
+  draft(hostId: string, botId: string): string { return this.words(`${DRAFT}${hostId}/${botId}`); }
+
+  setDraft(hostId: string, botId: string, text: string): void { this.keep(`${DRAFT}${hostId}/${botId}`, text); }
+
+  paste(hostId: string, botId: string): string | null { return this.words(`${PASTE}${hostId}/${botId}`) || null; }
+
+  setPaste(hostId: string, botId: string, pasted: string | null): void { this.keep(`${PASTE}${hostId}/${botId}`, pasted ?? ""); }
+
+  /** A reload now would lose a draft this browser would not keep. */
+  get unsaved(): boolean { return this.unkept.size > 0; }
+
+  /** How many chats of a host this browser keeps a draft for. */
+  drafts(hostId: string): number {
+    return new Set([DRAFT, PASTE].flatMap((prefix) => this.keysWith(`${prefix}${hostId}/`).map((key) => key.slice(prefix.length)))).size;
+  }
 
   unconfirmed(): Unconfirmed[] { return this.all<Unconfirmed>(UNCONFIRMED).sort((a, b) => a.at - b.at); }
 

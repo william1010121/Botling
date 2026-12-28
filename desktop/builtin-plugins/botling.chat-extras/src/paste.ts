@@ -1,46 +1,15 @@
 import type { ChipHandle } from "../../../../Web/src/composer";
 import type { CcbWeb } from "../../../../Web/src/plugins";
 import { escapeHTML } from "../../../../Web/src/util";
+import { countLines, PASTE_CHARS, PASTE_LINES, shouldCollapse, withPasted, type PasteLimits } from "./paste-text";
 import { t } from "./words";
 
-/** A paste over either limit becomes a chip instead of text in the box; 0 turns that limit off. */
-export const PASTE_CHARS = 1000;
-export const PASTE_LINES = 15;
-
-export interface PasteLimits { chars: number; lines: number }
+export { countLines, PASTE_CHARS, PASTE_LINES, shouldCollapse, splitPasted, withPasted, type PasteLimits } from "./paste-text";
 
 /** The limits from the plugin's settings, the defaults where absent or not a whole number from 0. */
 export function pasteLimits(chars: unknown, lines: unknown): PasteLimits {
   const pick = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback);
   return { chars: pick(chars, PASTE_CHARS), lines: pick(lines, PASTE_LINES) };
-}
-
-/** Lines as an editor counts them: a final line break does not start another. */
-export function countLines(text: string): number {
-  if (text === "") return 0;
-  return text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").length;
-}
-
-export function shouldCollapse(text: string, limits: PasteLimits): boolean {
-  return (limits.chars > 0 && text.length > limits.chars) || (limits.lines > 0 && countLines(text) > limits.lines);
-}
-
-const OPEN = "<pasted-text>\n";
-const CLOSE = "\n</pasted-text>";
-
-/** What the bot gets: your words, then the pasted text in a tag the chat page folds back into a chip. */
-export function withPasted(typed: string, pasted: string | null): string {
-  if (!pasted) return typed;
-  return `${typed.trim() === "" ? "" : `${typed}\n\n`}${OPEN}${pasted}${CLOSE}`;
-}
-
-/** The reverse, for a sent message: the words to show and the pasted text (null: none). */
-export function splitPasted(text: string): { text: string; pasted: string | null } {
-  if (!text.endsWith(CLOSE)) return { text, pasted: null };
-  const joined = text.lastIndexOf(`\n\n${OPEN}`);
-  const start = text.startsWith(OPEN) ? 0 : joined < 0 ? -1 : joined + 2;
-  if (start < 0) return { text, pasted: null };
-  return { text: start === 0 ? "" : text.slice(0, start - 2), pasted: text.slice(start + OPEN.length, text.length - CLOSE.length) };
 }
 
 const ICON = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.8h5.2L11 4.6v7.6H3z"/><path d="M5 7h4M5 9.4h4"/></svg>`;
