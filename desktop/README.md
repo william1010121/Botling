@@ -29,7 +29,7 @@ Releases are found, downloaded and installed by **electron-updater** against Git
 of the app version (`desktop/release-channel.cjs`): 3.x follows `v3`, 4.x follows `v4`; the feed is `<channel>-mac.yml`.
 Updates check at most every 6 hours; Settings → Updates has **Check for updates**, and its one **Update** press downloads and
 restarts. The sidebar's Update button downloads on one press and restarts on the next. Either way a restart that would
-interrupt workers or turns asks first, an ordinary quit never installs, and running work is saved and resumed after the
+interrupt workers, turns or an engine update asks first, an ordinary quit never installs, and running work is saved and resumed after the
 restart (`core/restart-continuation.ts`). A Linux `.deb` cannot update itself: its Update button opens the release's page.
 A run from source (`npm start`) looks only when asked and is updated from source. macOS updates need a Developer ID signed
 and notarized build (the release workflow does that); an ad-hoc signed development build cannot update itself. Releases are
