@@ -41,7 +41,7 @@ describe("an interrupted reply line", () => {
   });
 
   it("the 2.x chat page gets the words and the note, marked interrupted (no Continue or Retry exists to show)", () => {
-    const bot = { id: "alpha", name: "A", role: "main", avatar: "circle", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null } as unknown as BotView;
+    const bot = { id: "alpha", name: "A", role: "main", avatar: "circle", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] } as unknown as BotView;
     const line = interruptedLine(reply("Hel"), { turnId: "t1", text: "Hello wor" }, { id: "r1", time: "x" });
     const { state } = chatState(bot, { botId: "alpha", messages: [line], running: null, live: [] });
     expect(state.messages[0]).toMatchObject({ text: `Hello wor\n\n${INTERRUPTED_NOTE}`, interrupted: true });

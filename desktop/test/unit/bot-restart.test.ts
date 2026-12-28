@@ -36,7 +36,7 @@ describe("bot.restart", () => {
     expect(starts[1].args).not.toEqual(starts[0].args);
     expect((await c.chat()).messages.some((m: any) => m.role === "divider" && m.text === NEW_SESSION)).toBe(true);
     const inputs = lines(join(dir, "input.log")).map((entry) => String(entry.text));
-    expect(inputs.some((text) => text.includes("Read ") && text.includes("memory.md"))).toBe(true);
+    expect(inputs.some((text) => text.includes("You were just woken up.") && text.includes("memory.md below as context"))).toBe(true);
     expect(inputs.some((text) => text.includes("current instructions"))).toBe(false);
     // Once: the turn after has no second restart.
     sent = await c.call({ type: "chat.send", botId: MAIN, text: "third" });

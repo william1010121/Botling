@@ -54,7 +54,7 @@ createInterface({input:process.stdin}).on('line', line => {
     core = new CoreHarness(dir, { BOTLING_UPDATE_PENDING: '', BOTLING_IMPORT_FROM: '' });
     const chat = await core.chat();
     expect(chat.messages.flatMap((m: any) => m.steps ?? []).find((s: any) => s.id === 'image-read').images).toEqual([{ url, name: '圖 space.png' }]);
-    const bot = { id: MAIN, name: 'Main', role: 'main', folder: dir, phase: 'asleep', heads: ['claude'] } as any;
+    const bot = { id: MAIN, name: 'Main', role: 'main', folder: dir, phase: 'asleep', heads: ['claude'], subagentRows: [] } as any;
     expect(chatState(bot, chat).state.messages.flatMap(m => m.steps ?? []).find(s => s.id === 'image-read')?.images).toEqual([{ url, name: '圖 space.png' }]);
     expect(await core.call({ type: 'attachment.file', botId: MAIN, ref: url })).toEqual({ path: image, type: 'image/png' });
     await expect(core.call({ type: 'attachment.file', botId: MAIN, ref: pathToFileURL(join(dir, 'unnamed.png')).href })).rejects.toThrow('not_found');
