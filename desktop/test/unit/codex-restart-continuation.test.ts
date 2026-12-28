@@ -288,7 +288,7 @@ it.each(["codex", "claude"])("shows an idle Codex head the report a finished %s 
   await until(() => b.of("turn.finished")[0], { what: "the report's turn" });
   const next = await send(b, "/say Message after the restart");
   expect(await finished(b, next.turnId)).toMatchObject({ status: "done", text: "Message after the restart" });
-  expect(held()).toMatchObject([{ thread: original, kind: "turn" }]);
+  expect(held()).toMatchObject([{ thread: original, kind: "report" }]);
   expect(f.calls().filter(call => call.kind === "coordinator-start")).toHaveLength(1);
   expect(JSON.stringify(await b.chat())).not.toMatch(PAUSED);
 });
