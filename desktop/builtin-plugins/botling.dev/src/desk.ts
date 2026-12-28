@@ -207,7 +207,7 @@ ${appWorktree
         const now = buildLabel(running ?? state.to);
         main.appNotice(`Botling restarted on ${now} (was ${buildLabel(state.from)}), installed for ${asker?.profile.name ?? "a bot"}${how}.`, undefined, undefined, { sourceID: state.requesterID });
         try {
-          asker?.relay(`(App) Botling restarted on ${now}, the build you asked to install${state.note ? ` (${state.note})` : ""}${how}. Read your memory file for where you were, check that your change works (<app-screenshot/> shows the window), then say in one sentence whether it does.`);
+          asker?.relay(`(App) Botling restarted on ${now}, the build you asked to install${state.note ? ` (${state.note})` : ""}${how}. Your memory file says where you were (read it only if it is not already above); check that your change works (<app-screenshot/> shows the window), then say in one sentence whether it does.`);
         } catch (error) { this.deps.log(`could not tell ${state.requesterID}: ${(error as Error).message}`); }
       };
       /** The running bundle against the install: "up" (the requested build), "wait" (the script still works), "reported" (told it did not install). */
