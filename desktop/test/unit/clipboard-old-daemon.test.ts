@@ -10,7 +10,7 @@ import { BotId } from "../../src/contract/views";
 import { OLD_SERVICE_MESSAGE } from "../../src/contract/clipboard-image";
 import type { Command } from "../../src/contract";
 import { FeLink, MemoryFeStorage, type FeStorage } from "../../src/fe-link";
-import { OLD_SERVER_COMMAND_MESSAGE } from "../../src/main-v3/adapter-types";
+import { OLD_SERVER_COMMAND_MESSAGE, oldServerRefusal } from "../../src/main-v3/adapter-types";
 import { ServerClient } from "../../src/main-v3/server-client";
 import { DataDirLock } from "../../src/core/store/data-dir-lock";
 import { attachAnswer } from "../../src/main/editor-host";
@@ -39,11 +39,11 @@ function dataDirHeldBy(version: string): string {
   return dir;
 }
 
-async function open(views: Record<string, number>, storage: FeStorage = new MemoryFeStorage(), dir = "/app-data") {
+async function open(views: Record<string, number>, storage: FeStorage = new MemoryFeStorage(), dir = "/app-data", env: Record<string, string> = {}) {
   const server = new FakeServer();
   server.views = views;
   const client = new ServerClient(
-    { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: dir, ...(dir === "/app-data" ? {} : { BOTLING_SERVER_DATA_DIR: dir }) }, onEvent: () => {}, audit: () => {} },
+    { script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: dir, ...(dir === "/app-data" ? {} : { BOTLING_SERVER_DATA_DIR: dir }), ...env }, onEvent: () => {}, audit: () => {} },
     { dial: server.dial, storage: () => storage, clock: new FakeClock(), readToken: () => "t".repeat(32), feVersion: "3.0.0" },
   );
   clients.push(client);
@@ -126,4 +126,66 @@ it("asks a server of this release as before, also one whose welcome names no vie
   void client.request({ type: "devInstall.view" });
   await flush();
   expect(server.received.some((m) => m.t === "req" && m.cmd.type === "devInstall.view")).toBe(true);
+});
+
+/** A command added since 3.x that takes a slot. */
+const newSlot: Command = { type: "bot.alwaysAllowed.remove", botId: "b1", entry: "Bash(ls:*)" };
+const types = (server: FakeServer) => server.received.flatMap((m) => (m.t === "req" || m.t === "cmd" ? [m.cmd.type] : []));
+
+it("refuses a newer command that takes a slot before the outbox keeps it", async () => {
+  const storage = new MemoryFeStorage();
+  const { client, server } = await open(OLD, storage, dataDirHeldBy("3.0.0-m1"));
+  await expect(client.request(newSlot)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
+  expect(await stored(storage)).toEqual([]);
+  expect(types(server)).not.toContain(newSlot.type);
+});
+
+it("sets aside a newer command left in the outbox when the server now running is a 3.x one", async () => {
+  const storage = new MemoryFeStorage();
+  const away = new FakeServer();
+  away.refuse = true;
+  const before = await FeLink.open({ storage, dial: away.dial, deviceId: "desktop", feVersion: "3.0.0", clock: new FakeClock() });
+  await before.submit("bot:b1", newSlot);
+  await before.stop();
+
+  const { client, server } = await open(OLD, storage, dataDirHeldBy("3.0.0-m1"));
+  await expect(client.request(react("m1"))).resolves.toMatchObject({ ok: true });
+  expect(types(server)).not.toContain(newSlot.type);
+});
+
+it("reads the release only for a welcome that names no view", () => {
+  let reads = 0;
+  const release = () => { reads += 1; return "3.0.0-m1"; };
+  expect(oldServerRefusal({ type: "devInstall.view" }, NEW, release)).toBeNull();
+  expect(oldServerRefusal({ type: "devInstall.view" }, null, release)).toBeNull();
+  expect(oldServerRefusal({ type: "settings.get" }, OLD, release)).toBeNull();
+  expect(reads).toBe(0);
+  expect(oldServerRefusal({ type: "devInstall.view" }, OLD, release)).toBe(OLD_SERVER_COMMAND_MESSAGE);
+});
+
+it("does not judge a server at a socket set by hand by this folder's lock", async () => {
+  const dir = dataDirHeldBy("3.0.0-m1");
+  const { client, server } = await open(OLD, new MemoryFeStorage(), dir, { BOTLING_SERVER_SOCKET: join(dir, "elsewhere.sock") });
+  void client.request({ type: "devInstall.view" });
+  await flush();
+  expect(types(server)).toContain("devInstall.view");
+  expect(client.attachedBotlingd()).toBeNull();
+});
+
+it("names the attached botlingd's release only while attached", async () => {
+  const { client, server } = await open(OLD, new MemoryFeStorage(), dataDirHeldBy("4.0.0"));
+  expect(client.attachedBotlingd()).toBe("4.0.0");
+  server.refuse = true;
+  server.kill();
+  await flush();
+  expect(client.attachedBotlingd()).toBeNull();
+});
+
+it("asks the server itself, and says so when no link is open", async () => {
+  const unopened = new ServerClient({ script: "/build/out/core/main.cjs", env: { BOTLING_APP_DATA_DIR: "/app-data" }, onEvent: () => {}, audit: () => {} });
+  await expect(unopened.ask({ type: "chat.snapshot" })).rejects.toThrow(/not open/);
+  const { client, server } = await open(NEW);
+  void client.ask({ type: "chat.snapshot" }).catch(() => {});
+  await flush();
+  expect(types(server)).toContain("chat.snapshot");
 });

@@ -2,7 +2,10 @@
 // default, at most every 6 hours, Check now always), the download and the restart. electron-updater itself is
 // replaced by a stand-in; no network, no real install.
 import { describe, expect, it } from "vitest";
-import { CHECK_EVERY_MS, Updater, compareVersions, updateBy, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHECK_EVERY_MS, Updater, compareVersions, feedSourceRun, keptState, updateBy, updateChannel, parseVersion, releaseUrl, releaseView, type UpdateInfoLike, type UpdaterLike } from "../../src/main/updates";
 
 const page = (version: string) => `https://github.com/william1010121/Botling/releases/tag/v${version}`;
 const info = (version: string, extra: Partial<UpdateInfoLike> = {}): UpdateInfoLike => ({ version, releaseName: `Botling ${version}`, releaseDate: "2026-10-01T00:00:00Z", files: [{ url: `Botling-2-${version}-mac-arm64.zip` }], ...extra });
@@ -225,5 +228,31 @@ describe("which way this copy gets a newer release", () => {
     expect(updateBy({ packaged: true, platform: "linux", appImage: "/opt/B.AppImage" })).toBe("app");
     expect(updateBy({ packaged: true, platform: "darwin", appImage: undefined })).toBe("app");
     expect(updateBy({ packaged: true, platform: "win32", appImage: undefined })).toBe("app");
+  });
+});
+
+describe("what main hands the updater", () => {
+  it("keeps the last check in its file, takes one it cannot read for none, and never throws on saving", () => {
+    const dir = mkdtempSync(join(tmpdir(), "updates-kept-"));
+    try {
+      const file = join(dir, "updates.json");
+      const kept = keptState(file);
+      expect(kept.load()).toBeNull();
+      writeFileSync(file, "{}");
+      expect(kept.load()).toBeNull();
+      kept.save({ checkedAt: 5, newer: null });
+      expect(kept.load()).toEqual({ checkedAt: 5, newer: null });
+      expect(() => keptState(join(dir, "no", "such", "updates.json")).save({ checkedAt: 6, newer: null })).not.toThrow();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("points a run from source, and no other, at the release feed", () => {
+    const feeds: unknown[] = [];
+    const updater = { forceDevUpdateConfig: false, setFeedURL: (options: unknown) => { feeds.push(options); } };
+    feedSourceRun(updater, "app", "4.0.0");
+    feedSourceRun(updater, "page", "4.0.0");
+    expect([updater.forceDevUpdateConfig, feeds]).toEqual([false, []]);
+    feedSourceRun(updater, "source", "4.0.0");
+    expect([updater.forceDevUpdateConfig, feeds]).toEqual([true, [{ provider: "github", owner: "william1010121", repo: "Botling", channel: updateChannel("4.0.0") }]]);
   });
 });

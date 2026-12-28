@@ -4,7 +4,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { olderVersion, OldServer, serverWork, type ServerWork } from "../../src/main/old-server";
+import { olderVersion, OldServer, oldServerOf, serverWork, type ServerWork } from "../../src/main/old-server";
 import { UpdateButton, useUpdate } from "../../src/renderer/UpdateEntry";
 import type { Command, OldServiceView } from "../../src/contract";
 
@@ -34,6 +34,7 @@ describe("which server is older", () => {
     expect(olderVersion("4.0.1", "4.0.1-rc.1")).toBe(false);
     expect(olderVersion("", "4.0.1")).toBe(false);
     expect(olderVersion("nightly", "4.0.1")).toBe(false);
+    expect(olderVersion("4.0.0", "nightly")).toBe(false);
   });
 });
 
@@ -120,6 +121,55 @@ describe("replacing an older botlingd", () => {
     expect(stops).toEqual(["4.0.0"]);
   });
 
+  it("says nothing any more once the server attached is not an older one", async () => {
+    const { at, old } = setup();
+    at.work = { ...IDLE, bots: 1 };
+    await old.check();
+    expect(old.view()).not.toBeNull();
+    at.server = "4.0.1";
+    await old.check();
+    expect(old.view()).toBeNull();
+  });
+
+  it("one look at a time, and a press waits for the look under way: one stop, nothing stale shown", async () => {
+    let server: string | null = "4.0.0";
+    let looks = 0;
+    let answer = (_work: ServerWork) => {};
+    const stops: string[] = [];
+    const old = new OldServer({
+      window: "4.0.1",
+      attached: () => server,
+      busy: () => false,
+      work: () => { looks += 1; return new Promise<ServerWork>((resolve) => { answer = resolve; }); },
+      stop: async () => { stops.push(server!); server = null; },
+      note: () => {},
+    });
+    const first = old.check();
+    const second = old.check();
+    expect(looks).toBe(1);
+    const press = old.restart();
+    answer(IDLE);
+    await Promise.all([first, second, press]);
+    expect(stops).toEqual(["4.0.0"]);
+    expect(old.view()).toBeNull();
+  });
+
+  it("the window's own: asks the server, stops it through the one-install gate, and lets it start again", async () => {
+    const events: string[] = [];
+    let server: string | null = "4.0.0";
+    let busy = true;
+    const old = oldServerOf({
+      attachedBotlingd: () => server,
+      ask: async (cmd) => { events.push(cmd.type); return { bots: [] }; },
+      stopServerForInstall: async () => { events.push("stop"); server = null; return () => { events.push("allow"); }; },
+    }, { window: "4.0.1", busy: () => busy, install: async (action) => { events.push("gate"); await action(); }, note: (text) => events.push(text) });
+    await old.check();
+    expect(events).toEqual([]);
+    busy = false;
+    await old.check();
+    expect(events).toEqual(["chat.snapshot", "gate", "stop", "allow", "botlingd 4.0.0 stopped: this window is 4.0.1"]);
+  });
+
   it("leaves it alone while a release is being installed", async () => {
     const { at, old, stops } = setup();
     at.busy = true;
@@ -158,6 +208,14 @@ describe("what counts as work", () => {
       return { chat: { messages: [{ backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "2", kind: "command", status: "completed" }] }, { backgroundTasks: [{ id: "1", kind: "command", status: "running" }, { id: "3", kind: "monitor", status: "running" }, { id: "4", kind: "wakeup", status: "running" }] }] } };
     }, "3.0.0-m1");
     expect(work).toEqual({ bots: 0, workers: 0, commands: 2 });
+  });
+
+  it("a bot that is starting or handing over is at work; a worker waiting for its job is not held for", async () => {
+    const work = await serverWork(async (cmd) => {
+      if (cmd.type === "chat.snapshot") return { bots: [bot("A", { phase: "starting", subagentRows: [{ id: "w4", status: "completed", wait: {} }] }), bot("B", { phase: "switching" })] };
+      return { waits: cmd.type === "waits.view" && cmd.botId === "A" ? [{ id: "w4", kind: "worker", on: { type: "command" } }] : [] };
+    }, "4.0.0");
+    expect(work).toEqual({ bots: 2, workers: 0, commands: 0 });
   });
 
   it("no answer is unknown, not idle", async () => {
