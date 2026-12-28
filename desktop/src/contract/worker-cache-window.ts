@@ -6,7 +6,8 @@
 // Keys are "<engine>/<model id>" with the model id as the worker runs it (the id Botling passes to `claude`, `codex` or
 // `agy`, e.g. "agy/gemini-helium-high", "claude/opus"). A key whose model id ends in an effort suffix also matches its
 // family without it ("agy/gemini-helium" covers gemini-helium-high and gemini-helium-xhigh). Values are whole seconds,
-// or "none" for no limit (it overrides a measured default). A model with no entry and no default has no limit.
+// or "none" for no limit. A model with no saved choice has its default: the measured one, else 50 minutes
+// (WORKER_CACHE_WINDOW_DEFAULT_SECONDS), so only "none" is no limit.
 import { z } from "zod";
 
 export type CacheEngine = "claude" | "codex" | "agy";
@@ -33,11 +34,17 @@ export const WorkerCacheWindow = z.record(WorkerCacheKey, WorkerCacheValue)
 export type WorkerCacheWindow = z.infer<typeof WorkerCacheWindow>;
 
 /**
+ * The default of a model with no measured one, known or not, and the longest default there is (user decision 2026-12-28);
+ * a saved choice may be longer, or "none".
+ * Codex logs of one Mac, 45 days, cache still there after: 5–30 min 146/147, 30–50 min 17/20, 50–60 min 23/28, over 3 h 0/8.
+ */
+export const WORKER_CACHE_WINDOW_DEFAULT_SECONDS = 3_000;
+
+/**
  * Measured defaults (Math's cache_ttl_2026-12-20 audit of Antigravity's own logs: hit rate by idle gap, same model).
- * Only the Gemini families whose cliff was measured; each sits a margin under the cliff. Claude (its 1-hour cache and
- * the 50-minute process keep-alive) and Codex (no data) have none, so they have no limit unless the user sets one.
- * Gemini 4 Neon is left out: its long-lived builds (internal 1532/1534, ~60 min) and the old neon-high path (~5 min)
- * share the ids Botling sees (gemini-4-neon-low/-high), so no one window is right for both.
+ * Only the Gemini families whose cliff was measured, each a margin under it; every other model has
+ * WORKER_CACHE_WINDOW_DEFAULT_SECONDS. That includes Gemini 4 Neon, whose long-lived builds (internal 1532/1534, ~60 min)
+ * and old neon-high path (~5 min) share the ids Botling sees (gemini-4-neon-low/-high).
  */
 export const WORKER_CACHE_WINDOW_DEFAULTS: Readonly<Record<string, number>> = Object.freeze({
   // Gemini 4 Helium: cliff at ~120 s (96% hit under 2 min, 54% at 2–3 min, 0% from 10 min).
@@ -76,40 +83,28 @@ export function readWorkerCacheWindow(value: unknown): WorkerCacheWindow {
 
 /**
  * How long, in milliseconds, an idle worker on `engine` / `model` keeps a warm prompt cache: the user's choice for its id,
- * else for its family, else the measured default for its id or family. Null: no limit (no model, "none", or nothing known).
+ * else for its family, else the model's default (a model not known has one too). Null: the user chose "none" (no limit).
  */
 export function workerCacheWindowMs(config: Readonly<Record<string, unknown>> | null | undefined, engine: CacheEngine, model: string | null | undefined): number | null {
-  if (!model) return null;
-  const keys = workerCacheKeys(engine, model);
-  for (const key of keys) {
+  for (const key of workerCacheKeys(engine, model ?? "")) {
     if (!config || !Object.hasOwn(config, key)) continue;
     const saved = WorkerCacheValue.safeParse(config[key]);
     if (!saved.success) continue;
     return saved.data === "none" ? null : saved.data * 1_000;
   }
-  for (const key of keys) if (Object.hasOwn(WORKER_CACHE_WINDOW_DEFAULTS, key)) return WORKER_CACHE_WINDOW_DEFAULTS[key]! * 1_000;
-  return null;
+  return workerCacheDefaultSeconds(engine, model ?? "") * 1_000;
 }
 
-/** Whether the user saved "none" for the model: their choice of no limit, which `workerCacheWindowMs` answers like "nothing set". */
-export function workerCacheUnlimited(config: Readonly<Record<string, unknown>> | null | undefined, engine: CacheEngine, model: string | null | undefined): boolean {
-  for (const key of workerCacheKeys(engine, model ?? "")) {
-    const saved = config && Object.hasOwn(config, key) ? WorkerCacheValue.safeParse(config[key]) : null;
-    if (saved?.success) return saved.data === "none";
-  }
-  return false;
-}
-
-/** The measured default for a model (seconds), or null when it has none (no limit by default). */
-export function workerCacheDefaultSeconds(engine: CacheEngine, model: string): number | null {
+/** A model's default (seconds): the measured one for its id or family, else WORKER_CACHE_WINDOW_DEFAULT_SECONDS. */
+export function workerCacheDefaultSeconds(engine: CacheEngine, model: string): number {
   for (const key of workerCacheKeys(engine, model)) if (Object.hasOwn(WORKER_CACHE_WINDOW_DEFAULTS, key)) return WORKER_CACHE_WINDOW_DEFAULTS[key]!;
-  return null;
+  return WORKER_CACHE_WINDOW_DEFAULT_SECONDS;
 }
 
 /** The refusal app_send_message gives for an idle worker past its window: names the gap, the model and what to do instead. */
-export function coldCacheRefusal(elapsedMs: number, windowMs: number, engine: CacheEngine, model: string): string {
+export function coldCacheRefusal(elapsedMs: number, windowMs: number, engine: CacheEngine, model: string | null): string {
   const secs = (ms: number) => `${Math.round(ms / 1_000)}s`;
-  return `This worker has been idle ${secs(elapsedMs)}, past the ${secs(windowMs)} cache window for ${engine}/${model}: its prompt cache is likely cold, `
+  return `This worker has been idle ${secs(elapsedMs)}, past the ${secs(windowMs)} cache window for ${model ? `${engine}/${model}` : `${engine} (model not known)`}: its prompt cache is likely cold, `
     + "so resuming would re-read its whole context at full price. Nothing was sent. Hand off a fresh worker with a complete brief via app_handoff instead "
     + "(include what this worker reported). The window is set per model in Settings → Models & workers.";
 }

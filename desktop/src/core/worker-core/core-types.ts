@@ -99,8 +99,8 @@ export interface WorkerCoreOptions {
   waits?: WorkerWaits;
   /** False: no still-running notes (a satellite's own core: the origin's record of the run keeps that clock). Default: on. */
   watchRuns?: boolean;
-  /** Per model, ms an idle worker keeps a warm cache (settings.json `workerCacheWindow`); app_send_message past it is refused. Null/absent: no limit. */
-  cacheWindowMs?(engine: Engine, model: string): number | null;
+  /** Per model (null: not known), ms an idle worker keeps a warm cache (settings.json `workerCacheWindow`); app_send_message past it is refused. Null: no limit; absent: no check. */
+  cacheWindowMs?(engine: Engine, model: string | null): number | null;
 }
 
 /**

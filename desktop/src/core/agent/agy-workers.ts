@@ -59,7 +59,7 @@ interface AgyRun {
   turn:boolean;text:string;closed:boolean;
   /** Set once the run is held for its background commands; `limit`: the timer of the oldest one still running. */
   held?:boolean;limit?:ReturnType<typeof setTimeout>;
-  /** Its model's worker cache window (null: none set), and when its last turn ended. */
+  /** Its model's worker cache window (null: no limit), and when its last turn ended. */
   windowMs:number|null;idleSince?:number;
   /** Commands that ended past the window: the model is not woken for them; they go out with the report. */
   late:string[];

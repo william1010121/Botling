@@ -17,11 +17,12 @@ export function ranModel(r: Readonly<WorkerLedgerRecord>, from: RanModelSources)
 /**
  * A worker that ended its last run longer ago than its model's cache window is not resumed: its prompt cache is likely
  * cold, so the coordinator is told to hand off a fresh worker with a full brief instead (nothing is sent, no worker is
- * started in its place). A worker at work, one with no window (`windowMs` absent or null), or one with no known model is not refused.
+ * started in its place). A worker at work, or one with no window (`windowMs` absent, or null: no limit) is not refused; a
+ * model that is not known (null) is looked up too.
  */
-export function refuseColdCache(r: Readonly<WorkerLedgerRecord>, now: number, windowMs: ((engine: Engine, model: string) => number | null) | undefined, from: RanModelSources): void {
+export function refuseColdCache(r: Readonly<WorkerLedgerRecord>, now: number, windowMs: ((engine: Engine, model: string | null) => number | null) | undefined, from: RanModelSources): void {
   if (!windowMs || r.status === "running" || r.endedAt === null || r.adapter === "component-editor") return;
   const model = ranModel(r, from);
-  const limit = model ? windowMs(r.engine, model) : null;
-  if (model && limit !== null && limit > 0 && now - r.endedAt > limit) throw new Error(coldCacheRefusal(now - r.endedAt, limit, r.engine, model));
+  const limit = windowMs(r.engine, model);
+  if (limit !== null && limit > 0 && now - r.endedAt > limit) throw new Error(coldCacheRefusal(now - r.endedAt, limit, r.engine, model));
 }
