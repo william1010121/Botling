@@ -3,7 +3,6 @@
 // opens in a window over the chat, is kept with the chat's draft, goes out in the computer's tag and never shows as one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { splitCutPasted, splitPasted, withPasted } from "../../builtin-plugins/botling.chat-extras/src/paste-text";
-import { OpArgs } from "../../src/remote/wire";
 import { RemoteApp, type RemoteChat, type RemoteLine } from "../../web-remote/src/app";
 import type { CallResult, HostConnection, HostConnectionOptions, Pairing } from "../../web-remote/src/client";
 import { MemoryKeyValue, PageStore, type KeyValue } from "../../web-remote/src/store";
@@ -261,10 +260,6 @@ describe("a long paste on the phone page", () => {
     await m.app.sendMessage();
     await until(() => m.host.sends().length === 1);
     expect(m.host.sends()[0]).toHaveLength(8_000);
-    // The computer's end holds the same limit.
-    const args = (chars: number) => ({ botId: "B1", key: "k-paste-000001", text: "z".repeat(chars) });
-    expect(OpArgs["chat.send"].safeParse(args(8_000)).success).toBe(true);
-    expect(OpArgs["chat.send"].safeParse(args(8_001)).success).toBe(false);
   });
 
   it("gives words and chip back after a refused send, ahead of a paste made meanwhile, and sends them again once", async () => {

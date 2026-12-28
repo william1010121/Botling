@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { UPLOAD_ID, UPLOADS_LIMIT } from "../contract";
 import { HTML_RENDER_ID } from "../contract/html-render";
-import { MAX_SEND_CHARS } from "./limits";
+import { MAX_SEND_BYTES, MAX_SEND_CHARS, sendBytes, SHORT_SEND_CHARS } from "./limits";
 
 /** Largest serialized UTF-8 `d` the host sends (well under the relay's 2 MiB frame limit, leaving room for the envelope). */
 export const MAX_D_BYTES = 192 * 1024;
@@ -16,7 +16,7 @@ export function fitsOneFrame(result: unknown): boolean {
 export const MAX_READ_LINES = 80;
 /** Longest text of one chat line a device gets; a longer line is cut and marked `cut`. */
 export const MAX_LINE_CHARS = 16_000;
-export { MAX_SEND_CHARS };
+export { MAX_SEND_BYTES, MAX_SEND_CHARS, SHORT_SEND_CHARS };
 /** Largest picture a device may upload (botlingd takes no larger), the most one message carries, and one chunk. */
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const MAX_UPLOADS = UPLOADS_LIMIT;
@@ -126,10 +126,11 @@ export const OpArgs = {
     .refine((args) => (args.messageId === undefined) !== (args.workerId === undefined)),
   /**
    * `uploads`: pictures already uploaded by this device for this bot; with them the text may be empty. `to`: the engine
-   * this message goes to (the computer's `chat.send`); only to an agent that says `answerWith` in `ready`.
+   * this message goes to (the computer's `chat.send`); only to an agent that says `answerWith` in `ready`. Text over
+   * 8,000 characters: only to an agent that says `longSend`.
    */
   "chat.send": z.strictObject({
-    botId: Id, text: z.string().max(MAX_SEND_CHARS), key: Key, to: z.enum(REMOTE_ENGINES).optional(),
+    botId: Id, text: z.string().max(MAX_SEND_CHARS).refine((text) => sendBytes(text) <= MAX_SEND_BYTES, "Too large to send."), key: Key, to: z.enum(REMOTE_ENGINES).optional(),
     uploads: z.array(z.strictObject({ uploadId: UploadId, name: z.string().min(1).max(200) })).min(1).max(MAX_UPLOADS).optional(),
   }).refine((args) => args.text.length > 0 || args.uploads !== undefined),
   /** Says what is coming and asks how much of it the host already has (to go on from there). */
@@ -161,7 +162,7 @@ export const OpArgs = {
   "chat.answer": z.strictObject({
     botId: Id, messageId: Id, key: Key,
     picks: z.array(z.union([z.number().int().min(0).max(11), z.strictObject({ other: z.string().trim().min(1).max(MAX_OTHER_CHARS) })])).min(1).max(5).optional(),
-    text: z.string().trim().min(1).max(MAX_SEND_CHARS).optional(),
+    text: z.string().trim().min(1).max(SHORT_SEND_CHARS).optional(),
   }).refine((args) => (args.picks === undefined) !== (args.text === undefined)),
   /**
    * One button of a tool approval card (approval.ts), once. `action` and `hash` are what the page showed: a card that
@@ -246,7 +247,7 @@ export type HostMessage =
   | { t: "paired"; token: string; hostId: string; hostName: string }
   | { t: "pair.refused"; reason: string }
   | { t: "ready"; hostId: string; hostName: string; deviceId: string; expiresAt: number; features?: number; files?: true; reads?: true; history?: true; search?: true;
-        work?: true; prefs?: true; graphic?: true; answerWith?: true; widgets?: true; allow?: true; push?: true }
+        work?: true; prefs?: true; graphic?: true; answerWith?: true; widgets?: true; allow?: true; push?: true; longSend?: true }
   /** The running reply of a watched chat: its line's text from `at` on (cut there, then `text` appended). */
   | { t: "live"; botId: string; messageId: string; at: number; text: string }
   | { t: "res"; id: string; ok: true; result: unknown }

@@ -13,7 +13,7 @@ export const COPY = "M9 9h9a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 18 20h-7.5A1.5
 export const QUOTE = "M9.500 7H5.500v6h4v-2.500M9.500 10.500c0 3-1.500 5-4 6M18.500 7h-4v6h4v-2.500M18.500 10.500c0 3-1.500 5-4 6";
 const DONE = "m5 12.500 4.500 4.500L19 7.500";
 
-/** The most of a long reply that goes into the composer (the whole message may then still be sent: 8000). */
+/** The most of a long reply that goes into the composer (the whole message may then still be sent, to any host). */
 const QUOTED = 2_000;
 
 export function quoteOf(text: string): string {

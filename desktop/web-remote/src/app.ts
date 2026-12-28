@@ -51,7 +51,7 @@ import { MAX_PICTURES, Pictures, stemOf, type PicturesDeps } from "./pictures";
 import { pastedPictures, shots, Tray, type Shot } from "./tray";
 import { longPaste, pasteChip, PASTE_ICON, pasteTag, PASTE_WORDS, PasteSheet } from "./paste-view";
 import { countLines, splitCutPasted, splitPasted, withPasted } from "../../builtin-plugins/botling.chat-extras/src/paste-text";
-import { MAX_SEND_CHARS } from "../../src/remote/limits";
+import { MAX_SEND_BYTES, MAX_SEND_CHARS, sendBytes, SHORT_SEND_CHARS } from "../../src/remote/limits";
 import type { CallResult, ConnState, HostConnection, HostConnectionOptions, Pairing, PairLink, PushFrame } from "./client";
 import { Follows, type Lists } from "./follow";
 import { actionKey, parsePairLink } from "./client";
@@ -267,7 +267,7 @@ const SEARCH_PAUSE_MS = 350, SEARCH_CHARS = 2;
 /** Pages of older lines read to reach a line found, at most. */
 const SEEK_PAGES = 300;
 
-interface HostState { follows: Follows; /** Pushes are applied one after another. */ applying?: Promise<void>; peek?: boolean; pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
+interface HostState { follows: Follows; /** Pushes are applied one after another. */ applying?: Promise<void>; peek?: boolean; pairing: Pairing; conn: HostConnection; state: ConnState; shown: ConnState; note: ReturnType<typeof setTimeout> | null; features: number; longSend: boolean; work?: boolean; prefs?: boolean; listAt?: number; listAsked?: number; bots: RemoteBot[]; waiting: RemoteWaiting[]; loaded: boolean; cut?: boolean;
   /** The list on screen is the one kept from before (no read has come yet): nothing in it can be acted on. */
   stored?: boolean;
   /** The bot ids of the last whole list read (a bot not in it keeps no chat). */
@@ -956,7 +956,7 @@ export class RemoteApp {
     this.hosts.get(pairing.hostId)?.conn.stop();
     this.disarmSync(pairing.hostId);
     this.entries.delete(pairing.hostId);
-    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, features: 0, bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection, follows: null as unknown as Follows };
+    const host: HostState = { pairing, state: "connecting", shown: "connecting", note: null, features: 0, longSend: this.deps.store.longSend(pairing.hostId), bots: [], waiting: [], loaded: false, conn: null as unknown as HostConnection, follows: null as unknown as Follows };
     host.follows = new Follows(() => host.conn);
     host.conn = this.deps.connect(pairing, {
       url: this.deps.url,
@@ -971,7 +971,7 @@ export class RemoteApp {
           if (this.hostId === pairing.hostId) this.chat = null;
           this.say(`${pairing.hostName}: ${T.revoked}`, null);
         }
-        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; host.work = host.conn.work; host.prefs = host.conn.prefs; this.armSync(host); this.wake(pairing.hostId); }
+        if (state === "live") { void this.deps.offline?.revive(pairing); host.features = host.conn.features ?? 0; host.longSend = host.conn.longSend === true; this.deps.store.setLongSend(pairing.hostId, host.longSend); host.work = host.conn.work; host.prefs = host.conn.prefs; this.armSync(host); this.wake(pairing.hostId); }
         else if (this.hosts.get(pairing.hostId) === host) { this.disarmSync(pairing.hostId); this.disarmChat(pairing.hostId); }
         this.render();
       },
@@ -2168,12 +2168,19 @@ export class RemoteApp {
     this.composerResize(() => this.renderPaste());
   }
 
+  /** Why this message cannot go to this computer as it is ("": it can). */
+  private overLimit(host: HostState | undefined, text: string): string {
+    const most = host?.longSend ? MAX_SEND_CHARS : SHORT_SEND_CHARS;
+    if (text.length > most) return PASTE_WORDS.tooLong(text.length, most) + (most < MAX_SEND_CHARS && text.length <= MAX_SEND_CHARS ? PASTE_WORDS.updateFor(MAX_SEND_CHARS) : "");
+    // Only very long words can be too many bytes: what is short is not measured at every key.
+    return text.length > SHORT_SEND_CHARS && sendBytes(text) > MAX_SEND_BYTES ? PASTE_WORDS.tooBig : "";
+  }
+
   /** The open composer's chip, and that the words and the paste together are too long to go. */
   private renderPaste(): void {
     const composer = this.composer;
     const pasted = composer?.paste ?? null;
-    const chars = composer ? withPasted(composer.el.value.trim(), pasted).length : 0;
-    const over = chars > MAX_SEND_CHARS ? PASTE_WORDS.tooLong(chars, MAX_SEND_CHARS) : "";
+    const over = composer ? this.overLimit(this.hosts.get(composer.hostId), withPasted(composer.el.value.trim(), pasted)) : "";
     const sig = `${composer?.hostId}/${composer?.botId}/${pasted?.length ?? -1}/${over}`;
     if (sig === this.pasteDrawn && pasted === this.pasteShown) return;
     this.pasteDrawn = sig;
@@ -2236,7 +2243,8 @@ export class RemoteApp {
     if (refused && tray.length) { this.say(T.noPictures, hostKey); this.renderNotice(); }
     if (!text && !pictures.length) return;
     // Over what one message may be: said, and everything stays where it is.
-    if (text.length > MAX_SEND_CHARS) { this.say(PASTE_WORDS.tooLong(text.length, MAX_SEND_CHARS), hostKey); this.renderNotice(); return; }
+    const over = this.overLimit(host, text);
+    if (over) { this.say(over, hostKey); this.renderNotice(); return; }
     // The draft makes room for the message's record; a record this browser will not keep leaves everything as it was.
     const box = composer.el.value, pasted = composer.paste;
     this.deps.store.setDraft(hostKey, botId, "");
@@ -2367,8 +2375,9 @@ export class RemoteApp {
    * chat with the reason and a way to take it back, and does not hold up the messages written after it.
    */
   private stuck(host: HostState, item: Unconfirmed): boolean {
-    // Sent without its engine it would go to another one: it waits (and can be taken back).
-    if (item.to && !host.conn.answerWith) return true;
+    // Sent without its engine it would go to another one: it waits (and can be taken back). A computer that takes only
+    // short messages would refuse a long one: it waits too.
+    if ((item.to && !host.conn.answerWith) || this.overLimit(host, item.text)) return true;
     if (!item.pictures?.length) return false;
     return host.features < FEATURE_PICTURES || item.pictures.some((picture) => this.pictures.state(picture.id).error);
   }
@@ -2438,6 +2447,8 @@ export class RemoteApp {
           if (state !== "unknown") { await this.settleAction(host, item.key, answer); continue; }
           // The host never had it: sent again, unless it is too old to be sure it was not forgotten.
           if (this.now() - item.at > SEND_AGE_MS) { await store.markUnknown(item.key); this.render(); continue; }
+          // The computer now takes less than this: waiting again (`stuck`).
+          if (this.overLimit(host, item.text)) { await store.markQueued(item.key); this.render(); continue; }
         }
         const pictures = await this.picturesFor(host, item);
         if (pictures === "gone") continue;
@@ -2662,6 +2673,8 @@ export class RemoteApp {
   /** A message too old to be sent again by itself, sent again under its own key on the user's tap. */
   async resendSame(host: HostState, item: Unconfirmed): Promise<void> {
     if (item.op !== "chat.send" || host.state !== "live" || this.inFlight.has(item.key)) return;
+    const over = this.overLimit(host, item.text);
+    if (over) { this.say(over, host.pairing.hostId); this.renderNotice(); return; }
     if (item.pictures?.length) {
       // The computer may have dropped the pictures since (a day): up again, then the same key.
       await this.deps.store.requeue(item.key);
@@ -3539,7 +3552,7 @@ export class RemoteApp {
       // Its buttons depend on the connection too. Built anew on a change, never morphed: a button kept in place would keep
       // the listener of the state before (a failed message's "Send again" would still cancel).
       const pictures = mine.pictures?.map((picture) => { const { thumb: _thumb, remove: _remove, retry: _retry, ...seen } = this.shotOf(picture, host, false); return seen; });
-      const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${host.features}/${JSON.stringify(pictures ?? null)}/${mine.text}`;
+      const sig = `${mine.state}/${mine.busy}/${host.state === "live"}/${host.features}/${host.longSend}/${JSON.stringify(pictures ?? null)}/${mine.text}`;
       nodes.push(kept(`\u0000out/${mine.key}`, sig, sig, () => this.outgoingView(mine, host)));
     }
     const foot = end === all.length ? this.chatFoot(chat, bot, host) : null;
@@ -3669,7 +3682,7 @@ export class RemoteApp {
       const stem = mine.pictures?.[0] ? stemOf(mine.pictures[0].name) : null;
       if ((!before && !stem) || mine.state === "failed" || mine.state === "queued") return true;
       const line = chat?.lines.find((item) => item.role === "user" && !claimed.has(item.id)
-        && (stem ? item.attachments?.some((attachment) => stemOf(attachment.name) === stem) : item.text === mine.text && !before!.has(item.id)));
+        && (stem ? item.attachments?.some((attachment) => stemOf(attachment.name) === stem) : says(item, mine.text) && !before!.has(item.id)));
       if (line) claimed.add(line.id);
       return !line;
     });
@@ -3684,7 +3697,8 @@ export class RemoteApp {
     const uploading = mine.state === "queued" && host.state === "live" && total > 0 && mine.pictures!.some((picture) => !this.pictures.state(picture.id).done)
       ? T.uploading(Math.floor(sizes!.reduce((sum, item) => sum + item.got, 0) / total * 20) * 5) : null;
     const noEngine = mine.state === "queued" && !!mine.item?.to && host.state === "live" && !host.conn.answerWith;
-    const held = noEngine ? T.noEngineChoice : stuck ? T.pictureFailed : unsupported ? T.noPictures : uploading;
+    const tooLong = mine.state === "queued" && host.state === "live" && this.overLimit(host, mine.text) !== "";
+    const held = noEngine ? T.noEngineChoice : tooLong ? PASTE_WORDS.longHeld(SHORT_SEND_CHARS) : stuck ? T.pictureFailed : unsupported ? T.noPictures : uploading;
     const words = held ?? { queued: T.queued, sending: T.sendingNote, sent: T.sendingNote, unconfirmed: T.unconfirmed, unknown: T.unknownReceipt, failed: `${T.failed}: ${mine.echo?.error ?? ""}` }[mine.state];
     const button = (label: string, icon: string, run: () => void, off = false) =>
       h("button", { class: "out-btn", title: label, "aria-label": label, disabled: off, onclick: run }, svg(icon, label));
@@ -3711,7 +3725,7 @@ export class RemoteApp {
           : this.shotOf(picture, host, false))) : null,
         sent.text ? h("div", { class: "text" }, ...typed(sent.text)) : null,
         sent.pasted !== null ? pasteChip(sent.pasted) : null),
-      h("div", { class: "out-state", title: words }, svg(noEngine || stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
+      h("div", { class: "out-state", title: words }, svg(noEngine || tooLong || stuck || unsupported || mine.state === "failed" || mine.state === "unknown" ? ICON.alert : mine.state === "sent" ? ICON.check : ICON.clock, words),
         held ? h("span", {}, held) : mine.state === "queued" ? h("span", {}, T.sendWhenLive) : quiet ? null : h("span", {}, words), ...actions));
   }
 
@@ -3916,6 +3930,9 @@ function filled<T>(items: Array<T & Same>, held: ReadonlyMap<string, unknown>, i
   }
   return out;
 }
+
+/** Whether a line is these words (a long one comes with its start alone). */
+const says = (line: RemoteLine, text: string): boolean => line.cut ? text.startsWith(line.text) : line.text === text;
 
 /** A line of the user's: its words, and its long paste (also of one the computer cut short). */
 function sentPaste(line: RemoteLine): { text: string; pasted: string | null } { return line.cut ? splitCutPasted(line.text) : splitPasted(line.text); }
