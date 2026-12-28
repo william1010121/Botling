@@ -14,9 +14,10 @@ import { Uploads } from "../../src/remote/uploads";
 import { Journal } from "../../src/remote/journal";
 import { BotlingdProcess, mainBotOf, ScriptClient, testRoot } from "../../test/botlingd-harness";
 
-export async function startHost(pageDir: string) {
+/** `engine`: settings of the fake engine (FAKE_CLAUDE_*). */
+export async function startHost(pageDir: string, engine: Record<string, string> = {}) {
   const root = testRoot("phone-measure");
-  const daemon = new BotlingdProcess(join(root, "data"));
+  const daemon = new BotlingdProcess(join(root, "data"), engine);
   await daemon.ready();
   const botId = mainBotOf(join(root, "data"));
   const stateDir = join(root, "remote");

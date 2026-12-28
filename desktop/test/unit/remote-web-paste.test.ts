@@ -207,8 +207,11 @@ describe("a long paste on the phone page", () => {
     expect(m.chip()!.textContent).toContain("20 lines");
   });
 
-  it("sends a paste alone, and words with it, in the computer's tag; the bubble shows a chip", async () => {
-    const m = mount();
+  it("sends a paste alone, and words with it, in the computer's tag; the sent message shows a chip", async () => {
+    // The host takes a message as a line of its chat, as the computer does.
+    const m = mount(undefined, (host) => {
+      host.answer = (op, args) => { if (op === "chat.send") host.lines = [...host.lines, line(`u${host.lines.length + 1}`, args.text as string)]; return null; };
+    });
     await until(() => m.get(".lines .empty.loading") === null);
     paste(m.box(), LONG);
     await m.app.sendMessage();
@@ -216,12 +219,14 @@ describe("a long paste on the phone page", () => {
     await until(() => m.host.sends().length === 1);
     expect(m.host.sends()[0]).toBe(withPasted("", LONG));
     expect(m.store.paste("H1", "B1")).toBeNull();
-    await until(() => m.get("[data-out] .paste-chip") !== null);
+    await until(() => m.get(`[data-line="u1"] .paste-chip`) !== null && m.get("[data-out]") === null);
     m.type("why?");
     paste(m.box(), LONG);
     await m.app.sendMessage();
     await until(() => m.host.sends().length === 2);
     expect(m.host.sends()[1]).toBe(withPasted("why?", LONG));
+    await until(() => m.get(`[data-line="u2"] .paste-chip`) !== null && m.get("[data-out]") === null);
+    expect(m.get(`[data-line="u2"] .text`)!.textContent).toBe("why?");
     expect(m.get(".lines")!.textContent).not.toContain("pasted-text");
   });
 
