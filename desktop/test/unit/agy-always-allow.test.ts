@@ -105,7 +105,6 @@ describe("Always allow on an Antigravity bot", () => {
       "nested arguments": call("run_command", { command: "npm test", arguments: { command: "rm -rf x" } }),
       "a missing argument": call("run_command", {}),
       "arguments as text": call("read_file", "a.txt"),
-      "arguments as text, for a tool that needs none": call("app_note_outline", "a.txt"),
       "an argument named like an inherited property": call("read_file", { path: "a.txt", constructor: "x" }),
       "a check command": call("app_wait", { label: "job", command: "cat x" }),
     };
@@ -115,13 +114,20 @@ describe("Always allow on an Antigravity bot", () => {
     }
     // The same calls, named: the entries above do cover them.
     expect(t.asks(call("read_file", { path: "a.txt" }))).toBe("allow");
-    expect(t.asks(call("app_note_outline", {}))).toBe("allow");
     expect(t.asks(call("run_command", { command: "ls" }))).toBe("allow");
     // ACP may also name Botling's tool itself, with no server beside it.
     expect(t.asks({ name: "botling_read_file", rawInput: { path: "a.txt" } })).toBe("allow");
   });
 
-  it("the real head gives its protocol the bridge's names", async () => {
+  it("asks for no name when the arguments are not the object the card shows, whatever the bridge would say", async () => {
+    const t = await open(["Read"]), named = vi.spyOn(t.bridge, "ruleTool").mockReturnValue("Read");
+    expect(t.asks(call("read_file", "a.txt"))).toEqual(ONCE);
+    expect(named).not.toHaveBeenCalled();
+    expect(t.asks(call("read_file", { path: "a.txt" }))).toBe("allow");
+  });
+
+  // A worker's: the coordinator's bridge has no file or command tools of its own.
+  it("a worker's real head gives its protocol the bridge's names", async () => {
     const dir = tempDir("agy-always-head"), items: StreamItem[] = [];
     mkdirSync(join(dir, "acp"));
     const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
@@ -139,7 +145,7 @@ describe("Always allow on an Antigravity bot", () => {
         if (method === "session/prompt") say({ id: 500, method: "session/request_permission", params: { sessionId: "s", toolCall: { toolCallId: "c", kind: "read", ...call("read_file", { path: "a.txt" }) }, options: OPTIONS } });
       }
     });
-    const head = new AgyAcpHead({ command: "/never/agy", cwd: dir, acpHome: join(dir, "acp"), sessionId: "new", resume: false },
+    const head = new AgyAcpHead({ command: "/never/agy", cwd: dir, acpHome: join(dir, "acp"), sessionId: "new", resume: false, worker: true },
       { onItem: (item) => { items.push(item as StreamItem); }, onExit() {} },
       { platform: "test", verified: true, spawn: () => {
         queueMicrotask(() => child.emit("spawn"));
