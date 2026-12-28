@@ -12,7 +12,7 @@ export const SETTINGS_GROUPS: { title: string; pages: (SettingsPage & { id: Core
   { title: "Bots", pages: [
     { id: "models", title: "Models & workers", terms: "engines models head workers subagents effort thinking reasoning claude codex antigravity haiku sonnet opus default new bots primary apply all bots own settings prompt cache hour limit at once context window compact config.toml fast summaries summary model component editor spec writers" },
     { id: "permissions", title: "Permissions", terms: "permissions auto ask full access bypass approvals sandbox yolo antigravity session results publish artifact local html reports" },
-    { id: "chat", title: "Chat & reports", terms: "chat summaries catch-up unread interval threshold prompt reports publish artifact local html results" },
+    { id: "chat", title: "Chat & reports", terms: "chat summaries catch-up unread interval threshold prompt" },
     { id: "skills", title: "Skills", terms: "skills skill special shared common categories category bots pending apply idle ego-browser clean-flowchart 技能 共用 特殊 待套用" },
     { id: "machine", title: "Machine prompt", terms: "machine prompt instructions this mac satellite every bot worker rules 機器 提示詞 指示 這台" },
   ] },

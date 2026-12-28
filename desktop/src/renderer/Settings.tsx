@@ -108,7 +108,7 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
             {shown && current?.id === "models" && <ModelsWorkers client={client} settings={shown} change={change} bots={bots} modelBotId={modelBotId} codexModels={codexModels} plugins={plugins} onProblem={setProblem} onNavigate={go}
               onOpenBot={onOpenBot ? (botId) => { onOpenBot(botId); onClose(); } : undefined} />}
             {shown && current?.id === "permissions" && <Permissions client={client} settings={shown} change={change} />}
-            {shown && current?.id === "chat" && <ChatAndReports client={client} settings={shown} change={change} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
+            {shown && current?.id === "chat" && <ChatAndReports client={client} plugins={plugins} onProblem={setProblem} onNavigate={go} />}
             {shown && current?.id === "machine" && <MachinePromptSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} satellitesOn={satellitesOn} />}
             {current?.id === "setup" && <EngineSetup client={client} settings={shown} change={change} />}
             {shown && satellitesOn && current?.id === "satellites" && <SatellitesSettings client={client} lang={shown.effectiveLanguage === "zh-Hant" ? "zh-Hant" : "en"} />}
@@ -262,14 +262,9 @@ export function AntigravityPermissions({client,settings,change}: {client:Client;
   </Group>;
 }
 
-/** Settings → Chat & reports: chat summaries (botling.catchup) and how reports are published. */
-function ChatAndReports({ client, settings, change, plugins, onProblem, onNavigate }: { client: Client; settings: SettingsView; change: (next: SettingsChange) => void; plugins: PluginsView | null; onProblem: (problem: string | null) => void; onNavigate: (section: SettingsSection) => void }) {
-  return <>
-    <ChatSummaries client={client} plugins={plugins} onProblem={onProblem} onModel={() => onNavigate("models")} />
-    <Group title="Reports and results" note="What a bot does with a report or a page it made.">
-      <Row label="Publish as"><PublishAs settings={settings} change={change} /></Row>
-    </Group>
-  </>;
+/** Settings → Chat & reports: chat summaries (botling.catchup). */
+function ChatAndReports({ client, plugins, onProblem, onNavigate }: { client: Client; plugins: PluginsView | null; onProblem: (problem: string | null) => void; onNavigate: (section: SettingsSection) => void }) {
+  return <ChatSummaries client={client} plugins={plugins} onProblem={onProblem} onModel={() => onNavigate("models")} />;
 }
 
 /** Settings → Engine setup: each engine's command-line tool (installed, version, signed in) and Antigravity's runtime path. */
