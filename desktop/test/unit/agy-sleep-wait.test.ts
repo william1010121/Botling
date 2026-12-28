@@ -26,7 +26,8 @@ interface Inside {
 }
 interface AgyScript { inside: Inside; prompts: string[]; end: ((done: boolean) => void) | null }
 interface OtherScript { sent: string[]; handlers: HeadHandlers; running: boolean }
-interface CodexScript { sent: string[]; handlers: HeadHandlers; config: { workerSink?(item: HeadItem): void } }
+interface CodexHandlers { onItem(item: HeadItem): void; onExit: HeadHandlers["onExit"] }
+interface CodexScript { sent: string[]; handlers: CodexHandlers; config: { workerSink?(item: HeadItem): void } }
 const fixture = vi.hoisted(() => ({ agy: [] as AgyScript[], claude: [] as OtherScript[], codex: [] as CodexScript[], workers: [] as { handlers: HeadHandlers }[] }));
 
 vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
@@ -89,7 +90,7 @@ vi.mock("../../src/core/agent/codex", async (original) => {
   class CodexHead {
     readonly engine = "codex"; readonly capabilities = HEAD_CAPABILITIES.codex;
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies = []; sent: string[] = [];
-    constructor(readonly config: { sessionId: string; workerSink?(item: HeadItem): void }, readonly handlers: HeadHandlers) { fixture.codex.push(this); }
+    constructor(readonly config: { sessionId: string; workerSink?(item: HeadItem): void }, readonly handlers: CodexHandlers) { fixture.codex.push(this); }
     start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
     send(text: string) { this.sent.push(text); }
     steer() { return false; } offerInsert() { return false; } withdrawInsert() { return true; } interrupt() {} answer() {}
@@ -132,7 +133,7 @@ function rig(engine: "agy" | "claude" | "codex" = "agy", options: { quitTidyMs?:
     headConfig: (_p, c) => ({ ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }),
     agyConfig: (_p, c) => ({ ...c, command: "/never-spawned", transport: "acp", acpHome: join(folder, "acp") }),
     codexConfig: (_p, c) => ({ command: "/never-spawn", cwd: folder, threads: new CodexThreads(join(folder, "threads")), sessionId: c.sessionId, resume: c.resume, model: c.codexModel, effort: c.effort,
-      instructions: c.systemPrompt }),
+      instructions: c.systemPrompt, workerInstructions: null }),
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }), emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1_000, interruptGraceMs: 10, ...options });
   bots.push(bot);
   const wake = () => foreign<{ ensureHead(): AgentHead }>(bot).ensureHead();

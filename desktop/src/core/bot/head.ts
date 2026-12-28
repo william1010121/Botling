@@ -202,7 +202,10 @@ export class BotHead {
   private followedUp = false;
   /** A worker's run began (`byPlugin`: a plugin's). In a tidy's turn it is the tidy's; a later run begun elsewhere no longer is. */
   workerStarted(id: string, run: number | undefined, byPlugin: boolean) {
-    if (this.turn?.origin === "tidy" && this.takesWorkers && !byPlugin) this.tidyWorkers.set(id, run);
+    const turn = this.turn;
+    // An @ call-in's turn is a "tidy" too, but no tidy is under way then; the turn of a tidy worker's late report counts.
+    const own = turn?.origin === "tidy" && (this.tidying ? this.takesWorkers : !!turn.reportOf && this.isTidyWorker(turn.reportOf));
+    if (own && !byPlugin) this.tidyWorkers.set(id, run);
     else if (this.tidyWorkers.get(id) !== run) this.tidyWorkers.delete(id);
   }
   /** Your follow-up reached worker `id`: what it reports is for you, whichever turn was under way. */
@@ -662,7 +665,8 @@ export class BotHead {
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
     }
     // A worker is still at work (the time is over, or you wrote meanwhile), or its report is being shown: it stays awake for it, as before any sleep.
-    if (this.head === head && head.running && !this.shuttingDown && (this.turn ? this.turn.origin !== "tidy" : this.managedPending)) {
+    const now = this.host.turn;
+    if (this.head === head && head.running && !this.shuttingDown && (now ? now.origin !== "tidy" : this.managedPending)) {
       this.log("a worker is still at work: sleeping later");
       this.tidyEnd();
       this.updated();

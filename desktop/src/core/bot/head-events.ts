@@ -483,7 +483,7 @@ export class HeadEvents {
       this.turns.settle(turn, status);
       this.settleTurnApprovals();
       // sleep() goes on from here; after it (its worker reported late), whatever waits does.
-      if (!this.tidying) this.next();
+      if (!this.tidying && turn.reportOf) this.next();
       return;
     }
     if (status === "done" && turn.catchUp?.length) this.host.recordsBook.markSeen(turn.catchUp, this.engine);
