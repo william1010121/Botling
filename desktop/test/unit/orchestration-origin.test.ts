@@ -61,7 +61,7 @@ function originCore(granted: string[] = []) {
   /** A worker already in the bot's ledger (`by`: the plugin that started it). */
   const seed = (id: string, by?: string) => records.set(id, {
     v: 3, id, engine: "claude", adapter: "claude-process", name: id, instructions: "work", type: null, ownerSessionId: "s", run: 1, status: "done",
-    report: { ...noReport(), state: "acknowledged" }, conversationId: null, processes: [], createdAt: 1, runStartedAt: 1, endedAt: 2, engineData: {},
+    report: { ...noReport(), state: "acknowledged" }, conversationId: null, processes: [], createdAt: Date.now(), runStartedAt: Date.now(), endedAt: Date.now(), engineData: {},
     ...(by ? { startedBy: { plugin: by, hash: "a".repeat(64) } } : {}),
   });
   const sendToWorker = vi.spyOn(workers.core, "sendToWorker").mockResolvedValue({ ok: true, how: "steered", run: 1 } as never);

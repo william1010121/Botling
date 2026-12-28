@@ -52,7 +52,7 @@ describe("the mark reaches a worker's commands", () => {
       seen = config;
       return { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } };
     });
-    try { adapter.start({ id: "w1", engine: "agy", run: 1 } as any, "go", { emit() {} } as any); } catch { /* only its configuration is read */ }
+    try { adapter.start({ id: "w1", engine: "agy", run: 1, engineData: {} } as any, "go", { emit() {} } as any); } catch { /* only its configuration is read */ }
     expect(seen.env[MARK_ENV]).toBe(workerMark("w1"));
   });
 
