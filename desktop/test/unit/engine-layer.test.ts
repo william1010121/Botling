@@ -236,7 +236,7 @@ describe("the head config from settings (core-process.ts), per folder", () => {
     for (const config of [configFor(settings, other), configFor({ promptLayout: { v2: "off" } }, eeg), configFor({ promptLayout: { v2: [] } }, eeg)]) {
       expect(config.engineLayer).toBeUndefined();
       expect(config.userSettings).toBeUndefined();
-      expect(config.env).not.toHaveProperty("HTTPS_PROXY");
+      expect(config.env ?? {}).not.toHaveProperty("HTTPS_PROXY");
       for (const gone of LAYER_FLAGS) expect(headArguments({ ...config, ...app })).not.toContain(gone);
     }
   });
@@ -285,7 +285,7 @@ describe("a worker's arguments (claude-workers.ts)", () => {
     const id = "00000000-0000-4000-8000-000000000001", sessionId = "00000000-0000-4000-8000-000000000002";
     const old = { id, sessionId, run: 1, instructions: "Page", status: "completed", sessionStarted: true, model: "haiku", artifact: true };
     const read = fromLegacyClaude(old)!;
-    expect(read).toMatchObject({ id, status: "completed" });
+    expect(read).toMatchObject({ id, status: "done" });
     expect(read.engineData).not.toHaveProperty("artifact");
     expect(toLegacyClaude(read)).toMatchObject({ id });
     expect(toLegacyClaude(read)).not.toHaveProperty("artifact");

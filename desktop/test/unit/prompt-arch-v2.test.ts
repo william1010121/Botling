@@ -946,13 +946,13 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(text).not.toContain("archive searches");
     expect(section("state", text)).not.toContain("when looking further back than memory");
 
-    // Two-head <handoff to="claude"> in <engine> ONLY when Claude is an enabled peer with handoffs (including omitted heads.engines default, B1).
+    // The handoff to a peer head is <work>'s; <engine> names none (its claude.ai publish handoff went with the Artifact tool, 2026-12-28).
     expect(text).not.toContain("<handoff");
     const withClaude = textOf("manager", { engine: "codex", heads: ["claude", "codex"] });
-    expect(section("engine", withClaude)).toContain(`<handoff to="claude">`);
+    expect(section("engine", withClaude)).not.toContain("<handoff");
     expect(section("work", withClaude)).toContain("<handoff");
     const withOmittedEngines = textOf("manager", { engine: "codex", heads: { handoffs: true } });
-    expect(section("engine", withOmittedEngines)).toContain(`<handoff to="claude">`);
+    expect(section("engine", withOmittedEngines)).not.toContain("<handoff");
     expect(section("work", withOmittedEngines)).toContain("<handoff");
     const withAgyOnly = textOf("manager", { engine: "codex", heads: ["codex", "agy"] });
     expect(section("engine", withAgyOnly)).not.toContain(`<handoff to="claude">`);

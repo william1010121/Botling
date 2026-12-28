@@ -131,7 +131,7 @@ const CLAUDE_WORKER_REPLY =
 
 const CLAUDE_WORKER_WORK = lines(
   "Inspect, edit, build, and test your scope yourself. Own only assigned files; re-read before editing, keep concurrent edits. Follow-ups continue this task.",
-  "Search with rg; it skips everything under .bot/ (gitignored) unless given --no-ignore.",
+  "Search with rg; add --no-ignore under .bot/ (gitignored).",
 );
 
 const CLAUDE_WORKER_ENGINE =

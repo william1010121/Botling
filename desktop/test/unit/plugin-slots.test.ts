@@ -54,7 +54,7 @@ it("Settings: a plugin's page sits under Plugins (indented), is found by its ter
   await act(async () => root.render(createElement(SettingsSheet, { client: c, settings: settingsView({}), bot: null, plugins, onClose() {} })));
   const tabs = () => [...host.querySelectorAll(".settings-tab")].map((tab) => tab.textContent?.replace("New", ""));
   // Grouped pages: a plugin's own page goes under Plugins, whatever core page it names (`after`).
-  expect(tabs().slice(7, 11)).toEqual(["Engine setup", "Plugins", "Meter", "Updates"]);
+  expect(tabs().slice(8, 12)).toEqual(["Engine setup", "Plugins", "Meter", "Updates"]);
   expect([...host.querySelectorAll(".settings-tab")].find((tab) => tab.textContent === "Meter")!.className).toContain("indent");
   expect([...host.querySelectorAll(".settings-nav-title")].map((title) => title.textContent)).toEqual(["App", "Bots", "Connect", "Advanced"]);
   expect(tabs()).not.toContain("Usage");
@@ -76,7 +76,7 @@ it("Settings: without a plugin page the core pages are the same, and Usage is no
   const { client: c } = client();
   await act(async () => root.render(createElement(SettingsSheet, { client: c, settings: settingsView({}), bot: null, plugins: null, onClose() {} })));
   expect([...host.querySelectorAll(".settings-tab")].map((tab) => tab.textContent?.replace("New", ""))).toEqual(
-    ["General", "Appearance", "Shortcuts", "Models & workers", "Permissions", "Chat & reports", "Skills", "Engine setup", "Plugins", "Updates", "Developer"]);
+    ["General", "Appearance", "Shortcuts", "Models & workers", "Permissions", "Chat & reports", "Skills", "Machine prompt", "Engine setup", "Plugins", "Updates", "Developer"]);
   expect(frameOf()).toBeNull();
 });
 
