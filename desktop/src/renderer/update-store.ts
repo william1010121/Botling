@@ -18,7 +18,7 @@ const RESTARTING_LIMIT_MS = 60_000;
 /** Where a press was made: its popover opens there. */
 export type Place = "rail" | "settings";
 /** `key`: the card the popover is about ("release" for a newer release). */
-export type Ask = { key: string; version: string; workers: number; turns: number; warnings: DevInstallWarning[]; unseen: boolean; place: Place;
+export type Ask = { key: string; version: string; workers: number; turns: number; updates?: number; warnings: DevInstallWarning[]; unseen: boolean; place: Place;
   /** The question is about the older background service; its numbers are read as they are now. */
   service?: OldServiceView };
 export interface UpdateState {
@@ -239,7 +239,7 @@ export class UpdateStore {
     // What runs cannot be read: a release restart says so first instead of going ahead as if nothing ran.
     if (confirmed === null && (now === null || needsConfirm(now, warnings))) {
       const key = build ? pending!.cardId : "release";
-      this.set({ ask: { key, version: (target as { version: string }).version, workers: now?.workers ?? 0, turns: now?.turns ?? 0, warnings, unseen: now === null, place } });
+      this.set({ ask: { key, version: (target as { version: string }).version, workers: now?.workers ?? 0, turns: now?.turns ?? 0, updates: now?.updates ?? 0, warnings, unseen: now === null, place } });
       return;
     }
     this.set({ ask: null });

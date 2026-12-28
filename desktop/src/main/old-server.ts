@@ -5,7 +5,7 @@
 // Which server: this app's own data folder's (the lock there names it; never a satellite's or another machine's), and
 // only when its version is strictly older than the window's. An equal version is left alone whatever it was built from,
 // and so is a newer one, or one whose version cannot be read.
-import type { BotView, Command, OldServiceView } from "../contract";
+import type { BotView, Command, DoctorView, OldServiceView } from "../contract";
 import { errorText } from "../core/error-text";
 import { compareVersions, parseVersion } from "./updates";
 
@@ -20,14 +20,14 @@ export function olderVersion(server: string, window: string): boolean {
 /** A bot is at work in a turn, and while it starts, writes its notes or hands over. */
 const BUSY_PHASES: ReadonlySet<BotView["phase"]> = new Set(["starting", "tidying", "switching"]);
 const COMMANDS: ReadonlySet<string> = new Set(["command", "monitor"]);
-/** The first release whose servers answer `waits.view`; an older one drops the link on a command it does not know. */
+/** The first release whose servers answer `waits.view` and update engine programs; an older one drops the link on a command it does not know. */
 const WAITS_SINCE = "4.0.0";
 
 /** What a stop of the server would interrupt, read with commands 3.x already had; null when it does not answer. */
 export async function serverWork(ask: (cmd: Command) => Promise<unknown>, version: string): Promise<ServerWork | null> {
   try {
     const { bots } = await ask({ type: "chat.snapshot" }) as { bots: BotView[] };
-    const work = { bots: 0, workers: 0, commands: 0 };
+    const work: ServerWork = { bots: 0, workers: 0, commands: 0 };
     for (const bot of bots) {
       // A turn the network cut off is carried on from memory alone (`outage`): a restart would lose it.
       if (bot.working || bot.connection || BUSY_PHASES.has(bot.phase)) work.bots += 1;
@@ -37,6 +37,8 @@ export async function serverWork(ask: (cmd: Command) => Promise<unknown>, versio
       if (!olderVersion(version, WAITS_SINCE)) work.commands += await waitingCommands(ask, bot);
       else if (bot.phase !== "asleep") work.commands += await chatCommands(ask, bot.id);
     }
+    const updates = olderVersion(version, WAITS_SINCE) ? 0 : await engineUpdates(ask);
+    if (updates > 0) work.updates = updates;
     return work;
   } catch { return null; }
 }
@@ -47,6 +49,12 @@ async function waitingCommands(ask: (cmd: Command) => Promise<unknown>, bot: Bot
   // A worker waiting for its job (app_wait) goes on waiting after a restart: not work to hold it for.
   const counted = new Set(bot.subagentRows.filter((row) => row.status === "running" || row.wait).map((row) => row.id));
   return waits.filter((row) => COMMANDS.has(row.on.type) && !counted.has(row.id)).length;
+}
+
+/** Engine programs it is updating (4.0.0 updates Claude Code only, under a name of its own): a stop cuts the installer off. */
+async function engineUpdates(ask: (cmd: Command) => Promise<unknown>): Promise<number> {
+  const { updates, claudeUpdate } = await ask({ type: "doctor.view" }) as { updates?: DoctorView["updates"]; claudeUpdate?: { state: string } };
+  return [...Object.values(updates ?? {}), claudeUpdate].filter((update) => update?.state === "running").length;
 }
 
 async function chatCommands(ask: (cmd: Command) => Promise<unknown>, botId: string): Promise<number> {
@@ -127,7 +135,7 @@ export class OldServer {
     const version = this.outdated();
     if (version === null) return;
     const work = await this.deps.work(version);
-    const idle = work !== null && work.bots + work.workers + work.commands === 0;
+    const idle = work !== null && work.bots + work.workers + work.commands + (work.updates ?? 0) === 0;
     this.quiet = idle ? this.quiet + 1 : 0;
     // Nothing at work when first seen: at once. After work, two quiet looks in a row: between two turns there is a gap.
     const now = idle && (!this.seen || this.quiet >= 2);

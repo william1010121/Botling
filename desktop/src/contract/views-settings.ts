@@ -352,7 +352,11 @@ export type ReleaseView = z.infer<typeof ReleaseView>;
 export const OldServiceView = z.strictObject({
   version: z.string().max(100),
   /** What a restart would interrupt now; null: it cannot be read. */
-  work: z.strictObject({ bots: z.number().int().nonnegative(), workers: z.number().int().nonnegative(), commands: z.number().int().nonnegative() }).nullable(),
+  work: z.strictObject({
+    bots: z.number().int().nonnegative(), workers: z.number().int().nonnegative(), commands: z.number().int().nonnegative(),
+    /** Engine programs being updated; absent when none is. */
+    updates: z.number().int().positive().optional(),
+  }).nullable(),
   /** The window restarts it by itself once nothing is at work. */
   auto: z.boolean(),
   error: z.string().max(500).nullable(),

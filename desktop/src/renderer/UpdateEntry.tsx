@@ -2,7 +2,7 @@
 // - a newer release on GitHub: a click downloads it (progress in the button), then it restarts into it; a .deb, which
 //   cannot update itself, gets the release's download page instead;
 // - a developer build whose install card waits in the main bot's chat: the click presses that card's button.
-// A restart that would interrupt workers or turns, or a build whose card warns, asks first in a small popover.
+// A restart that would interrupt workers, turns or an engine update, or a build whose card warns, asks first in a small popover.
 // Only the user's own press here or in Settings → Updates does it: nothing else in the app calls `devInstall.install`.
 // The state and what a press does are in update-store.ts, shared with Settings.
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -45,6 +45,7 @@ export function UpdateConfirm({ ask, lang, onGo, onClose }: { ask: Ask; lang: st
     {ask.service && serviceLines(lang, ask.service).map((line) => <p key={line}>{line}</p>)}
     {ask.workers > 0 && <p>{words.workers(ask.workers)}</p>}
     {ask.turns > 0 && <p>{words.turns(ask.turns)}</p>}
+    {!!ask.updates && <p>{words.updates(ask.updates)}</p>}
     {ask.unseen && <p>{words.unseen}</p>}
     {ask.warnings.map((warning) => <p key={warning} className="rail-update-warning">{words.warnings[warning]}</p>)}
     <div className="rail-update-actions">

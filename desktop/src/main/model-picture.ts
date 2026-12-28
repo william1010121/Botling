@@ -61,10 +61,10 @@ export function picturePreparer(folder: string, tools: PictureTools, note: (line
 }
 
 /** A botlingd from before these copies hands the model nothing for such a picture, and cannot say so itself. It is
- * replaced when the computer restarts: it outlives the window. */
+ * replaced once nothing is at work, or by the user's press (old-server.ts). */
 export const OLD_SERVICE_PICTURE = {
-  en: { message: "The bot may not see this picture", detail: "Botling's background service is still an older version. Restart the computer, then add the picture again." },
-  "zh-Hant": { message: "bot 可能看不到這張圖片", detail: "Botling 的背景服務還是舊版。請重新開機，再把圖片加一次。" },
+  en: { message: "The bot may not see this picture", detail: "Botling's background service is still an older version. It is replaced once running work is done, or when you press Restart in the sidebar. Then add the picture again." },
+  "zh-Hant": { message: "bot 可能看不到這張圖片", detail: "Botling 的背景服務還是舊版。工作做完後它會自動換新，也可以按側邊欄的「重啟更新」。換好後請把圖片再加一次。" },
 };
 
 /** Says so in the app's language, once however many pictures there are. `views`: the attached server's `welcome.views`. */

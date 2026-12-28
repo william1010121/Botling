@@ -63,6 +63,7 @@ export function serviceLines(lang: string | null | undefined, service: OldServic
       ...(work.bots > 0 ? [words.turns(work.bots)] : []),
       ...(work.workers > 0 ? [words.workers(work.workers)] : []),
       ...(work.commands > 0 ? [words.commands(work.commands)] : []),
+      ...(work.updates ? [words.updates(work.updates)] : []),
     ]),
     ...(service.error ? [words.stepFailed.restart(service.error)] : service.auto && work ? [words.byItself] : []),
   ];
@@ -70,7 +71,7 @@ export function serviceLines(lang: string | null | undefined, service: OldServic
 
 /** Whether a press that restarts has to say first what it interrupts or what the build's card warns of. */
 export function needsConfirm(dev: DevInstallView | null, warnings: readonly DevInstallWarning[]): boolean {
-  return warnings.length > 0 || (dev?.workers ?? 0) > 0 || (dev?.turns ?? 0) > 0;
+  return warnings.length > 0 || (dev?.workers ?? 0) > 0 || (dev?.turns ?? 0) > 0 || (dev?.updates ?? 0) > 0;
 }
 
 const EN = {
@@ -99,6 +100,7 @@ const EN = {
   commands: (n: number) => (n === 1 ? "1 background command will be stopped" : `${n} background commands will be stopped`),
   workers: (n: number) => (n === 1 ? "1 running worker will be interrupted" : `${n} running workers will be interrupted`),
   turns: (n: number) => (n === 1 ? "1 bot is in a turn" : `${n} bots are in a turn`),
+  updates: (n: number) => (n === 1 ? "1 engine update is under way and will be cut off" : `${n} engine updates are under way and will be cut off`),
   warnings: {
     bots: "It changes what bots are told or allowed to do",
     unknown: "Changes to what bots may do cannot be shown",
@@ -131,6 +133,7 @@ const ZH: typeof EN = {
   commands: (n) => `${n} 個背景指令會被停止`,
   workers: (n) => `${n} 個執行中的 worker 會被中斷`,
   turns: (n) => `${n} 個 bot 正在回合中`,
+  updates: (n) => `${n} 個引擎正在更新，會被中斷`,
   warnings: { bots: "它改了 bot 收到的指示或可做的事", unknown: "無法顯示 bot 可做的事有沒有改變", dirty: "它是用未提交的變更建置的" },
 };
 

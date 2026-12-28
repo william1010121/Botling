@@ -9,10 +9,10 @@ import {
   prepareInstall, updateFolder, readBuild, sameLabel, sensitiveChanges, setFailures, whichBuild, withAsarHash, type BuildInfo, type InstallState,
 } from "./swap";
 
-/** What the desk needs of a bot. */
 /** What the card says about its build. The core checks it (contract/dev-install.ts `DevInstallMeta`); a plugin may not import that. */
 type DevInstallMeta = { version: string; warnings: ("bots" | "unknown" | "dirty")[] };
 
+/** What the desk needs of a bot. */
 export interface DeskBot {
   readonly id: string;
   readonly profile: { name: string; folder: string };

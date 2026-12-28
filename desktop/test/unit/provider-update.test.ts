@@ -504,7 +504,6 @@ describe("the Doctor model's updates", () => {
     const model = new DoctorModel({ check: async () => [check] }, () => {}, () => new Promise<ProviderUpdate>(resolve => { finish = resolve; }));
     model.update("claude");
     expect(model.updatesUnderWay).toBe(1);
-    expect(atWork([], undefined, model.updatesUnderWay)).toEqual({ workers: 1, turns: 0 });
     finish(done("1.0.0", "1.1.0"));
     await vi.waitFor(() => expect(model.updatesUnderWay).toBe(0));
   });
@@ -640,10 +639,10 @@ describe.skipIf(process.platform === "win32")("the app's own wiring of updates",
     const core = open();
     const asked = () => core.handle({ type: "devInstall.view" }, new AbortController().signal);
     core.doctor.update("codex");
-    try { expect(await asked()).toMatchObject({ workers: 1, turns: 0 }); }
+    try { expect(await asked()).toMatchObject({ workers: 0, turns: 0, updates: 1 }); }
     finally { writeFileSync(go, ""); }
     await vi.waitFor(() => expect(core.doctor.view().updates?.codex?.state).toBe("done"), { timeout: 5_000 });
-    expect(await asked()).toMatchObject({ workers: 0, turns: 0 });
+    expect(await asked()).not.toHaveProperty("updates");
   });
 
   it("checks the new agy the way the app checks the one it starts", async () => {

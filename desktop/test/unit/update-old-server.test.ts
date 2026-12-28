@@ -70,7 +70,7 @@ describe("replacing an older botlingd", () => {
     expect(stops).toEqual(["4.0.0"]);
   });
 
-  it.each(["bots", "workers", "commands"] as const)("%s alone holds the restart", async (kind) => {
+  it.each(["bots", "workers", "commands", "updates"] as const)("%s alone holds the restart", async (kind) => {
     const { at, old, stops } = setup();
     at.work = { ...IDLE, [kind]: 1 };
     await old.check();
@@ -175,7 +175,7 @@ describe("replacing an older botlingd", () => {
     expect(events).toEqual([]);
     busy = false;
     await old.check();
-    expect(events).toEqual(["chat.snapshot", "gate", "stop", "allow", "botlingd 4.0.0 stopped: this window is 4.0.1"]);
+    expect(events).toEqual(["chat.snapshot", "doctor.view", "gate", "stop", "allow", "botlingd 4.0.0 stopped: this window is 4.0.1"]);
   });
 
   it("leaves it alone while a release is being installed", async () => {
@@ -253,6 +253,16 @@ describe("what counts as work", () => {
     expect(work).toEqual({ bots: 2, workers: 0, commands: 0 });
   });
 
+  it.each([
+    ["4.0.1's engine updates", "4.0.1", { updates: { codex: { state: "running" }, claude: { state: "running" }, antigravity: { state: "done" } } }, 2],
+    ["4.0.0's one Claude Code update", "4.0.0", { claudeUpdate: { state: "running" } }, 1],
+    ["an update that is over", "4.0.1", { updates: { codex: { state: "failed" } } }, undefined],
+    ["a 3.x server, which is not asked", "3.2.3", { claudeUpdate: { state: "running" } }, undefined],
+  ])("engine programs being updated: %s", async (_, version, doctor, updates) => {
+    const work = await serverWork(async (cmd) => cmd.type === "chat.snapshot" ? { bots: [] } : doctor, version);
+    expect(work).toEqual({ bots: 0, workers: 0, commands: 0, ...(updates ? { updates } : {}) });
+  });
+
   it("no answer is unknown, not idle", async () => {
     expect(await serverWork(async () => { throw new Error("no link"); }, "4.0.0")).toBeNull();
   });
@@ -287,13 +297,13 @@ describe("the sidebar while an older botlingd waits for its work", () => {
     expect(button()).toBeNull();
 
     // The window's main notices after the first answer: the next look shows it.
-    oldService = { version: "4.0.0", work: { bots: 1, workers: 2, commands: 1 }, auto: true, error: null };
+    oldService = { version: "4.0.0", work: { bots: 1, workers: 2, commands: 1, updates: 1 }, auto: true, error: null };
     await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(button()!.textContent).toBe("Restart");
     expect(sent.filter((cmd) => cmd.type === "updates.restart")).toEqual([]);
     await act(async () => button()!.click());
     const dialog = host.querySelector('[role="dialog"]')!;
-    for (const line of ["Finish updating to 4.0.1", "still 4.0.0", "1 bot is in a turn", "2 running workers will be interrupted", "1 background command will be stopped", "restarts by itself"]) {
+    for (const line of ["Finish updating to 4.0.1", "still 4.0.0", "1 bot is in a turn", "2 running workers will be interrupted", "1 background command will be stopped", "1 engine update is under way", "restarts by itself"]) {
       expect(dialog.textContent).toContain(line);
     }
     await act(async () => dialog.querySelector<HTMLButtonElement>("button.go")!.click());

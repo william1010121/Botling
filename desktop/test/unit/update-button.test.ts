@@ -106,6 +106,16 @@ describe("the Update button for a developer build", () => {
     expect(installs()).toEqual([{ type: "devInstall.install", cardId: "C1" }]);
   });
 
+  it("an engine update under way is asked about by its own name, not as a worker", async () => {
+    dev = { pending: pending(), installing: null, workers: 0, turns: 0, updates: 1 };
+    await mount();
+    await click(button()!);
+    const dialog = host.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("1 engine update is under way and will be cut off");
+    expect(dialog.textContent).not.toContain("worker");
+    expect(installs()).toEqual([]);
+  });
+
   it("does not press a card that replaced the one the popover was about", async () => {
     dev = { pending: pending(), installing: null, workers: 1, turns: 0 };
     await mount();

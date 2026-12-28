@@ -35,7 +35,7 @@
       "new": "intent handlers (run inside the command's transaction)",
       "ownerCards": ["C22a", "C22b", "C22c"],
       "started": "2026-12-01",
-      "trigger": "DEC-5 decides which legacy commands are converted; the rest get status bounded with the reason. 45 -> 46: doctor.updateClaude, async like doctor.run." },
+      "trigger": "DEC-5 decides which legacy commands are converted; the rest get status bounded with the reason. 45 -> 46: doctor.update (was doctor.updateClaude), async like doctor.run. devInstall.install and machinePrompts.set use reserveSlot (146ef00de): their replay is guarded, but they are not converted and this count does not see them." },
     { "id": "error-message-string", "count": 49, "status": "open",
       "concept": "error-text",
       "old": { "pattern": "String\\(\\((\\w+) as Error\\)\\?\\.message \\?\\? \\1\\)", "globs": ["desktop/src/**", "Web/src/**", "desktop/builtin-plugins/**"] },

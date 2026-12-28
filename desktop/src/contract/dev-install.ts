@@ -19,4 +19,6 @@ export interface DevInstallView {
   /** What a restart now would interrupt: workers running, and bots in a turn. */
   workers: number;
   turns: number;
+  /** Engine programs being updated (`doctor.update`), which a restart would cut off. Absent: none, or an older server. */
+  updates?: number;
 }

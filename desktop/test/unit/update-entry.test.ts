@@ -88,6 +88,7 @@ describe("needsConfirm", () => {
     expect(needsConfirm(quiet, [])).toBe(false);
     expect(needsConfirm({ ...quiet, workers: 1 }, [])).toBe(true);
     expect(needsConfirm({ ...quiet, turns: 1 }, [])).toBe(true);
+    expect(needsConfirm({ ...quiet, updates: 1 }, [])).toBe(true);
     expect(needsConfirm(quiet, ["bots"])).toBe(true);
   });
 });
