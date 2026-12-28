@@ -61,10 +61,11 @@ afterEach(async () => {
 });
 
 /** A Bot (engine claude) on fake heads, asleep. */
-function rig(options: { pluginStamp?: () => string[]; tabToolStamp?: () => string | undefined; tabTools?: () => any[]; engine?: "claude" | "agy" } = {}) {
-  const { engine = "claude", ...more } = options;
+function rig(options: { pluginStamp?: () => string[]; tabToolStamp?: () => string | undefined; tabTools?: () => any[]; engine?: "claude" | "agy"; records?: object[] } = {}) {
+  const { engine = "claude", records, ...more } = options;
   const folder = tempDir("bot-restart-flags"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", heads: { engines: [engine], answerWith: engine } }));
+  if (records) writeFileSync(join(profile.storeDir, "worker-ledger.json"), JSON.stringify({ version: 3, imported: [], records }));
   const events: any[] = [];
   const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
@@ -182,6 +183,12 @@ describe("adoptRestart: a failed resume never becomes a new session (S51 review,
 
 describe("an Antigravity bot's restart hand-over", () => {
   const handed = entry({ engine: "agy", restartedAt: 5_000 });
+  /** Idle but for a worker of its own, which the restart cut off. */
+  const idle = { ...handed, continue: false };
+  const worker = (over: object = {}) => ({ v: 3, id: "13571234-1234-4234-8234-123456789012", engine: "agy", adapter: "agy-acp", name: "Table", instructions: "Write the table",
+    type: null, ownerSessionId: handed.sessionId, run: 1, status: "interrupted", interruptedBy: "restart", recovery: "required",
+    report: { state: "none", attempts: 0, status: "interrupted", text: "cut" }, conversationId: "12345678-1234-4123-8456-123456789012",
+    processes: [{ pid: 2147483646, started: "fixture" }], createdAt: 1, runStartedAt: 1, endedAt: 6_000, engineData: {}, ...over });
 
   it("reaches its next head, and stays until that head's conversation is open", () => {
     const { peek } = rig({ engine: "agy" });
@@ -198,6 +205,44 @@ describe("an Antigravity bot's restart hand-over", () => {
     const { peek } = rig({ engine: "agy" });
     peek.ensureHead();
     expect(fixture.heads[0].wiring.restart).toBeUndefined();
+  });
+
+  it("a second restart before that head's conversation is open hands the workers on with the first one's time", () => {
+    const { peek } = rig({ engine: "agy", records: [worker()] });
+    peek.activateStartup();
+    peek.adoptRestart(idle);
+    expect(fixture.heads).toHaveLength(1);
+    const [again, ...others] = peek.restartEntries();
+    expect(others).toEqual([]);
+    expect(again).toMatchObject({ engine: "agy", sessionId: handed.sessionId, continue: false, queued: [], restartedAt: 5_000 });
+    expect(again.blocked).toBeUndefined();
+
+    const next = rig({ engine: "agy", records: [worker()] }).peek;
+    next.activateStartup();
+    next.adoptRestart(again);
+    expect(fixture.heads).toHaveLength(2);
+    expect(fixture.heads[1].wiring.restart.since).toBe(5_000);
+    fixture.heads[1].wiring.restart.taken();
+    expect(next.restartEntries()).toEqual([]);
+  });
+
+  it("an adopted restart that left no work hands nothing on", () => {
+    const { peek } = rig({ engine: "agy" });
+    peek.activateStartup();
+    peek.adoptRestart(idle);
+    expect(peek.restartWorkersSince).toBe(5_000);
+    expect(peek.restartEntries()).toEqual([]);
+  });
+
+  it("a Claude bot keeps the restart's time after its head started, and hands nothing on", () => {
+    const { peek } = rig({ records: [worker({ engine: "claude", adapter: "claude-process" })] });
+    vi.spyOn(peek, "next").mockImplementation(() => {});
+    peek.activateStartup();
+    peek.adoptRestart({ ...idle, engine: "claude" });
+    peek.queue.length = 0;
+    peek.ensureHead();
+    expect(peek.restartWorkersSince).toBe(5_000);
+    expect(peek.restartEntries()).toEqual([]);
   });
 });
 

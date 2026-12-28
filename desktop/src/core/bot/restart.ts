@@ -532,7 +532,10 @@ export class BotRestart {
       const active = !!turn?.open && turn.origin !== "tidy";
       const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy")
         .map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
-      if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
+      // An earlier restart whose workers no head has taken up yet (its coordinator's conversation is not open): handed on with that
+      // restart's own time, so the next app still finds them. Never a Claude bot, which keeps the time for good (`sessionHoldsWork`).
+      const untaken = bot.restartWorkersSince !== undefined && bot.headRun.sessionHoldsWork() ? bot.restartWorkersSince : undefined;
+      if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length && untaken === undefined) return [];
       const blocked = bot.readOnly ? "The conversation store is read-only."
         : bot.settings?.retiringHead ? "The previous head's process tree had not finished. Reconcile the handoff before continuing."
         : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
@@ -551,7 +554,7 @@ export class BotRestart {
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
         continue:active||!!nativeChildren?.length||!!claudeWorkers?.length,queued,nativeChildren,nativeCwd:nativeConfig?.cwd,nativeConfigDir:nativeConfig?claudeConfigFolder({...process.env,...nativeConfig.env}):undefined,turnId:turn?.id,messageId:turn?.messageId,userId:turn?.userId,handoffId:turn?.handoffId,...(turn?.plugin?{plugin:turn.plugin}:{}),...(turn?.report?{report:true as const}:{}),...ticketOf(turn?.ticket),
         ...(active ? chartSnapshot(turn) : {}),
-        blocked,restartedAt:Date.now(),providerTurnId:bot.head?.restartTurn}];
+        blocked,restartedAt:untaken ?? Date.now(),providerTurnId:bot.head?.restartTurn}];
     });
   }
 
