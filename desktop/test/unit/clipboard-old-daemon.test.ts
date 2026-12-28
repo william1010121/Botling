@@ -146,6 +146,8 @@ it("asks `waits.view` no more of a release that ended the link on it, and asks t
   await reattach();
   expect(client.attachedBotlingd()).toBe("4.0.0");
   await expect(client.ask(peek)).rejects.toThrow(OLD_SERVER_COMMAND_MESSAGE);
+  // Only that question: the server is asked everything else as before.
+  await expect(client.ask({ type: "settings.get" })).resolves.toEqual({ waits: [] });
   // The right pane's own look is held back too.
   await expect(client.request(peek)).resolves.toMatchObject({ ok: false, error: { message: OLD_SERVER_COMMAND_MESSAGE } });
   expect(types(server).filter((type) => type === "waits.view")).toHaveLength(1);
